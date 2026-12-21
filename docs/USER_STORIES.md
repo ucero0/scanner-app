@@ -124,7 +124,7 @@ As a user, I want to turn the laser on and off, so that I can scan.
 - [x] Cross-line mode follows the sequence Revo Scan logged:
   start stream → `0x707 200 600` → `0x3001 7` → `0xb01 0` → `0xb05 0` → `0x488 0` → `0x903 0x10` → `0xb07 42` → `0xb01 1` → `0xb04 1` → `0x910 7000` → `0x911 200` → `0x48d 255` → `0xb08 218` → `0xb07 42` → `0xb04 1`
 - [ ] Single-line uses `0x3001 9` (seen by CloudClean, not in our logs, so confirm it).
-- [ ] The laser turns off on stop, on normal exit, after a handled error and on Ctrl+C. The commands (`0xb04 0` → `0xb01 0` → `0xb05 0`, as logged) were sent at the end of a real recording; someone still has to see the laser go off.
+- [ ] The laser turns off on stop, on normal exit, after a handled error and on Ctrl+C. The commands (`0xb04 0` → `0xb01 0` → `0xb05 0`, as logged) work: the user saw the laser go off after a normal recording on 2026-12-21. Errors and Ctrl+C are tested offline only.
 - [ ] We test and document what the laser does if the app crashes.
 
 ### D-06 ⬜ P1: Recover from disconnection
