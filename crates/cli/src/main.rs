@@ -103,6 +103,17 @@ enum Command {
         #[arg(long, default_value = "calibration-data")]
         calibration: PathBuf,
     },
+    /// Measure a flat grid of reflective markers in a recording
+    Markers {
+        folder: PathBuf,
+        /// Nearest accepted distance in millimetres. Aligned markers look
+        /// alike, so a narrow range is needed to match them
+        #[arg(long)]
+        near: f64,
+        /// Farthest accepted distance in millimetres
+        #[arg(long)]
+        far: f64,
+    },
     /// Make 3D points from Revo Scan's flat board images and measure flatness
     Board {
         /// Folder with LaserDataL0.bin, LaserDataR0.bin and so on
@@ -156,6 +167,7 @@ fn main() -> Result<()> {
             folder,
             calibration,
         } => dots::measure(&folder, &calibration),
+        Command::Markers { folder, near, far } => dots::measure_markers(&folder, &(near..=far)),
         Command::Board {
             folder,
             calibration,

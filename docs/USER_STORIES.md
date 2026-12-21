@@ -246,6 +246,7 @@ As a user, I want a known object measured correctly, so that we know the method 
 - [ ] Measured size is compared with a caliper measurement and with Revo Scan. Scale matches Revo Scan's points within 0.003%; the caliper check matters because both use the same calibration.
   First try on 2026-12-21, a cardboard box about 19 cm away (`recordings/m3-box-01`): height 90.5 to 90.6 mm against 91.1 with calipers, width 119.5 to 120.2 mm against 120.8. **Not passed:** we read 0.5 to 1.3 mm too small. It could be the box's rounded edges or a real scale error of about 0.6%; this test can't tell. The box was also nearer than 200 mm, and its top was cut off in the left image, so sizes came from its edges in a one-off script.
 - [ ] Repeat with something that has no edges to judge: distances between the dots on the calibration board, measured by the user. We measure a spacing of 20.000 mm in every position (varies by 0.002). That only shows we agree with the calibration, which assumes a spacing, so the real board must be measured: 8 spaces should be 160.0 mm.
+- [ ] Same check with 50 markers the user put on the box (`scanner markers`): we measure 10.989 mm across and 11.013 mm down, so 98.90 mm over 9 spaces and 44.05 mm over 4. Waiting for the caliper measurements.
 - [ ] The accuracy target is agreed here, from real data.
 
 ### L-06 🔨 P1: Export raw points
@@ -277,10 +278,10 @@ As a user, I want parallel-line mode for fine detail. *Needs X-02.*
 
 Both ways of scanning share the same tracking code. With markers fixed to the turntable plate, a turning table looks to the software like a scanner moving around the object, so any turntable works and no motor control is needed at first.
 
-### T-01 🔨 P1: Detect markers
+### T-01 ✅ P1: Detect markers
 As a user, I want reflective dots found automatically.
-- [ ] Ellipse centres are found at sub-pixel precision in both images.
-- [ ] We confirm which frames show markers clearly.
+- [x] Ellipse centres are found at sub-pixel precision in both images: within 0.05 px on synthetic images. Markers under the laser line are skipped, because it shifts their centres.
+- [x] We confirm which frames show markers clearly: normal single-line frames do, about 33 cm away (`recordings/m3-markers-01`). Cross and parallel modes are still to check.
 
 ### T-02 ⬜ P1: Locate markers in 3D
 As a developer, I want each marker's 3D centre and direction.

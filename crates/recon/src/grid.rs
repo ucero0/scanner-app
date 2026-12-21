@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use nalgebra::{Point3, Vector3};
+use nalgebra::{Matrix3, Point3, Vector3};
 
 /// How far a dot may be from its expected place, as a share of the spacing.
 const TOLERANCE: f64 = 0.2;
@@ -35,34 +35,17 @@ pub struct GridFit {
 impl GridFit {
     /// `None` when the dots do not form a grid.
     pub fn new(dots: &[Point3<f64>]) -> Option<Self> {
-        let cells = assign_cells(dots)?;
-        let count = |pick: fn(&Cell) -> i32| {
-            let mut values: Vec<_> = cells.values().map(pick).collect();
-            values.sort_unstable();
-            values.dedup();
-            values.len()
-        };
-        if count(|c| c.0) < 2 || count(|c| c.1) < 2 {
-            return None;
-        }
-
-        // Least squares for: dot = origin + column * a + row * b.
-        let mut normal = nalgebra::Matrix3::zeros();
-        let mut right = nalgebra::Matrix3::zeros();
-        for (&i, &(column, row)) in &cells {
-            let place = Vector3::new(1.0, column.into(), row.into());
-            normal += place * place.transpose();
-            right += place * dots[i].coords.transpose();
-        }
-        let solution = normal.try_inverse()? * right;
-        let part = |i: usize| solution.row(i).transpose();
-        let (origin, a, b) = (Point3::from(part(0)), part(1), part(2));
+        let connected = assign_cells(dots)?;
+        let first = Layout::fit(dots, &connected)?;
+        // The walk stops at gaps, such as a missing column. The first fit is
+        // good enough to place the dots beyond them.
+        let cells = first.cells(dots);
+        let layout = Layout::fit(dots, &cells)?;
         let errors = cells
             .iter()
-            .map(|(&i, &(column, row))| {
-                (dots[i] - (origin + a * f64::from(column) + b * f64::from(row))).norm()
-            })
+            .map(|(&i, &cell)| (dots[i] - layout.place(cell)).norm())
             .collect();
+        let Layout { origin, a, b } = layout;
         let (along_rows, along_columns) = if a.x.abs() >= b.x.abs() {
             (a, b)
         } else {
@@ -74,6 +57,62 @@ impl GridFit {
             along_columns,
             errors,
         })
+    }
+}
+
+/// Where each cell of a grid is: `origin + column * a + row * b`.
+struct Layout {
+    origin: Point3<f64>,
+    a: Vector3<f64>,
+    b: Vector3<f64>,
+}
+
+impl Layout {
+    /// Least-squares fit. `None` unless dots fill two rows and two columns.
+    fn fit(dots: &[Point3<f64>], cells: &BTreeMap<usize, Cell>) -> Option<Self> {
+        let several = |pick: fn(&Cell) -> i32| {
+            let mut values = cells.values().map(pick);
+            let first = values.next();
+            values.any(|v| Some(v) != first)
+        };
+        if !several(|c| c.0) || !several(|c| c.1) {
+            return None;
+        }
+        let mut normal = Matrix3::zeros();
+        let mut right = Matrix3::zeros();
+        for (&i, &(column, row)) in cells {
+            let factors = Vector3::new(1.0, column.into(), row.into());
+            normal += factors * factors.transpose();
+            right += factors * dots[i].coords.transpose();
+        }
+        let solution = normal.try_inverse()? * right;
+        let part = |i: usize| solution.row(i).transpose();
+        Some(Self {
+            origin: Point3::from(part(0)),
+            a: part(1),
+            b: part(2),
+        })
+    }
+
+    fn place(&self, (column, row): Cell) -> Point3<f64> {
+        self.origin + self.a * f64::from(column) + self.b * f64::from(row)
+    }
+
+    /// Gives a cell to every dot that lies close to one.
+    fn cells(&self, dots: &[Point3<f64>]) -> BTreeMap<usize, Cell> {
+        // The two directions are nearly square to each other, so projecting
+        // on each finds the right cell.
+        let steps = |v: Vector3<f64>, axis: &Vector3<f64>| {
+            (v.dot(axis) / axis.norm_squared()).round() as i32
+        };
+        let limit = TOLERANCE * self.a.norm();
+        let with_cell = dots.iter().enumerate().map(|(i, dot)| {
+            let offset = dot - self.origin;
+            (i, (steps(offset, &self.a), steps(offset, &self.b)))
+        });
+        with_cell
+            .filter(|&(i, cell)| (dots[i] - self.place(cell)).norm() < limit)
+            .collect()
     }
 }
 
@@ -122,7 +161,8 @@ mod tests {
         let a = Vector3::new(9.8, 0.0, 1.989_974_9);
         let b = Vector3::new(0.0, 10.0, 0.0);
         let dots: Vec<_> = (0..80)
-            .filter(|i| i % 11 != 3)
+            // A diagonal of missing dots, and a whole missing column.
+            .filter(|i| i % 11 != 3 && i % 10 != 5)
             .map(|i| {
                 Point3::new(-40.0, -30.0, 300.0) + a * f64::from(i % 10) + b * f64::from(i / 10)
             })
