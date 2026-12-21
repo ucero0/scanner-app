@@ -156,6 +156,7 @@ As a user, I want no lost frames, so that my scan has no gaps.
 As a developer, I want the 100-byte header decoded, so that I know which laser pattern each frame shows.
 - [x] Timestamp (`+0x14`) and direction (`+0x12`) match real frames: direction alternates 1, 0, 1, 0 and the clock always rises, in milliseconds. A frame counter at `+0x50` shows skipped frames, after which the same direction can come twice.
 - [ ] The meaning of each direction value (0, 1, 2, 4, 15) is documented for each mode. Start-up state and cross mode: 0 and 1 are the two diagonal directions of the cross pattern. Single-line mode: always 2. Parallel mode is still to test.
+- [x] The header does not report movement (compared still and moving recordings on 2026-12-21): direction only names the pattern, and no other value follows the motion. `+0x04` to `+0x07` hold random-looking values of unknown meaning. Revo Scan's gyroscope requests time out on this scanner, so tracking must use the images.
 
 ### V-04 🔨 P1: Save a test image
 As a developer, I want left and right images as PNG files, so that I can check them by eye.
