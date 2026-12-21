@@ -1,0 +1,383 @@
+# User stories: Rust scanner app for the MetroY Ultra
+
+Created 2026-12-21. The app talks **directly to the scanner over USB**, without Revopoint's `3DCamera.dll`. Technologies are in [TECH_STACK.md](TECH_STACK.md); protocol facts are in `RevoScan_SDK_Reference.md` ("Ref" below), in the separate research folder listed in [AGENTS.md](../AGENTS.md).
+
+**Status:** ✅ done · ⬜ to do · 🔒 blocked by an open question
+
+**Priority:** **P1** = needed for a first real 3D scan · **P2** = needed for a usable app · **P3** = later
+
+**Decided:** the app supports **both turntable and handheld** scanning (2026-12-21). Turntable comes first, because it can work with single-line mode alone and doesn't need the undecoded `metroExtra.bin`.
+
+**Assumptions, not yet confirmed:** standalone Windows app, reflective markers for tracking, one user on one PC.
+
+## Overview
+
+| Epic | Stories | Status |
+|---|---|---|
+| [0. Research](#epic-0-research) | R-01 to R-12 | ✅ Done |
+| [1. Project setup](#epic-1-project-setup) | S-01 to S-03 | ⬜ |
+| [2. Scanner connection](#epic-2-scanner-connection-and-commands) | D-01 to D-07 | ⬜ |
+| [3. Video capture](#epic-3-video-capture) | V-01 to V-05 | ⬜ |
+| [4. Recording and replay](#epic-4-recording-and-replay) | P-01 to P-03 | ⬜ |
+| [5. Calibration](#epic-5-calibration) | C-01 to C-04 | ⬜ |
+| [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | ⬜ |
+| [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | 🔒 partly |
+| [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | ⬜ |
+| [9. App interface](#epic-9-app-interface) | U-01 to U-07 | ⬜ |
+| [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-06 | ⬜ |
+| [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | 🔒 partly |
+| [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
+
+## Milestones
+
+| Milestone | Stories | It is reached when |
+|---|---|---|
+| **M1. Talk to the scanner** | S-01 to S-03, D-01 to D-03, C-01 | Calibration read from the scanner matches the copy on disk |
+| **M2. Record frames** | D-04 to D-07, V-01 to V-05, P-01 to P-03 | A laser scan is recorded and replayed without the scanner |
+| **M3. First 3D points** | C-02 to C-03, L-01 to L-06 | Single-line scan of a known object has the right size |
+| **M4. Turntable scan** | T-01 to T-04, T-07, U-01 to U-03 | One full turn builds one aligned cloud on screen, using single-line mode |
+| **M5. Handheld scan** | X-01 to X-04, T-05, U-04 to U-05 | Moving the scanner around an object builds one aligned cloud |
+| **M6. Finished model** | C-04, T-06, T-08 to T-09, U-06 to U-07, M-01 to M-06, Q-01 to Q-03 | A scan exports as a clean STL |
+
+Epic 11 and T-10 come after M6, or earlier if they become important.
+
+---
+
+## Epic 0: Research
+
+All done by reading files, code, logs and the Windows device list. **Nothing has been sent to the scanner yet.**
+
+| ID | Completed task | Result |
+|---|---|---|
+| R-01 ✅ | List the functions of `3DCamera.dll` | 120 exports catalogued (Ref 1–10) |
+| R-02 ✅ | Decompile the SDK | 5,909 SDK and 1,616 algorithm functions in the research folder's `re-work/` |
+| R-03 ✅ | Recover signatures and data structures | Ref 16 and 18 |
+| R-04 ✅ | Decode extension settings | 89 IDs in `RevoScan_Extension_IDs.md`; a few meanings still open (Ref 20.5) |
+| R-05 ✅ | Document the USB/HID command protocol | Frame format, file read, register writes (Ref 17) |
+| R-06 ✅ | Identify the scanner model | MetroY Ultra, code `0L8`, type 36 (Ref 14, 16.6a) |
+| R-07 ✅ | Understand the 3D pipeline in laser modes | Scanner sends stereo images; the PC computes the points (Ref 15, 21) |
+| R-08 ✅ | Find the frame metadata | First 100 bytes of each PAIR frame; byte `0x12` is the direction tag (Ref 21.3). From code, not yet seen in a real frame |
+| R-09 ✅ | Find the calibration files | `camparam.yaml` is readable text; stereo baseline about 128 mm |
+| R-10 ✅ | Extract the cross-line start-up sequence | Timed commands from `sdk.log`, listed in D-05 |
+| R-11 ✅ | Check how Windows sees the scanner | USB `2207:110C`: two camera devices plus one HID device, so no custom driver |
+| R-12 ✅ | Choose the approach | Direct USB, starting with single-line laser mode |
+
+---
+
+## Epic 1: Project setup
+
+### S-01 ⬜ P1: Install the tools
+As a developer, I want Rust and its build tools installed, so that I can compile the app.
+- [ ] `rustc` and `cargo` run in a new terminal.
+- [ ] A hello-world program builds with the MSVC toolchain.
+
+### S-02 ⬜ P1: Create the project
+As a developer, I want a workspace split into clear crates, so that each part can be tested alone.
+- [x] The project is in Git and **outside OneDrive** (`C:\dev\scanner-app`).
+- [ ] The crates in [TECH_STACK.md](TECH_STACK.md#project-layout) exist and build.
+- [ ] No Revopoint DLL, decompiled code or CloudClean code is in the repository.
+
+### S-03 ⬜ P1: Automatic checks
+As a developer, I want formatting, lint and tests to run with one command, so that mistakes are caught early.
+- [ ] One command runs format check, lint and all tests that need no scanner.
+- [ ] Tests that need the scanner are separate and never run by default.
+
+## Epic 2: Scanner connection and commands
+
+### D-01 ⬜ P1: Find the scanner
+As a user, I want the app to detect my scanner, so that I don't have to configure anything.
+- [ ] Finds USB `2207:110C` and shows its serial number.
+- [ ] Clear messages for "not connected" and "in use by another program".
+
+### D-02 ⬜ P1: Read a file from the scanner
+As a developer, I want to read files over HID, so that I can get the factory calibration.
+- [ ] Reads `/data/camparam/camparam.yaml` with command `00 05`.
+- [ ] Handles multi-report replies, "not found" and timeouts.
+- [ ] Only paths on an approved list can be read.
+
+### D-03 ⬜ P1: Block dangerous commands
+As a user, I want the app to be unable to damage my scanner, so that a bug can't brick it.
+- [ ] Only approved registers can be written, each with a checked value range.
+- [ ] The app has no function that accepts free-form shell text.
+- [ ] Firmware, recovery, network, region-code and file-write commands do not exist in the code.
+- [ ] Unit tests prove unapproved registers and values are rejected **before D-04 is tried on the scanner**.
+
+### D-04 ⬜ P1: Send a setting
+As a developer, I want to write one register at a time, so that the scanner stays stable.
+- [ ] Commands are queued with a safe delay (start at about 150 ms, Ref 17.1).
+- [ ] Frame time `0x910` and exposure `0x911` can only be set together.
+- [ ] Every command and reply is logged.
+
+### D-05 ⬜ P1: Start and stop laser mode
+As a user, I want to turn the laser on and off, so that I can scan.
+- [ ] Cross-line mode follows the sequence Revo Scan logged:
+  start stream → `0x707 200 600` → `0x3001 7` → `0xb01 0` → `0xb05 0` → `0x488 0` → `0x903 0x10` → `0xb07 42` → `0xb01 1` → `0xb04 1` → `0x910 7000` → `0x911 200` → `0x48d 255` → `0xb08 218` → `0xb07 42` → `0xb04 1`
+- [ ] Single-line uses `0x3001 9` (seen by CloudClean, not in our logs, so confirm it).
+- [ ] The laser turns off on stop, on normal exit and after a handled error.
+- [ ] We test and document what the laser does if the app crashes.
+
+### D-06 ⬜ P1: Recover from disconnection
+As a user, I want the app to survive an unplugged cable or scanner reset, so that I don't lose my work.
+- [ ] The app detects a lost scanner or stalled video and reports it.
+- [ ] After reconnection it replays the full start-up sequence.
+
+### D-07 ⬜ P2: Adjust exposure, gain and laser brightness
+As a user, I want to adjust brightness, so that I can scan dark and shiny objects.
+- [ ] Controls for exposure, gain and laser brightness, with safe limits.
+- [ ] Changes apply without restarting the stream.
+
+## Epic 3: Video capture
+
+### V-01 ⬜ P1: Receive stereo video
+As a developer, I want raw frames from the depth camera, so that I can process them.
+- [ ] We list the formats Windows offers and record them in the reference.
+- [ ] Frames arrive unmodified, with no colour conversion.
+- [ ] Expected layout, to confirm: 1600×2400, 8-bit grey, left image above right.
+
+### V-02 ⬜ P1: Keep up with full speed
+As a user, I want no lost frames, so that my scan has no gaps.
+- [ ] Sustains about 88 frames/s (about 340 MB/s) for 60 seconds.
+- [ ] Dropped frames are counted and shown.
+- [ ] Slow processing never blocks capture.
+
+### V-03 ⬜ P1: Read the frame metadata
+As a developer, I want the 100-byte header decoded, so that I know which laser pattern each frame shows.
+- [ ] Timestamp (`+0x14`) and direction (`+0x12`) match real frames.
+- [ ] The meaning of each direction value (0, 1, 2, 4, 15) is documented for each mode.
+
+### V-04 ⬜ P1: Save a test image
+As a developer, I want left and right images as PNG files, so that I can check them by eye.
+- [ ] One command saves a pair, plus its metadata.
+
+### V-05 ⬜ P2: Automatic exposure
+As a user, I want laser brightness to adjust itself, so that lines are neither too dark nor saturated.
+- [ ] Uses measured line brightness, and can be turned off.
+
+## Epic 4: Recording and replay
+
+### P-01 ⬜ P1: Record a session
+As a developer, I want to save raw frames, so that I can develop without the scanner.
+- [ ] Saves frames, metadata, settings and calibration together.
+- [ ] Shows disk use. Raw video is about 20 GB per minute, so recording stops safely before the disk is full.
+- [ ] Default folder is outside OneDrive.
+
+### P-02 ⬜ P1: Replay a session
+As a developer, I want a recording to behave like a live scanner, so that the same code handles both.
+- [ ] Capture and replay share one interface.
+- [ ] Replay runs at real speed, at full speed or frame by frame.
+
+### P-03 ⬜ P1: Reference recordings
+As a developer, I want a small set of standard recordings, so that I can detect when a change makes results worse.
+- [ ] Includes a flat surface, an object of known size and a marker board.
+- [ ] Short extracts are small enough for automatic tests.
+
+## Epic 5: Calibration
+
+### C-01 ⬜ P1: Load the stereo calibration
+As a developer, I want `camparam.yaml` parsed, so that I can turn pixels into millimetres.
+- [ ] Reads both cameras, distortion, rotation and translation.
+- [ ] Values read from the scanner match the copy Revo Scan saved.
+- [ ] A calibration whose serial doesn't match the scanner is rejected.
+
+### C-02 ⬜ P1: Rectify the images
+As a developer, I want matching points to lie on the same row, so that matching is simple.
+- [ ] Results agree with OpenCV on the same inputs.
+- [ ] Row error on real matched points is measured and reported.
+
+### C-03 ⬜ P1: Triangulate a point
+As a developer, I want a matched pair turned into X, Y, Z in millimetres.
+- [ ] Synthetic points are recovered correctly in tests.
+
+### C-04 ⬜ P2: Check accuracy
+As a user, I want to test accuracy with a known object, so that I can trust my measurements.
+- [ ] Reports the error in millimetres and warns when it is too high.
+
+## Epic 6: Single-line 3D
+
+Single-line comes first because one line has no matching ambiguity and needs only the stereo calibration.
+
+### L-01 ⬜ P1: Find the laser line
+As a developer, I want the line centre at sub-pixel precision, so that depth is accurate.
+- [ ] Works along the full line at any angle.
+- [ ] On synthetic lines the error is at most 0.05 px. (At 300 mm, 1 px of error is about 0.4 mm of depth.)
+
+### L-02 ⬜ P1: Reject false lines
+As a user, I want reflections and background light ignored, so that my scan has no stray points.
+- [ ] Saturated, too-wide and too-weak detections are filtered.
+
+### L-03 ⬜ P1: Match left and right
+As a developer, I want each left point paired with its right point.
+- [ ] Matches along the rectified row, within the working depth range.
+- [ ] Ambiguous matches are dropped, not guessed.
+
+### L-04 ⬜ P1: Create a 3D profile
+As a user, I want each frame to give a line of 3D points.
+- [ ] A flat surface gives a straight profile; the deviation is reported.
+
+### L-05 ⬜ P1: Validate the size
+As a user, I want a known object measured correctly, so that we know the method works.
+- [ ] Measured size is compared with a caliper measurement and with Revo Scan.
+- [ ] The accuracy target is agreed here, from real data.
+
+### L-06 ⬜ P1: Export raw points
+As a user, I want points saved as PLY, so that I can view them in other tools.
+- [ ] The file opens correctly in a standard viewer.
+
+## Epic 7: Cross and parallel lines
+
+### X-01 🔒 P1: Decode `metroExtra.bin`
+As a developer, I want the laser-plane calibration, so that I can tell many lines apart.
+- [ ] The file layout is documented. (First look: serial, date, then numbers that appear to be grouped in 240-row bands.)
+- [ ] Predicted lines match lines seen in a recording.
+- [ ] **Fallback:** if it can't be decoded, we measure the laser planes ourselves using a flat board.
+
+### X-02 🔒 P1: Identify each line
+As a developer, I want to know which laser line each point belongs to, so that left and right are matched correctly. *Needs X-01.*
+- [ ] Wrong-match rate is measured on reference recordings.
+
+### X-03 ⬜ P1: Scan with cross lines
+As a user, I want cross-line mode, so that I can scan faster. *Needs X-02.*
+- [ ] Both line directions are separated and reconstructed.
+- [ ] Results agree with single-line mode on the same object.
+
+### X-04 ⬜ P2: Scan with parallel lines
+As a user, I want parallel-line mode for fine detail. *Needs X-02.*
+- [ ] Uses `0x3001 11`; confirm on the scanner.
+
+## Epic 8: Markers, tracking and turntable
+
+Both ways of scanning share the same tracking code. With markers fixed to the turntable plate, a turning table looks to the software like a scanner moving around the object, so any turntable works and no motor control is needed at first.
+
+### T-01 ⬜ P1: Detect markers
+As a user, I want reflective dots found automatically.
+- [ ] Ellipse centres are found at sub-pixel precision in both images.
+- [ ] We confirm which frames show markers clearly.
+
+### T-02 ⬜ P1: Locate markers in 3D
+As a developer, I want each marker's 3D centre and direction.
+- [ ] Distance between two fixed markers is stable across frames.
+
+### T-03 ⬜ P1: Track position from markers
+As a user, I want the app to know how the scanner and object move relative to each other, so that all sides line up.
+- [ ] Position is calculated from at least three well-spread markers.
+- [ ] Wrong matches are rejected.
+- [ ] Laser and marker data taken at different moments are time-aligned.
+
+### T-04 ⬜ P1: Build the marker map
+As a user, I want new markers added as I move.
+- [ ] Returning to the start position gives a measured drift.
+
+### T-05 ⬜ P2: Recover lost tracking
+As a user, I want scanning to resume when I return to a known area.
+- [ ] No points are added while tracking is lost.
+
+### T-06 ⬜ P2: Refine all positions
+As a user, I want the full scan optimised at the end, so that errors don't build up.
+- [ ] Drift is lower than before optimisation on reference recordings.
+
+### T-07 ⬜ P1: Scan on a turntable with markers
+As a user, I want to place an object on a marked plate and turn it, so that I can scan all around with the scanner fixed.
+- [ ] Works with any turntable, turned by motor or by hand.
+- [ ] Points from the plate and background are removed.
+- [ ] After a full turn, the start and end line up; the gap is reported.
+
+### T-08 ⬜ P2: Find the rotation axis
+As a user, I want the turntable's axis measured, so that its angle can be used for alignment.
+- [ ] The axis is calculated from marker positions during one turn.
+- [ ] The app detects when the scanner has moved and asks to measure again.
+- [ ] A known angle fills in when too few markers are visible.
+
+### T-09 ⬜ P2: Combine several positions
+As a user, I want to flip the object or change the scanner angle, so that I can capture the top and bottom.
+- [ ] Separate scans are aligned using shared markers or shared shape.
+
+### T-10 🔒 P3: Control the turntable
+As a user, I want the app to turn the table and stop after a full turn. *Needs the turntable model and its protocol.*
+- [ ] Start, stop, speed and angle work from the app.
+
+## Epic 9: App interface
+
+### U-01 ⬜ P1: Main window
+As a user, I want to see scanner status and start, pause and stop.
+
+### U-02 ⬜ P1: Camera preview
+As a user, I want left and right live images with detected lines and markers drawn on top.
+
+### U-03 ⬜ P1: Live 3D view
+As a user, I want points to appear as I scan, and to rotate, pan and zoom.
+- [ ] Display stays smooth and never slows capture.
+
+### U-04 ⬜ P1: Distance guide
+As a user, I want to see if I'm too close or too far.
+
+### U-05 ⬜ P1: Tracking warning
+As a user, I want a clear signal when tracking is lost.
+
+### U-06 ⬜ P2: Save and open projects
+As a user, I want to continue my work later.
+- [ ] A crash loses at most the last few seconds of scanning.
+
+### U-07 ⬜ P2: Edit points
+As a user, I want to select and delete unwanted points, with undo.
+
+## Epic 10: Fusion and mesh
+
+### M-01 ⬜ P2: Merge frames
+As a user, I want one clean cloud at a chosen point spacing.
+
+### M-02 ⬜ P2: Remove noise
+As a user, I want isolated points removed.
+
+### M-03 ⬜ P2: Create a mesh
+As a user, I want a surface I can print or import into CAD.
+
+### M-04 ⬜ P2: Fill holes
+As a user, I want small gaps and marker spots filled, with a size limit I control.
+
+### M-05 ⬜ P2: Simplify the mesh
+As a user, I want fewer triangles without losing important detail.
+
+### M-06 ⬜ P2: Export
+As a user, I want STL, OBJ and PLY files in millimetres.
+- [ ] Exported dimensions match the app's measurements.
+
+## Epic 11: Full-field HD and colour
+
+### H-01 🔒 P3: Start Full-field HD
+As a user, I want dense depth without laser lines.
+- [ ] The direct USB start-up sequence is worked out from `sdk.log` and confirmed.
+- [ ] **Fallback:** load `3DCamera.dll` from the user's own Revo Scan installation, for this mode only.
+
+### H-02 🔒 P3: Decode the depth image
+As a developer, I want depth in millimetres from format `0x109`. *Needs H-01.*
+- [ ] Depth scale 0.01 and the extra plane are confirmed.
+
+### H-03 ⬜ P3: Add colour
+As a user, I want colour from the RGB camera on my model.
+
+## Epic 12: Release
+
+### Q-01 ⬜ P2: Installer
+As a user, I want to install the app without developer tools.
+
+### Q-02 ⬜ P2: Problem report
+As a user, I want to export logs, so that problems can be diagnosed.
+- [ ] The scanner serial number is removed unless I choose to include it.
+
+### Q-03 ⬜ P2: Licence check
+As a developer, I want the licences of all libraries checked before sharing the app.
+- [ ] The Revo Scan licence terms have been read.
+
+---
+
+## Open questions
+
+| Question | Affects | How we answer it |
+|---|---|---|
+| Which turntable do you have, if any? | T-10 | Tell us the model; markers work with any |
+| Will this be shared or sold, or only used by you? | Epic 12 | Your decision |
+| What accuracy do you need? | L-05, C-04 | Your decision, after the first real data |
+| What video format does Windows offer? | V-01 | Test on the scanner |
+| What does each direction value mean? | V-03, X-02, T-01 | Record real frames |
+| What is the layout of `metroExtra.bin`? | X-01 | Analyse the file against recordings |
+| Does the laser stay on if the app crashes? | D-05 | Controlled test |

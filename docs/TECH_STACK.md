@@ -1,0 +1,152 @@
+# Technology stack
+
+Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Versions are the latest stable releases on crates.io that day. This is the plan: none of it has been built or tested yet.
+
+## Decisions
+
+| Topic | Decision | Reason |
+|---|---|---|
+| Scanner access | **Direct USB** | Laser modes send raw images, and the DLL can't turn them into 3D without a file we don't have |
+| Language | **Rust** | Speed and memory safety with about 340 MB/s of video |
+| Platform | **Windows 11, 64-bit** | Your current PC. Only the video capture code depends on Windows |
+| First scan mode | **Single-line laser** | No ambiguity about which line is which |
+| Ways to scan | **Turntable and handheld** | Same marker tracking for both. Turntable first, because single-line mode is enough for it |
+| Revopoint DLLs | **Not used** | Possible exception: Full-field HD (story H-01) |
+
+## Core tools
+
+| Tool | Version | Status on this PC |
+|---|---|---|
+| Rust (stable, `x86_64-pc-windows-msvc`) | 1.100.1 | **Not found, to install** |
+| Microsoft C++ build tools | 2022 | Visual Studio folders exist; the C++ component still needs checking |
+| Git | any recent | To check |
+| GPU | RTX 2070 SUPER, 8 GB | Present |
+
+## Libraries
+
+### Scanner and video
+
+| Need | Library | Version | Notes |
+|---|---|---|---|
+| Commands over HID | `hidapi` | 2.6.7 | 1024-byte reports; Windows already has the driver |
+| Video capture | `windows` (Media Foundation) | 0.101.0 | Direct access gives raw frames with no hidden conversion |
+| Raw bytes to structures | `bytemuck` | 1.25.2 | Frame metadata and binary files |
+
+### Processing
+
+| Need | Library | Version | Notes |
+|---|---|---|---|
+| Geometry and matrices | `nalgebra` | 0.35.0 | Calibration, triangulation, poses |
+| Large optimisation problems | `faer` | 0.24.4 | Final position refinement only (T-06) |
+| Use all CPU cores | `rayon` | 1.12.0 | First version of every algorithm |
+| Passing frames between threads | `crossbeam-channel` | 0.5.17 | Fixed-size queues, so memory can't grow without limit |
+| Nearest-point search | `kiddo` | 6.4.0 | Markers and noise removal |
+| GPU computing | `wgpu` | **30.x** | See the version warning below |
+
+### Interface
+
+| Need | Library | Version | Notes |
+|---|---|---|---|
+| Window and controls | `eframe` / `egui` | 0.38.1 | Simple and suited to live data |
+| 3D view | `wgpu` | **30.x** | Shares the GPU with processing |
+| File dialogs | `rfd` | 0.18.0 | Native Windows dialogs |
+
+> **Version warning:** the newest `wgpu` is 31.0.1, but `eframe` 0.38.1 requires `wgpu` 30. Use 30 everywhere, otherwise the interface and our GPU code can't share data.
+
+### Files
+
+| Need | Library | Version | Notes |
+|---|---|---|---|
+| Settings | `serde` + `toml` | 1.0.230 / 1.2.3 | Readable text files |
+| Project database | `rusqlite` | 0.44.0 | Frames, poses and markers; protects against crashes |
+| Compressing recordings | `lz4_flex` | 0.14.2 | Optional; measure speed and benefit first |
+| PNG images | `image` | 0.25.10 | Debug images |
+| PLY | `ply-rs-bw` | 4.0.1 | |
+| STL | `stl_io` | 0.11.1 | |
+| OBJ | Our own writer | – | Simple text format |
+| `camparam.yaml` | Our own small reader | – | OpenCV's YAML header and matrix tags are non-standard, so a general parser may reject them |
+
+### Quality
+
+| Need | Library | Version |
+|---|---|---|
+| Errors | `thiserror` (libraries), `anyhow` (programs) | 2.0.21 / 1.0.105 |
+| Logs | `tracing`, `tracing-subscriber` | 0.1.45 / 0.3.24 |
+| Command-line tools | `clap` | 4.6.10 |
+| Comparing decimals in tests | `approx` | 0.7.0 |
+| Randomised tests | `proptest` | 1.12.0 |
+| Speed measurement | `criterion` | 0.8.2 |
+
+## What we write ourselves
+
+| Part | Method | Story |
+|---|---|---|
+| Laser line centre | Steger ridge detection | L-01 |
+| Line matching and identification | Stereo rows plus laser planes | L-03, X-02 |
+| Marker detection | Edges and ellipse fitting | T-01 |
+| Tracking | Marker matching, Kabsch alignment, outlier rejection | T-03 |
+| Position refinement | Bundle adjustment | T-06 |
+| Turntable axis | Circle fit to marker paths | T-08 |
+| Fusion and mesh | To choose with real data: TSDF with marching cubes, or a point-based method | M-01, M-03 |
+
+There is no complete Rust equivalent of Open3D, so this is the largest part of the work.
+
+**Python with OpenCV and Open3D** may be used as a development tool to compare results. It won't be part of the app.
+
+## Project layout
+
+```
+scanner-app/
+├─ crates/
+│  ├─ device/       USB commands, approved-command list, video capture
+│  ├─ recording/    record and replay sessions
+│  ├─ calibration/  camparam.yaml, metroExtra.bin, rectification
+│  ├─ recon/        lines, markers, matching, 3D points
+│  ├─ tracking/     scanner position, marker map, refinement
+│  ├─ fusion/       merging, mesh, export
+│  ├─ cli/          test and diagnostic commands
+│  └─ app/          windows and 3D view
+└─ testdata/        short recordings and synthetic images
+```
+
+Only `device` touches the hardware. Everything else also works from a recording.
+
+## Data flow
+
+```mermaid
+flowchart LR
+    S["Scanner"] -->|"USB video"| V["Capture"]
+    A["Commands"] -->|"HID"| S
+    V --> R["Recorder"]
+    V --> P["Lines and markers"]
+    R -->|"replay"| P
+    P --> T["3D points and tracking"]
+    T --> F["Fusion"]
+    F --> U["3D view and export"]
+```
+
+## Rules
+
+1. **Approved commands only.** The HID channel runs commands with full rights on the scanner. The app sends only listed registers with checked values, and has no firmware or free-form shell function.
+2. **CPU first, GPU second.** Get a correct, tested version, then speed it up and compare the results.
+3. **Capture never waits.** If processing is slow, frames are dropped and counted.
+4. **Development outside OneDrive.** Raw recording is about 20 GB per minute. Drive A: had 494 GB free, C: 441 GB and B: 213 GB on 2026-12-21.
+5. **Clean code origin.** No Revopoint DLLs, no pasted decompiled code, and no CloudClean code, since it has no licence. We use protocol facts and write our own implementation.
+
+## Alternatives not chosen
+
+| Alternative | Why not |
+|---|---|
+| `3DCamera.dll` | Can't produce laser points here; structures partly inferred; requires Revo Scan |
+| `nokhwa` (camera library) | Extra layer over Media Foundation, when we need exact control of raw frames |
+| CUDA | Works only on NVIDIA; `wgpu` works on most GPUs. Reconsider if speed is insufficient |
+| OpenCV inside the app | Heavy C++ dependency for the few functions we need |
+| Tauri / web interface | Sending large live 3D data to a web view adds work |
+
+## Still to confirm
+
+- The exact video format Windows offers for the depth camera (V-01).
+- That Media Foundation sustains full speed without losing frames (V-02).
+- Whether the CPU is fast enough for live processing, or the GPU is needed from M4.
+- The meshing method (M-03).
+- Turntable control (T-10). Revopoint's uses Bluetooth; a library such as `btleplug` would be evaluated then.
