@@ -18,7 +18,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 |---|---|---|
 | [0. Research](#epic-0-research) | R-01 to R-12 | ✅ Done |
 | [1. Project setup](#epic-1-project-setup) | S-01 to S-04 | S-01 to S-03 done |
-| [2. Scanner connection](#epic-2-scanner-connection-and-commands) | D-01 to D-07 | D-02 to D-04 done; D-01, D-05 in progress |
+| [2. Scanner connection](#epic-2-scanner-connection-and-commands) | D-01 to D-08 | D-02 to D-04 done; D-01, D-05, D-08 in progress |
 | [3. Video capture](#epic-3-video-capture) | V-01 to V-05 | V-01 done; V-02 to V-04 in progress |
 | [4. Recording and replay](#epic-4-recording-and-replay) | P-01 to P-03 | P-01, P-02 done |
 | [5. Calibration](#epic-5-calibration) | C-01 to C-04 | C-01 to C-03 done |
@@ -136,6 +136,13 @@ As a user, I want the app to survive an unplugged cable or scanner reset, so tha
 As a user, I want to adjust brightness, so that I can scan dark and shiny objects.
 - [ ] Controls for exposure, gain and laser brightness, with safe limits.
 - [ ] Changes apply without restarting the stream.
+
+### D-08 🔨 P2: Know the scanner's temperature
+As a user, I want to know when the scanner is much colder or warmer than at calibration, so that I can trust precise measurements.
+- [x] `scanner temperature` reads the sensors on the real scanner with the laser off. It only asks for values.
+- [x] It shows the temperature at calibration, read from the scanner. Revo Scan stores the average of the three internal sensors, without the processor, so we compare that average.
+- [ ] Recordings save the temperature at the start. Built and tested offline; still to be checked in a real recording.
+- [ ] The warning limit is based on a measurement. It is 5 °C for now, which is a guess.
 
 ## Epic 3: Video capture
 

@@ -27,14 +27,16 @@ impl SessionWriter {
     pub fn create(
         folder: &Path,
         settings: Vec<String>,
+        temperature: Option<f64>,
         calibration: &[(&str, &[u8])],
     ) -> Result<Self, RecordingError> {
-        Self::with_reserve(folder, settings, calibration, RESERVED_BYTES)
+        Self::with_reserve(folder, settings, temperature, calibration, RESERVED_BYTES)
     }
 
     fn with_reserve(
         folder: &Path,
         settings: Vec<String>,
+        temperature: Option<f64>,
         calibration: &[(&str, &[u8])],
         reserved: u64,
     ) -> Result<Self, RecordingError> {
@@ -52,6 +54,7 @@ impl SessionWriter {
             version: VERSION,
             created: since_1970.unwrap_or_default().as_secs(),
             settings,
+            temperature,
         };
         let text = toml::to_string(&info).map_err(|e| RecordingError::Info(e.to_string()))?;
         fs::write(folder.join(INFO_FILE), text)?;
@@ -115,15 +118,15 @@ mod tests {
     #[test]
     fn refuses_to_fill_the_disk() {
         let folder = tempfile::tempdir().unwrap();
-        let result = SessionWriter::with_reserve(folder.path(), vec![], &[], u64::MAX);
+        let result = SessionWriter::with_reserve(folder.path(), vec![], None, &[], u64::MAX);
         assert!(matches!(result, Err(RecordingError::DiskFull { .. })));
     }
 
     #[test]
     fn never_overwrites_a_recording() {
         let folder = tempfile::tempdir().unwrap();
-        SessionWriter::with_reserve(folder.path(), vec![], &[], 0).unwrap();
-        let again = SessionWriter::with_reserve(folder.path(), vec![], &[], 0);
+        SessionWriter::with_reserve(folder.path(), vec![], None, &[], 0).unwrap();
+        let again = SessionWriter::with_reserve(folder.path(), vec![], None, &[], 0);
         assert!(matches!(again, Err(RecordingError::AlreadyExists)));
     }
 }

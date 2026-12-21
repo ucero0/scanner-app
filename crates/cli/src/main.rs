@@ -12,6 +12,7 @@ use tracing_subscriber::EnvFilter;
 
 mod dots;
 mod points;
+mod temperature;
 mod video;
 
 use video::CameraArgs;
@@ -36,6 +37,8 @@ enum Command {
         #[arg(long, value_name = "FOLDER")]
         save: Option<PathBuf>,
     },
+    /// Show the scanner's temperature now and at calibration (laser stays off)
+    Temperature,
     /// List the video formats of both cameras, without starting video
     Formats,
     /// Save stereo image pairs as PNG files
@@ -134,6 +137,7 @@ fn main() -> Result<()> {
         .init();
     match Args::parse().command {
         Command::Info => info(),
+        Command::Temperature => temperature::show(),
         Command::Formats => video::formats(),
         Command::Grab {
             folder,

@@ -6,7 +6,8 @@ use thiserror::Error;
 
 use crate::ReadableFile;
 use crate::conflict::running_revopoint_app;
-use crate::reader::{Link, ReadError, read_file};
+use crate::reader::{Link, ReadError, read_file, read_temperatures};
+use crate::temperature::Temperatures;
 
 const VENDOR_ID: u16 = 0x2207;
 const PRODUCT_ID: u16 = 0x110C;
@@ -79,6 +80,11 @@ impl Scanner {
     /// Reads one approved file. This changes nothing on the scanner.
     pub fn read_file(&self, file: ReadableFile) -> Result<Vec<u8>, ReadError> {
         read_file(self, file, READ_TIMEOUT)
+    }
+
+    /// Reads the temperatures. This changes nothing on the scanner.
+    pub fn temperatures(&self) -> Result<Temperatures, ReadError> {
+        read_temperatures(self, READ_TIMEOUT)
     }
 }
 

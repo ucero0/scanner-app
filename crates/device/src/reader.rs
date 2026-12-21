@@ -6,7 +6,11 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 
 use crate::ReadableFile;
-use crate::protocol::{HEADER_SIZE, REPORT_SIZE, Reply, parse_reply, read_request};
+use crate::protocol::{
+    HEADER_SIZE, Kind, READ_FILE, READ_PROPERTY, REPORT_SIZE, Reply, parse_reply,
+    parse_temperatures, read_request, temperature_request,
+};
+use crate::temperature::Temperatures;
 
 /// The SDK allows up to 1 MB for calibration files.
 const MAX_FILE_SIZE: usize = 1024 * 1024;
@@ -14,16 +18,18 @@ const MAX_STALE_REPORTS: usize = 256;
 
 #[derive(Debug, Error)]
 pub enum ReadError {
-    #[error("the scanner does not have the file {0}")]
+    #[error("the scanner does not have {0}")]
     NotFound(&'static str),
-    #[error("the scanner refused to send {file} (status {status})")]
-    Refused { file: &'static str, status: u16 },
+    #[error("the scanner refused to send {name} (status {status})")]
+    Refused { name: &'static str, status: u16 },
     #[error("the scanner did not answer in time")]
     NoAnswer,
     #[error("the scanner stopped sending after {received} of {expected} bytes")]
     Incomplete { received: usize, expected: usize },
     #[error("the scanner reported an invalid file size ({0} bytes)")]
     BadLength(usize),
+    #[error("the scanner sent temperatures that make no sense")]
+    BadTemperatures,
     #[error("USB communication failed; is the scanner still connected? ({0})")]
     Usb(String),
 }
@@ -34,37 +40,64 @@ pub(crate) trait Link {
     fn read(&self, buffer: &mut [u8], timeout: Duration) -> Result<usize, ReadError>;
 }
 
+/// Asks for something and returns its length and the size of the first report.
+fn ask(
+    link: &impl Link,
+    request: &[u8],
+    kind: Kind,
+    name: &'static str,
+    report: &mut [u8],
+    deadline: Instant,
+) -> Result<(usize, usize), ReadError> {
+    // Leftovers from an interrupted read would otherwise be taken as data.
+    for _ in 0..MAX_STALE_REPORTS {
+        if link.read(report, Duration::ZERO)? == 0 {
+            break;
+        }
+    }
+    link.write(request)?;
+    loop {
+        let count = read_before(link, report, deadline)?.ok_or(ReadError::NoAnswer)?;
+        match parse_reply(&report[..count], kind) {
+            Some(Reply::Found { length }) => return Ok((length, count)),
+            Some(Reply::NotFound) => return Err(ReadError::NotFound(name)),
+            Some(Reply::Failed(status)) => return Err(ReadError::Refused { name, status }),
+            None => tracing::debug!(count, "ignored an unrelated report"),
+        }
+    }
+}
+
+pub(crate) fn read_temperatures(
+    link: &impl Link,
+    timeout: Duration,
+) -> Result<Temperatures, ReadError> {
+    let mut report = [0; REPORT_SIZE];
+    let (length, count) = ask(
+        link,
+        &temperature_request(),
+        READ_PROPERTY,
+        "temperatures",
+        &mut report,
+        Instant::now() + timeout,
+    )?;
+    // The answer always fits in one report.
+    let end = count.min(HEADER_SIZE.saturating_add(length));
+    let values = parse_temperatures(&report[HEADER_SIZE..end]);
+    values
+        .and_then(|v| Temperatures::new(&v))
+        .ok_or(ReadError::BadTemperatures)
+}
+
 pub(crate) fn read_file(
     link: &impl Link,
     file: ReadableFile,
     timeout: Duration,
 ) -> Result<Vec<u8>, ReadError> {
     let mut report = [0; REPORT_SIZE];
-
-    // Leftovers from an interrupted read would otherwise be taken as file data.
-    for _ in 0..MAX_STALE_REPORTS {
-        if link.read(&mut report, Duration::ZERO)? == 0 {
-            break;
-        }
-    }
-
-    link.write(&read_request(file))?;
     let deadline = Instant::now() + timeout;
-
-    let (length, first) = loop {
-        let count = read_before(link, &mut report, deadline)?.ok_or(ReadError::NoAnswer)?;
-        match parse_reply(&report[..count]) {
-            Some(Reply::Found { length }) => break (length, count),
-            Some(Reply::NotFound) => return Err(ReadError::NotFound(file.file_name())),
-            Some(Reply::Failed(status)) => {
-                return Err(ReadError::Refused {
-                    file: file.file_name(),
-                    status,
-                });
-            }
-            None => tracing::debug!(count, "ignored an unrelated report"),
-        }
-    };
+    let request = read_request(file);
+    let name = file.file_name();
+    let (length, first) = ask(link, &request, READ_FILE, name, &mut report, deadline)?;
     if length == 0 || length > MAX_FILE_SIZE {
         return Err(ReadError::BadLength(length));
     }
@@ -148,6 +181,44 @@ mod tests {
         FakeScanner {
             answer: RefCell::new(reports.collect()),
             ..Default::default()
+        }
+    }
+
+    /// A real reading from Revo Scan's log, in the layout the SDK expects.
+    fn temperature_answer(kind: u32, values: &[i32], count: u32) -> FakeScanner {
+        let mut body = Vec::new();
+        for word in [kind, 1, count] {
+            body.extend(word.to_le_bytes());
+        }
+        body.extend(values.iter().flat_map(|v| v.to_le_bytes()));
+        let link = answer(1, body.len(), &body);
+        link.answer.borrow_mut()[0][4] = 0x06;
+        link
+    }
+
+    #[test]
+    fn reads_temperatures() {
+        let values = [51_875, 29_066, 28_343, 29_429];
+        let link = temperature_answer(0x13, &values, 4);
+        let found = read_temperatures(&link, Duration::from_millis(20)).unwrap();
+        assert!((found.processor - 51.875).abs() < 1e-9);
+        // Revo Scan stored 28.946 for this reading.
+        assert!((found.inside() - 28.946).abs() < 1e-3);
+    }
+
+    #[test]
+    fn refuses_senseless_temperatures() {
+        let good = [51_875, 29_066, 28_343, 29_429];
+        for link in [
+            temperature_answer(0x14, &good, 4),
+            temperature_answer(0x13, &good, 5),
+            temperature_answer(0x13, &good, u32::MAX),
+            temperature_answer(0x13, &good[..1], 1),
+            temperature_answer(0x13, &[], 0),
+            temperature_answer(0x13, &[51_875, 29_066, 900_000, 29_429], 4),
+        ] {
+            let result = read_temperatures(&link, Duration::from_millis(20));
+            assert!(matches!(result, Err(ReadError::BadTemperatures)));
         }
     }
 

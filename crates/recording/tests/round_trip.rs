@@ -20,7 +20,8 @@ fn frames() -> Vec<RawFrame> {
 
 fn record(folder: &Path) {
     let calibration: [(&str, &[u8]); 1] = [("camparam.yaml", b"test")];
-    let mut writer = SessionWriter::create(folder, vec!["0x3001 9".into()], &calibration).unwrap();
+    let mut writer =
+        SessionWriter::create(folder, vec!["0x3001 9".into()], Some(28.9), &calibration).unwrap();
     for frame in frames() {
         writer.write(&frame).unwrap();
     }
@@ -41,7 +42,19 @@ fn replays_exactly_what_was_recorded() {
     assert_eq!(play(folder.path(), Pace::OnRequest), frames());
     let reader = SessionReader::open(folder.path(), Pace::OnRequest).unwrap();
     assert_eq!(reader.info().settings, ["0x3001 9"]);
+    assert_eq!(reader.info().temperature, Some(28.9));
     assert_eq!(reader.calibration_file("camparam.yaml").unwrap(), b"test");
+}
+
+#[test]
+fn recordings_without_a_temperature_still_open() {
+    let folder = tempfile::tempdir().unwrap();
+    record(folder.path());
+    let path = folder.path().join("session.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text.replace("temperature = 28.9\n", "")).unwrap();
+    let reader = SessionReader::open(folder.path(), Pace::OnRequest).unwrap();
+    assert_eq!(reader.info().temperature, None);
 }
 
 #[test]

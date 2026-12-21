@@ -6,15 +6,23 @@ use crate::RegisterWrite;
 pub(crate) const REPORT_SIZE: usize = 1024;
 pub(crate) const HEADER_SIZE: usize = 44;
 const MAGIC: [u8; 4] = [0x5A; 4];
-const READ_FILE: [u8; 2] = [0x00, 0x05];
+/// Which request a report belongs to.
+pub(crate) type Kind = [u8; 2];
+pub(crate) const READ_FILE: Kind = [0x00, 0x05];
+pub(crate) const READ_PROPERTY: Kind = [0x06, 0x05];
 /// Runs a command without a reply, as the SDK does on this scanner.
 const RUN_COMMAND: [u8; 4] = [0x01, 0x01, 0x00, 0x10];
 const PATH_FIELD: usize = 256;
 const LENGTH_OFFSET: usize = 40;
+/// Property type and sub-type of the temperatures. Revo Scan's log shows it
+/// asking for exactly these about once a minute.
+const TEMPERATURES: [u32; 2] = [0x13, 1];
+/// The SDK sends 300 bytes, including the report ID.
+const PROPERTY_REQUEST_SIZE: usize = 300;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Reply {
-    /// The file exists; its contents start right after the header.
+    /// The contents start right after the header.
     Found {
         length: usize,
     },
@@ -35,6 +43,32 @@ pub(crate) fn read_request(file: crate::ReadableFile) -> Vec<u8> {
     out
 }
 
+/// Builds the request for the temperatures, including the leading HID report
+/// ID (0). It only asks for values and changes nothing.
+pub(crate) fn temperature_request() -> Vec<u8> {
+    let mut out = vec![0; PROPERTY_REQUEST_SIZE];
+    let message = &mut out[1..];
+    message[..4].copy_from_slice(&MAGIC);
+    message[4..6].copy_from_slice(&READ_PROPERTY);
+    message[LENGTH_OFFSET..HEADER_SIZE].copy_from_slice(&256u32.to_le_bytes());
+    message[HEADER_SIZE..HEADER_SIZE + 4].copy_from_slice(&TEMPERATURES[0].to_le_bytes());
+    message[HEADER_SIZE + 4..HEADER_SIZE + 8].copy_from_slice(&TEMPERATURES[1].to_le_bytes());
+    out
+}
+
+/// Reads the values after the header, in thousandths of a degree Celsius.
+/// `None` means the report holds something else.
+pub(crate) fn parse_temperatures(body: &[u8]) -> Option<Vec<i32>> {
+    let (words, _) = body.as_chunks::<4>();
+    let mut words = words.iter().map(|w| u32::from_le_bytes(*w));
+    if [words.next()?, words.next()?] != TEMPERATURES {
+        return None;
+    }
+    let count = words.next()? as usize;
+    let values: Vec<_> = words.take(count).map(u32::cast_signed).collect();
+    (values.len() == count).then_some(values)
+}
+
 /// Builds the command for one approved register write, including the leading
 /// HID report ID (0). The scanner runs it in a shell with full rights, so the
 /// text must never come from anywhere but a [`RegisterWrite`].
@@ -50,8 +84,8 @@ pub(crate) fn register_command(write: &RegisterWrite) -> Vec<u8> {
 }
 
 /// Reads a reply header. `None` means the report answers something else.
-pub(crate) fn parse_reply(report: &[u8]) -> Option<Reply> {
-    if report.len() < HEADER_SIZE || report[..4] != MAGIC || report[4..6] != READ_FILE {
+pub(crate) fn parse_reply(report: &[u8], kind: Kind) -> Option<Reply> {
+    if report.len() < HEADER_SIZE || report[..4] != MAGIC || report[4..6] != kind {
         return None;
     }
     let length = report[LENGTH_OFFSET..HEADER_SIZE].try_into().ok()?;
@@ -94,12 +128,24 @@ mod tests {
     }
 
     #[test]
+    fn temperature_request_matches_the_layout_used_by_the_sdk() {
+        let request = temperature_request();
+        assert_eq!(request.len(), 300);
+        assert_eq!(request[0], 0, "report ID");
+        assert_eq!(request[1..9], [0x5A, 0x5A, 0x5A, 0x5A, 0x06, 0x05, 0, 0]);
+        assert!(request[9..41].iter().all(|&b| b == 0));
+        assert_eq!(request[41..45], [0x00, 0x01, 0x00, 0x00]);
+        assert_eq!(request[45..53], [0x13, 0, 0, 0, 1, 0, 0, 0]);
+        assert!(request[53..].iter().all(|&b| b == 0));
+    }
+
+    #[test]
     fn short_or_foreign_reports_are_ignored() {
-        assert_eq!(parse_reply(&[0x5A; 10]), None);
-        assert_eq!(parse_reply(&[0; 1024]), None);
+        assert_eq!(parse_reply(&[0x5A; 10], READ_FILE), None);
+        assert_eq!(parse_reply(&[0; 1024], READ_FILE), None);
         let mut other_command = vec![0; 1024];
         other_command[..4].copy_from_slice(&MAGIC);
         other_command[4..6].copy_from_slice(&[0x01, 0x01]);
-        assert_eq!(parse_reply(&other_command), None);
+        assert_eq!(parse_reply(&other_command, READ_FILE), None);
     }
 }

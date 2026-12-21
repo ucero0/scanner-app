@@ -11,6 +11,7 @@ mod reader;
 mod scanner;
 mod settings;
 mod stereo_frame;
+mod temperature;
 mod video;
 
 pub use laser::{CommandError, LaserMode};
@@ -18,6 +19,7 @@ pub use reader::ReadError;
 pub use scanner::{ConnectError, Scanner, ScannerInfo, find_scanners};
 pub use settings::{LaserPattern, RegisterWrite, Setting, SettingError};
 pub use stereo_frame::{FrameSizeError, STEREO_HEIGHT, STEREO_WIDTH, StereoFrame};
+pub use temperature::Temperatures;
 pub use video::{RawFrame, VideoCamera, VideoError, VideoFormat, VideoStream, video_formats};
 
 /// The only files on the scanner that this app may read.
@@ -27,15 +29,19 @@ pub enum ReadableFile {
     StereoCalibration,
     /// Laser-plane calibration, in a format we have not decoded yet.
     LaserCalibration,
+    /// Temperature during calibration, as JSON.
+    CalibrationTemperature,
 }
 
 impl ReadableFile {
-    pub const ALL: [Self; 2] = [Self::StereoCalibration, Self::LaserCalibration];
+    /// The files every recording needs.
+    pub const CALIBRATION: [Self; 2] = [Self::StereoCalibration, Self::LaserCalibration];
 
     pub fn file_name(self) -> &'static str {
         match self {
             Self::StereoCalibration => "camparam.yaml",
             Self::LaserCalibration => "metroExtra.bin",
+            Self::CalibrationTemperature => "calibTemperature.json",
         }
     }
 
@@ -43,6 +49,7 @@ impl ReadableFile {
         match self {
             Self::StereoCalibration => "/data/camparam/camparam.yaml",
             Self::LaserCalibration => "/data/camparam/metroExtra.bin",
+            Self::CalibrationTemperature => "/data/camparam/calibTemperature.json",
         }
     }
 }

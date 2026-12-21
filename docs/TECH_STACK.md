@@ -62,6 +62,7 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Versions ar
 | Need | Library | Version | Notes |
 |---|---|---|---|
 | Settings | `serde` + `toml` | 1.0.230 / 1.2.3 | Readable text files |
+| Scanner's JSON files | `serde_json` | 1.0.157 | Reads the calibration temperature |
 | Project database | `rusqlite` | 0.44.0 | Positions, markers, settings and 3D points; protects against crashes. **Raw video goes in plain files, not here** |
 | Compressing recordings | `lz4_flex` | 0.14.2 | Optional; measure speed and benefit first |
 | PNG images | `image` | 0.25.10 | Debug images |

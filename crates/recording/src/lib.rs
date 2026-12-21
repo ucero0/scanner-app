@@ -49,13 +49,16 @@ pub enum RecordingError {
 }
 
 /// Contents of `session.toml`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionInfo {
     pub version: u32,
     /// Seconds since 1970.
     pub created: u64,
     /// Register writes sent before recording; empty means start-up defaults.
     pub settings: Vec<String>,
+    /// Inside the scanner at the start, in degrees Celsius. Older recordings
+    /// do not have it.
+    pub temperature: Option<f64>,
 }
 
 /// Anything that delivers frames: the scanner or a recording.

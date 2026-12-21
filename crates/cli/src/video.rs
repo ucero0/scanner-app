@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::temperature::Reading;
 use anyhow::{Context, Result, bail};
 use clap::{Args, ValueEnum};
 use device::{
@@ -246,18 +247,32 @@ pub fn record(folder: Option<PathBuf>, seconds: u64, camera: &CameraArgs) -> Res
         bail!("recordings are too large for OneDrive; choose another folder");
     }
 
-    let calibration = {
+    let (mut calibration, temperature) = {
         let scanner = Scanner::connect()?;
         let read = |file: ReadableFile| Ok((file.file_name(), scanner.read_file(file)?));
-        ReadableFile::ALL
+        let calibration = ReadableFile::CALIBRATION
             .into_iter()
             .map(read)
-            .collect::<Result<Vec<_>>>()?
+            .collect::<Result<Vec<_>>>()?;
+        (calibration, Reading::take(&scanner))
+    };
+    // A recording without its temperature is still useful.
+    let temperature = match temperature {
+        Ok(reading) => {
+            reading.print();
+            let file = ReadableFile::CalibrationTemperature.file_name();
+            calibration.extend(reading.calibration_file.map(|data| (file, data)));
+            Some(reading.now.inside())
+        }
+        Err(error) => {
+            println!("Warning: recording without a temperature: {error:#}");
+            None
+        }
     };
     let files: Vec<_> = calibration.iter().map(|(n, d)| (*n, &d[..])).collect();
 
     let live = Live::start(camera)?;
-    let mut writer = SessionWriter::create(&folder, live.settings(), &files)?;
+    let mut writer = SessionWriter::create(&folder, live.settings(), temperature, &files)?;
     let start = Instant::now();
     let mut summary = Summary::default();
     let result = loop {
@@ -289,6 +304,9 @@ pub fn replay(folder: &Path, real_time: bool) -> Result<()> {
     };
     let mut reader = SessionReader::open(folder, pace)?;
     println!("Settings: {}", reader.info().settings.join(", "));
+    if let Some(temperature) = reader.info().temperature {
+        println!("Scanner temperature: {temperature:.1} C inside");
+    }
     let start = Instant::now();
     let mut summary = Summary::default();
     while let Some(raw) = reader.next_frame(FRAME_TIMEOUT)? {
