@@ -24,7 +24,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [5. Calibration](#epic-5-calibration) | C-01 to C-04 | C-01 to C-03 done |
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | L-01 to L-04 done; L-05, L-06 in progress |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | 🔒 partly |
-| [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | ⬜ |
+| [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02, T-03 in progress |
 | [9. App interface](#epic-9-app-interface) | U-01 to U-08 | ⬜ |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | ⬜ |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | 🔒 partly |
@@ -290,15 +290,17 @@ As a user, I want reflective dots found automatically.
 - [x] Ellipse centres are found at sub-pixel precision in both images: within 0.05 px on synthetic images. Markers under the laser line are skipped, because it shifts their centres.
 - [x] We confirm which frames show markers clearly: normal single-line frames do, about 33 cm away (`recordings/m3-markers-01`). Cross and parallel modes are still to check.
 
-### T-02 ⬜ P1: Locate markers in 3D
+### T-02 🔨 P1: Locate markers in 3D
 As a developer, I want each marker's 3D centre and direction.
-- [ ] Distance between two fixed markers is stable across frames.
-- [ ] Wrong matches are rejected. Markers in straight, even rows look alike: on the test box, two wrong matchings also gave neat grids, 10.1 and 12.0 mm apart. Only the number of markers and the row error gave them away.
+- [x] Distance between two fixed markers is stable across frames: two markers on the test box stay 44.052 mm apart, varying by 0.002 mm over 174 frames.
+- [x] Wrong matches are rejected by marker size. Matching a marker with its neighbour changes its apparent size by their spacing divided by the distance between the cameras (8.6% for 11 mm), at any depth. On the test box, all 45 usable markers match over the full 150 to 600 mm range and measure 6.05 mm across (6 mm assumed); before, two wrong matchings gave neat grids too. Markers closer than about 10 mm centre to centre can still be confused.
+- [ ] Each marker's direction is measured, if tracking turns out to need it.
 
-### T-03 ⬜ P1: Track position from markers
+### T-03 🔨 P1: Track position from markers
 As a user, I want the app to know how the scanner and object move relative to each other, so that all sides line up.
-- [ ] Position is calculated from at least three well-spread markers.
-- [ ] Wrong matches are rejected.
+- [x] Position is calculated from well-spread markers (`find_pose`). It needs four without an earlier position: three can fit a wrong place by chance.
+- [x] Wrong matches are rejected, and so are layouts that fit in more than one place, such as even rows. Tested on synthetic plates with noise, hidden markers and reflections.
+- [ ] It works on a real recording with markers placed **at random**. The even rows on the test box can't be used for this.
 - [ ] Laser and marker data taken at different moments are time-aligned.
 
 ### T-04 ⬜ P1: Build the marker map

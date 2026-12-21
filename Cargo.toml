@@ -30,6 +30,7 @@ calibration = { path = "crates/calibration" }
 device = { path = "crates/device" }
 recon = { path = "crates/recon" }
 recording = { path = "crates/recording" }
+tracking = { path = "crates/tracking" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

@@ -98,5 +98,5 @@ Use the strongest check that is worth its cost:
 | Make 3D points from a recording | `cargo run --release -p cli -- points <folder> --board <board images> --save scans/x.ply` |
 | Measure flatness on the board images | `cargo run --release -p cli -- board <folder>` |
 | Measure the calibration board's dot spacing | `cargo run --release -p cli -- dots <folder>` |
-| Measure a marker grid in a recording | `cargo run --release -p cli -- markers <folder> --near <mm> --far <mm>` |
+| Measure the markers in a recording | `cargo run --release -p cli -- markers <folder>`, with `--diameter <mm>` if they are not 6 mm |
 | Play a recording | `cargo run --release -p cli -- replay <folder>` |

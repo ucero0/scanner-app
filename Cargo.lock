@@ -214,6 +214,7 @@ dependencies = [
  "recording",
  "serde_json",
  "tracing-subscriber",
+ "tracking",
 ]
 
 [[package]]
@@ -1024,6 +1025,11 @@ dependencies = [
 [[package]]
 name = "tracking"
 version = "0.1.0"
+dependencies = [
+ "calibration",
+ "nalgebra",
+ "recon",
+]
 
 [[package]]
 name = "typenum"

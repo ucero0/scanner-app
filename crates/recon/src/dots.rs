@@ -1,7 +1,7 @@
 //! Finds round dots: printed dark ones and bright reflective markers
 //! (story T-01).
 
-use nalgebra::Point2;
+use nalgebra::{Point2, Vector2};
 
 use crate::GrayImage;
 
@@ -19,6 +19,9 @@ const AREA: std::ops::RangeInclusive<usize> = 30..=3000;
 const MAX_STRETCH: f64 = 2.5;
 /// How completely a shape must fill its ellipse. Ring pieces fail this.
 const FILL: std::ops::RangeInclusive<f64> = 0.9..=1.1;
+/// The spread of a single square pixel. Whole pixels hide it, so it must be
+/// added; soft edges blur the shape by it, so it must be taken away.
+const PIXEL_SPREAD: f64 = 1.0 / 12.0;
 /// Soft pixels around a dot that still belong to it.
 const MARGIN: usize = 3;
 
@@ -30,15 +33,25 @@ pub enum DotKind {
     Bright,
 }
 
-/// Returns dot centres in pixels, from top to bottom.
-pub fn find_dots(image: GrayImage<'_>, kind: DotKind) -> Vec<Point2<f64>> {
+/// A round dot, which looks like an ellipse when seen at an angle.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Dot {
+    /// In pixels.
+    pub center: Point2<f64>,
+    /// From the centre to the edge along the longest and the shortest
+    /// direction, in pixels.
+    pub radii: [Vector2<f64>; 2],
+}
+
+/// Returns dots from top to bottom.
+pub fn find_dots(image: GrayImage<'_>, kind: DotKind) -> Vec<Dot> {
     let marked = marked_pixels(image, kind);
     shapes(&marked, image.width())
         .iter()
         .filter(|shape| is_dot(shape))
         // A laser line across a marker saturates it and shifts its centre.
         .filter(|shape| kind == DotKind::Dark || !is_saturated(image, shape))
-        .filter_map(|shape| centre(image, shape))
+        .filter_map(|shape| measure(image, shape))
         .collect()
 }
 
@@ -119,31 +132,47 @@ fn is_dot(shape: &[Pixel]) -> bool {
     if !AREA.contains(&shape.len()) {
         return false;
     }
-    let count = shape.len() as f64;
-    let mean = |f: &dyn Fn(f64, f64) -> f64| {
-        shape
-            .iter()
-            .map(|&(x, y)| f(x as f64, y as f64))
-            .sum::<f64>()
-            / count
-    };
-    let (cx, cy) = (mean(&|x, _| x), mean(&|_, y| y));
-    // One twelfth is the spread of a single square pixel.
-    let xx = mean(&|x, _| (x - cx).powi(2)) + 1.0 / 12.0;
-    let yy = mean(&|_, y| (y - cy).powi(2)) + 1.0 / 12.0;
-    let xy = mean(&|x, y| (x - cx) * (y - cy));
-    let middle = f64::midpoint(xx, yy);
-    let offset = ((xx - yy) / 2.0).hypot(xy);
-    let (long, short) = (middle + offset, middle - offset);
-    if short <= 0.0 || (long / short).sqrt() > MAX_STRETCH {
-        return false;
-    }
-    let ellipse = 4.0 * std::f64::consts::PI * (long * short).sqrt();
-    FILL.contains(&(count / ellipse))
+    let whole: Vec<_> = shape.iter().map(|&pixel| (pixel, 1.0)).collect();
+    let ellipse = Ellipse::around(&whole, PIXEL_SPREAD);
+    let round = ellipse.long <= MAX_STRETCH * ellipse.short;
+    let area = std::f64::consts::PI * ellipse.long * ellipse.short;
+    round && FILL.contains(&(shape.len() as f64 / area))
 }
 
-/// Average position weighted by contrast, which uses the soft edge pixels.
-fn centre(image: GrayImage<'_>, shape: &[Pixel]) -> Option<Point2<f64>> {
+/// The ellipse with the same spread as a group of pixels. Each pixel counts by
+/// the share of it that belongs to the shape.
+struct Ellipse {
+    long: f64,
+    short: f64,
+    direction: Vector2<f64>,
+}
+
+impl Ellipse {
+    fn around(shape: &[(Pixel, f64)], correction: f64) -> Self {
+        let count: f64 = shape.iter().map(|(_, share)| share).sum();
+        let mean = |f: &dyn Fn(f64, f64) -> f64| {
+            let values = shape
+                .iter()
+                .map(|&((x, y), share)| share * f(x as f64, y as f64));
+            values.sum::<f64>() / count
+        };
+        let (cx, cy) = (mean(&|x, _| x), mean(&|_, y| y));
+        let xx = mean(&|x, _| (x - cx).powi(2)) + correction;
+        let yy = mean(&|_, y| (y - cy).powi(2)) + correction;
+        let xy = mean(&|x, y| (x - cx) * (y - cy));
+        let middle = f64::midpoint(xx, yy);
+        let offset = ((xx - yy) / 2.0).hypot(xy);
+        let angle = 0.5 * (2.0 * xy).atan2(xx - yy);
+        // The spread of a filled ellipse is a quarter of its radius squared.
+        Self {
+            long: 2.0 * (middle + offset).max(0.0).sqrt(),
+            short: 2.0 * (middle - offset).max(0.0).sqrt(),
+            direction: Vector2::new(angle.cos(), angle.sin()),
+        }
+    }
+}
+
+fn measure(image: GrayImage<'_>, shape: &[Pixel]) -> Option<Dot> {
     let left = shape.iter().map(|p| p.0).min()?.checked_sub(MARGIN)?;
     let top = shape.iter().map(|p| p.1).min()?.checked_sub(MARGIN)?;
     let right = shape.iter().map(|p| p.0).max()? + MARGIN;
@@ -152,24 +181,45 @@ fn centre(image: GrayImage<'_>, shape: &[Pixel]) -> Option<Point2<f64>> {
     if right >= image.width() || bottom >= image.height() {
         return None;
     }
-    let mut border: Vec<u8> = (left..=right)
+    let border = (left..=right)
         .flat_map(|x| [image.at(x, top), image.at(x, bottom)])
-        .chain((top..=bottom).flat_map(|y| [image.at(left, y), image.at(right, y)]))
-        .collect();
-    border.sort_unstable();
-    let background = f64::from(border[border.len() / 2]);
+        .chain((top..=bottom).flat_map(|y| [image.at(left, y), image.at(right, y)]));
+    let background = median(border.collect());
+    let inside = median(shape.iter().map(|&(x, y)| image.at(x, y)).collect());
 
+    // Average position weighted by contrast, which uses the soft edge pixels.
+    // Contrast is negative for bright dots, which cancels out in the division.
     let (mut sum, mut sum_x, mut sum_y) = (0.0, 0.0, 0.0);
+    let mut body = Vec::new();
     for y in top..=bottom {
         for x in left..=right {
-            // Negative for bright dots, which cancels out in the division.
             let contrast = background - f64::from(image.at(x, y));
             sum += contrast;
             sum_x += contrast * (x - left) as f64;
             sum_y += contrast * (y - top) as f64;
+            // A pixel half as bright as the dot is half covered by it.
+            let share = contrast / (background - inside);
+            if share > 0.0 {
+                body.push(((x, y), share.min(1.0)));
+            }
         }
     }
-    (sum != 0.0).then(|| Point2::new(left as f64 + sum_x / sum, top as f64 + sum_y / sum))
+    if sum == 0.0 || body.is_empty() {
+        return None;
+    }
+    let ellipse = Ellipse::around(&body, -PIXEL_SPREAD);
+    Some(Dot {
+        center: Point2::new(left as f64 + sum_x / sum, top as f64 + sum_y / sum),
+        radii: [
+            ellipse.direction * ellipse.long,
+            Vector2::new(-ellipse.direction.y, ellipse.direction.x) * ellipse.short,
+        ],
+    })
+}
+
+fn median(mut values: Vec<u8>) -> f64 {
+    values.sort_unstable();
+    values.get(values.len() / 2).copied().unwrap_or(0).into()
 }
 
 #[cfg(test)]
@@ -195,7 +245,7 @@ mod tests {
         pixels
     }
 
-    fn dots(pixels: &[u8]) -> Vec<Point2<f64>> {
+    fn dots(pixels: &[u8]) -> Vec<Dot> {
         find_dots(GrayImage::new(pixels, SIZE).unwrap(), DotKind::Dark)
     }
 
@@ -210,8 +260,14 @@ mod tests {
                     (u / a).powi(2) + (v / b).powi(2) < 1.0
                 }));
                 assert_eq!(found.len(), 1);
-                let error = (found[0] - Point2::new(cx, cy)).norm();
+                let error = (found[0].center - Point2::new(cx, cy)).norm();
                 assert!(error < 0.05, "{error}");
+                let [radius, short] = found[0].radii;
+                assert!((short.norm() - b).abs() < 0.05, "{short}");
+                assert!((radius.norm() - a).abs() < 0.05, "{radius}");
+                if a > b {
+                    assert!((radius.y / radius.x - 0.577).abs() < 0.03, "{radius}");
+                }
             }
         }
     }
@@ -229,7 +285,7 @@ mod tests {
         };
         let found = bright(false);
         assert_eq!(found.len(), 1);
-        assert!((found[0] - Point2::new(100.3, 90.6)).norm() < 0.05);
+        assert!((found[0].center - Point2::new(100.3, 90.6)).norm() < 0.05);
         assert!(bright(true).is_empty());
     }
 
@@ -240,7 +296,7 @@ mod tests {
             distance < 8.0 || ((18.0..26.0).contains(&distance) && x > 90.0 && y > 85.0)
         }));
         assert_eq!(found.len(), 1);
-        assert!((found[0] - Point2::new(100.0, 100.0)).norm() < 0.05);
+        assert!((found[0].center - Point2::new(100.0, 100.0)).norm() < 0.05);
     }
 
     #[test]

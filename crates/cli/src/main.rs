@@ -9,6 +9,7 @@ use clap::{Parser, Subcommand};
 use device::{ConnectError, ReadableFile, Scanner, find_scanners};
 use recon::ProfileSettings;
 use tracing_subscriber::EnvFilter;
+use tracking::MarkerSettings;
 
 mod dots;
 mod points;
@@ -100,21 +101,24 @@ enum Command {
     },
     /// Measure the dot spacing of a calibration board, without a scanner
     Dots {
-        /// Folder with IRDataL0.bin, IRDataR0.bin and so on
+        /// A recording, or a folder with IRDataL0.bin, IRDataR0.bin and so on
         folder: PathBuf,
-        /// Folder with the scanner's camparam.yaml
+        /// Folder with the scanner's camparam.yaml. Recordings have their own
         #[arg(long, default_value = "calibration-data")]
         calibration: PathBuf,
     },
-    /// Measure a flat grid of reflective markers in a recording
+    /// Measure the reflective markers in a recording, without a scanner
     Markers {
         folder: PathBuf,
-        /// Nearest accepted distance in millimetres. Aligned markers look
-        /// alike, so a narrow range is needed to match them
-        #[arg(long)]
+        /// Diameter of the bright part of a marker in millimetres. It is used
+        /// to reject wrong matches
+        #[arg(long, default_value_t = 6.0)]
+        diameter: f64,
+        /// Nearest accepted distance in millimetres
+        #[arg(long, default_value_t = 150.0)]
         near: f64,
         /// Farthest accepted distance in millimetres
-        #[arg(long)]
+        #[arg(long, default_value_t = 600.0)]
         far: f64,
     },
     /// Make 3D points from Revo Scan's flat board images and measure flatness
@@ -171,7 +175,19 @@ fn main() -> Result<()> {
             folder,
             calibration,
         } => dots::measure(&folder, &calibration),
-        Command::Markers { folder, near, far } => dots::measure_markers(&folder, &(near..=far)),
+        Command::Markers {
+            folder,
+            diameter,
+            near,
+            far,
+        } => {
+            let settings = MarkerSettings {
+                diameter,
+                near,
+                far,
+            };
+            dots::measure_markers(&folder, &settings)
+        }
         Command::Board {
             folder,
             calibration,

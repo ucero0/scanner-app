@@ -73,6 +73,11 @@ impl Rectifier {
         self.right.rectify(pixel)
     }
 
+    /// Direction of a pixel, seen from the left camera. Its length is 1.
+    pub fn left_direction(&self, pixel: Point2<f64>) -> Vector3<f64> {
+        undistort(&self.left.camera, pixel).push(1.0).normalize()
+    }
+
     /// Depth in millimetres of two rectified x values on the same row.
     /// `None` when the rays do not meet in front of the scanner.
     pub fn depth(&self, left_x: f64, right_x: f64) -> Option<f64> {
