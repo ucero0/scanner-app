@@ -1,71 +1,188 @@
-//! Opens scans and plays recordings on another thread, so that the window never
+//! Opens scans and runs new ones on another thread, so that the window never
 //! freezes.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::thread;
+use std::thread::{self, JoinHandle};
 
-use anyhow::{Context, Result};
-use device::ReadableFile;
+use anyhow::Result;
+use device::{ReadableFile, Scanner};
 use eframe::egui;
 use fusion::{CloudPoint, Extent};
 use recording::{Pace, SessionReader};
-use scanning::{ScanError, ScanSettings, Update, laser_sheet, load_rectifier, run_live};
+use scanning::{
+    Control, LiveScanner, LiveSource, Outcome, ScanSettings, Update, laser_sheet, load_rectifier,
+    run_live,
+};
 
-use crate::library::{Kind, laser_images};
+use crate::library::{Kind, find_folder, laser_images};
+
+/// Where a new scan comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    Scanner,
+    Recording(PathBuf),
+}
 
 pub enum Message {
     /// A scan in progress.
     Growing(Update),
     /// The complete cloud.
     Complete {
-        points: Vec<CloudPoint>,
+        points: Arc<Vec<CloudPoint>>,
         extent: Extent,
+        /// Why it ended earlier than planned.
+        problem: Option<String>,
     },
     Failed(String),
 }
 
-/// Starts opening a scan or playing a recording. Dropping the receiver cancels
-/// it.
-pub fn start(path: PathBuf, context: egui::Context) -> Receiver<Message> {
-    let (sender, messages) = channel();
-    thread::spawn(move || {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let last = match load(&path, &sender, &context) {
-            Ok(points) => Message::Complete {
-                extent: Extent::new(points.iter()),
-                points,
-            },
-            Err(error) => Message::Failed(format!("{name}: {error:#}")),
-        };
-        // Nobody listens any more if another file was opened meanwhile.
-        _ = sender.send(last);
-        context.request_repaint();
-    });
-    messages
+/// Work on another thread. Dropping it cancels the work and, for a scan, waits
+/// until the laser is off.
+pub struct Job {
+    pub messages: Receiver<Message>,
+    scan: Option<RunningScan>,
 }
 
-fn load(path: &Path, sender: &Sender<Message>, context: &egui::Context) -> Result<Vec<CloudPoint>> {
-    let kind = Kind::of(path).context("this is neither a PLY file nor a recording")?;
-    match kind {
-        Kind::Scan => Ok(fusion::read_ply(path)?),
-        Kind::Recording => Ok(play(path, |update| {
+struct RunningScan {
+    control: Arc<Control>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for RunningScan {
+    fn drop(&mut self) {
+        self.control.cancel();
+        if let Some(thread) = self.thread.take() {
+            // A panic there has already been reported as a failure.
+            _ = thread.join();
+        }
+    }
+}
+
+impl Job {
+    pub fn open(path: PathBuf, context: egui::Context) -> Self {
+        let (messages, _) = run(context, move |_| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            match fusion::read_ply(&path) {
+                Ok(points) => complete(points, None),
+                Err(error) => Message::Failed(format!("Could not open {name}: {error}")),
+            }
+        });
+        Self {
+            messages,
+            scan: None,
+        }
+    }
+
+    /// **Turns the laser on** when the source is the scanner.
+    pub fn scan(source: Source, brightness: u32, context: egui::Context) -> Self {
+        let control = Arc::new(Control::new(brightness));
+        let (messages, thread) = run(context, {
+            let control = control.clone();
+            move |report| {
+                let settings = ScanSettings::default();
+                match scan(&source, settings, &control, report) {
+                    Ok((points, problem)) => complete(points, problem),
+                    Err(error) => Message::Failed(format!("The scan failed: {error:#}")),
+                }
+            }
+        });
+        Self {
+            messages,
+            scan: Some(RunningScan {
+                control,
+                thread: Some(thread),
+            }),
+        }
+    }
+
+    /// `None` when this only opens a file.
+    pub fn control(&self) -> Option<&Control> {
+        self.scan.as_ref().map(|s| &*s.control)
+    }
+}
+
+/// Passes on updates; `false` when nobody listens any more.
+type Report<'a> = &'a mut dyn FnMut(Update) -> bool;
+
+fn run(
+    context: egui::Context,
+    work: impl FnOnce(Report) -> Message + Send + 'static,
+) -> (Receiver<Message>, JoinHandle<()>) {
+    let (sender, messages): (Sender<Message>, _) = channel();
+    let thread = thread::spawn(move || {
+        let last = work(&mut |update| {
             let is_wanted = sender.send(Message::Growing(update)).is_ok();
             context.request_repaint();
             is_wanted
-        })?),
+        });
+        // Nobody listens any more if something else was opened meanwhile.
+        _ = sender.send(last);
+        context.request_repaint();
+    });
+    (messages, thread)
+}
+
+fn complete(points: Vec<CloudPoint>, problem: Option<String>) -> Message {
+    Message::Complete {
+        extent: Extent::new(points.iter()),
+        points: Arc::new(points),
+        problem,
     }
 }
 
-/// Scans from a recording at its original speed.
-fn play(folder: &Path, report: impl FnMut(Update) -> bool) -> Result<Vec<CloudPoint>, ScanError> {
-    let mut reader = SessionReader::open(folder, Pace::RealTime)?;
-    let file = reader.calibration_file(ReadableFile::StereoCalibration.file_name())?;
-    let rectifier = load_rectifier(&file)?;
-    let mut settings = ScanSettings::default();
-    if let Some(images) = laser_images(folder) {
+type Scanned = (Vec<CloudPoint>, Option<String>);
+
+fn scan(
+    source: &Source,
+    settings: ScanSettings,
+    control: &Control,
+    report: Report,
+) -> Result<Scanned> {
+    let calibration = ReadableFile::StereoCalibration;
+    match source {
+        Source::Recording(folder) => {
+            let reader = SessionReader::open(folder, Pace::RealTime)?;
+            let file = reader.calibration_file(calibration.file_name())?;
+            let neighbours = folder.parent();
+            calculate(|| Ok(reader), &file, neighbours, settings, control, report)
+        }
+        Source::Scanner => {
+            // The laser commands need this connection again, so it closes here.
+            let file = Scanner::connect()?.read_file(calibration)?;
+            let recordings = find_folder(Kind::Recording);
+            let start = || Ok(LiveScanner::start()?);
+            calculate(
+                start,
+                &file,
+                recordings.as_deref(),
+                settings,
+                control,
+                report,
+            )
+        }
+    }
+}
+
+/// Starts the source last, so that the laser is not on while preparing.
+fn calculate<S: LiveSource>(
+    start: impl FnOnce() -> Result<S>,
+    calibration: &[u8],
+    recordings: Option<&Path>,
+    mut settings: ScanSettings,
+    control: &Control,
+    report: Report,
+) -> Result<Scanned> {
+    let rectifier = load_rectifier(calibration)?;
+    if let Some(images) = recordings.and_then(laser_images) {
         settings.laser.sheet = Some(laser_sheet(&images, &rectifier)?);
     }
-    let finished = run_live(&mut reader, &rectifier, &settings, report)?;
-    Ok(finished.object(&settings))
+    let mut source = start()?;
+    let Outcome {
+        finished,
+        interrupted,
+    } = run_live(&mut source, &rectifier, &settings, control, report)?;
+    let problem = interrupted.map(|error| format!("The scan ended early: {error}"));
+    Ok((finished.object(&settings), problem))
 }

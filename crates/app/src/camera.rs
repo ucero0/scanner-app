@@ -11,6 +11,8 @@ const MAX_PITCH: f32 = FRAC_PI_2 - 0.001;
 /// Radians per point of mouse movement.
 const TURN_SPEED: f32 = 0.008;
 const ZOOM_SPEED: f32 = 0.003;
+/// A button press zooms as much as this much scrolling, about 15%.
+const BUTTON_SCROLL: f32 = 50.0;
 /// Millimetres.
 const DISTANCES: std::ops::RangeInclusive<f32> = 1.0..=10_000.0;
 
@@ -97,6 +99,11 @@ impl Camera {
     pub fn zoom(&mut self, scroll: f32) {
         let distance = self.distance * (-scroll * ZOOM_SPEED).exp();
         self.distance = distance.clamp(*DISTANCES.start(), *DISTANCES.end());
+    }
+
+    /// One step for a button. Negative steps zoom out.
+    pub fn zoom_step(&mut self, steps: i32) {
+        self.zoom(steps as f32 * BUTTON_SCROLL);
     }
 
     fn direction(&self) -> Vector3<f32> {

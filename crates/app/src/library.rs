@@ -26,7 +26,7 @@ impl Kind {
         is_recording.then_some(Self::Recording)
     }
 
-    fn folder(self) -> &'static str {
+    pub fn folder(self) -> &'static str {
         match self {
             Self::Scan => "scans",
             Self::Recording => "recordings",
@@ -69,10 +69,18 @@ pub fn list(folder: &Path, kind: Kind) -> std::io::Result<Vec<Entry>> {
     Ok(entries)
 }
 
-/// The laser images beside a recording. Their folder names contain the date, so
-/// the last one is the newest.
-pub fn laser_images(recording: &Path) -> Option<PathBuf> {
-    let neighbours = fs::read_dir(recording.parent()?).ok()?.flatten();
+/// A PLY file that does not exist yet: name.ply, name-2.ply and so on.
+pub fn free_name(folder: &Path, name: &str) -> PathBuf {
+    let first = folder.join(format!("{name}.ply"));
+    let others = (2..).map(|i: u32| folder.join(format!("{name}-{i}.ply")));
+    let mut names = std::iter::once(first.clone()).chain(others);
+    names.find(|path| !path.exists()).unwrap_or(first)
+}
+
+/// The laser images among the recordings. Their folder names contain the date,
+/// so the last one is the newest.
+pub fn laser_images(recordings: &Path) -> Option<PathBuf> {
+    let neighbours = fs::read_dir(recordings).ok()?.flatten();
     let images = neighbours.map(|entry| entry.path().join(LASER_IMAGES));
     images.filter(|path| path.is_dir()).max()
 }
@@ -111,7 +119,7 @@ mod tests {
         let found = list(folder.path(), Kind::Recording).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].path, place("first"));
-        let images = laser_images(&found[0].path).unwrap();
+        let images = laser_images(folder.path()).unwrap();
         assert!(images.starts_with(place("calibration-1")));
     }
 }

@@ -55,6 +55,11 @@ impl SessionReader {
         &self.info
     }
 
+    /// Continues from now on after a break, without rushing to catch up.
+    pub fn restart_clock(&mut self) {
+        self.started = None;
+    }
+
     /// Reads one of the calibration files saved with the session.
     pub fn calibration_file(&self, name: &str) -> Result<Vec<u8>, RecordingError> {
         Ok(fs::read(self.folder.join(CALIBRATION_FOLDER).join(name))?)

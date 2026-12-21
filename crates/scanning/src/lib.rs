@@ -2,26 +2,38 @@
 //! (stories T-04, T-07 and U-03).
 
 mod cloud;
+mod control;
 mod images;
 mod live;
 mod preview;
+mod source;
 
 use std::io;
 use std::path::PathBuf;
 
 use calibration::CalibrationError;
-use device::FrameSizeError;
+use device::{CommandError, ConnectError, FrameSizeError, ReadError, VideoError};
 use recording::RecordingError;
 use thiserror::Error;
 
 pub use cloud::{Finished, Scan, ScanSettings, View};
+pub use control::Control;
 pub use images::{board_profiles, dots, laser_profile, laser_sheet, load_rectifier};
-pub use live::{Progress, Update, run_live};
+pub use live::{Outcome, Progress, Update, run_live};
+pub use source::{LaserCamera, LiveScanner, LiveSource};
 
 #[derive(Debug, Error)]
 pub enum ScanError {
     #[error(transparent)]
     Recording(#[from] RecordingError),
+    #[error(transparent)]
+    Connect(#[from] ConnectError),
+    #[error(transparent)]
+    Video(#[from] VideoError),
+    #[error(transparent)]
+    Command(#[from] CommandError),
+    #[error(transparent)]
+    Read(#[from] ReadError),
     #[error(transparent)]
     Frame(#[from] FrameSizeError),
     #[error(transparent)]

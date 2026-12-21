@@ -35,6 +35,11 @@ impl LaserMode {
         Guard::start(scanner, pattern, PAUSE).map(Self)
     }
 
+    /// From 1 to 255. Changes the running laser.
+    pub fn set_brightness(&mut self, level: u32) -> Result<(), CommandError> {
+        self.0.apply(Setting::LaserBrightness(level))
+    }
+
     /// Every command sent so far, to keep with a recording.
     pub fn sent(&self) -> &[RegisterWrite] {
         &self.0.sent
@@ -172,6 +177,22 @@ mod tests {
         let (_, commands) = run(LaserPattern::Single, None);
         let expected = ON.replace("0x3001 7", "0x3001 9");
         assert_eq!(commands, format!("{expected}|{OFF}"));
+    }
+
+    #[test]
+    fn brightness_changes_within_limits_only() {
+        let commands = Rc::new(RefCell::new(Vec::new()));
+        let link = FakeLink {
+            commands: commands.clone(),
+            fail_at: None,
+        };
+        // `LaserMode` only opens real scanners, so this tests what it calls.
+        let mut guard = Guard::start(link, LaserPattern::Single, Duration::ZERO).unwrap();
+        commands.borrow_mut().clear();
+        guard.apply(Setting::LaserBrightness(25)).unwrap();
+        assert!(guard.apply(Setting::LaserBrightness(0)).is_err());
+        assert!(guard.apply(Setting::LaserBrightness(256)).is_err());
+        assert_eq!(commands.borrow().join("|"), "0x48d 25");
     }
 
     #[test]

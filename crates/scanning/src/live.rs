@@ -10,11 +10,12 @@ use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 use device::RawFrame;
 use fusion::{CloudPoint, Extent};
 use rayon::prelude::*;
-use recording::{FrameSource, RecordingError};
 
 use crate::ScanError;
 use crate::cloud::{Finished, Scan, ScanSettings, View};
+use crate::control::{Control, State};
 use crate::preview::{Change, Preview};
+use crate::source::LiveSource;
 
 /// Frames waiting for calculation: about a third of a second, or 120 MB.
 const QUEUE_FRAMES: usize = 32;
@@ -46,59 +47,112 @@ pub struct Update {
     pub progress: Progress,
 }
 
-/// Scans until the source ends. `report` returns `false` to cancel.
+/// The result of a scan.
+pub struct Outcome {
+    pub finished: Finished,
+    /// Why the source ended early, for example a pulled cable.
+    pub interrupted: Option<ScanError>,
+}
+
+/// Scans until the source ends or `control` stops it. `report` returns `false`
+/// to cancel.
 pub fn run_live(
-    source: &mut (impl FrameSource + Send),
+    source: &mut impl LiveSource,
     rectifier: &Rectifier,
     settings: &ScanSettings,
+    control: &Control,
     mut report: impl FnMut(Update) -> bool,
-) -> Result<Finished, ScanError> {
+) -> Result<Outcome, ScanError> {
     let (sender, frames) = bounded(QUEUE_FRAMES);
     let dropped = AtomicUsize::new(0);
     thread::scope(|scope| {
-        scope.spawn(|| read(source, sender, &dropped));
-        // Moved in, so that the reader notices when the calculations stop.
-        let frames = frames;
-        calculate(&frames, &dropped, rectifier, settings, &mut report)
+        let dropped = &dropped;
+        // The queue ends when its sender is gone, so the reader must own it.
+        scope.spawn(move || read(source, sender, dropped, control));
+        let result = calculate(frames, dropped, rectifier, settings, control, &mut report);
+        // After an error the reader may still be running, or paused.
+        control.cancel();
+        result
     })
 }
 
-type Queued = Result<RawFrame, RecordingError>;
+type Queued = Result<RawFrame, ScanError>;
 
-fn read(source: &mut impl FrameSource, queue: Sender<Queued>, dropped: &AtomicUsize) {
+fn read(
+    source: &mut impl LiveSource,
+    queue: Sender<Queued>,
+    dropped: &AtomicUsize,
+    control: &Control,
+) {
+    let result = read_frames(source, &queue, dropped, control);
+    // Laser off first, whatever happened.
+    source.pause();
+    if let Err(error) = result {
+        // If nobody listens any more, the scan was cancelled.
+        _ = queue.send(Err(error));
+    }
+}
+
+fn read_frames(
+    source: &mut impl LiveSource,
+    queue: &Sender<Queued>,
+    dropped: &AtomicUsize,
+    control: &Control,
+) -> Result<(), ScanError> {
     loop {
-        match source.next_frame(FRAME_TIMEOUT) {
-            Ok(None) => return,
-            Ok(Some(frame)) => match queue.try_send(Ok(frame)) {
-                Ok(()) => {}
-                Err(TrySendError::Full(_)) => {
-                    dropped.fetch_add(1, Ordering::Relaxed);
+        match control.state() {
+            State::Running => {}
+            State::Paused => {
+                source.pause();
+                if control.wait_while_paused() == State::Running {
+                    source.resume()?;
                 }
-                Err(TrySendError::Disconnected(_)) => return,
-            },
-            Err(error) => {
-                // If nobody listens any more, the scan was cancelled.
-                _ = queue.send(Err(error));
-                return;
+                continue;
             }
+            State::Stopped | State::Cancelled => return Ok(()),
+        }
+        source.set_brightness(control.brightness())?;
+        let Some(frame) = source.next_frame(FRAME_TIMEOUT)? else {
+            return Ok(());
+        };
+        match queue.try_send(Ok(frame)) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => {
+                dropped.fetch_add(1, Ordering::Relaxed);
+            }
+            Err(TrySendError::Disconnected(_)) => return Ok(()),
         }
     }
 }
 
 fn calculate(
-    frames: &Receiver<Queued>,
+    frames: Receiver<Queued>,
     dropped: &AtomicUsize,
     rectifier: &Rectifier,
     settings: &ScanSettings,
+    control: &Control,
     report: &mut impl FnMut(Update) -> bool,
-) -> Result<Finished, ScanError> {
+) -> Result<Outcome, ScanError> {
     let mut scan = Scan::default();
     let mut preview = Preview::default();
     let mut progress = Progress::default();
-    while let Ok(first) = frames.recv() {
+    let mut interrupted = None;
+    while interrupted.is_none()
+        && let Ok(first) = frames.recv()
+    {
+        if control.state() == State::Cancelled {
+            return Err(ScanError::Cancelled);
+        }
         let batch = std::iter::once(first).chain(frames.try_iter().take(BATCH - 1));
-        let batch: Vec<_> = batch.collect::<Result<_, _>>()?;
-        let views: Result<Vec<_>, _> = batch
+        let mut raws = Vec::with_capacity(BATCH);
+        for frame in batch {
+            match frame {
+                Ok(raw) => raws.push(raw),
+                // Always the last one. Frames before it still count.
+                Err(error) => interrupted = Some(error),
+            }
+        }
+        let views: Result<Vec<_>, _> = raws
             .par_iter()
             .map(|raw| View::new(raw, rectifier, settings))
             .collect();
@@ -131,24 +185,49 @@ fn calculate(
             return Err(ScanError::Cancelled);
         }
     }
-    scan.finish()
+    if control.state() == State::Cancelled {
+        return Err(ScanError::Cancelled);
+    }
+    match (scan.finish(), interrupted) {
+        (Ok(finished), interrupted) => Ok(Outcome {
+            finished,
+            interrupted,
+        }),
+        // The interruption explains why there is nothing.
+        (Err(_), Some(cause)) => Err(cause),
+        (Err(error), None) => Err(error),
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Instant;
+
     use device::{STEREO_HEIGHT, STEREO_WIDTH};
+    use recording::{FrameSource, RecordingError};
 
     use super::*;
     use crate::load_rectifier;
 
-    /// Dark frames, or an error once they run out.
+    /// Dark frames, or an error once they run out. Notes what happened to it.
+    #[derive(Default)]
     struct Dark {
         left: usize,
         fails: bool,
+        is_paused: bool,
+        events: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Dark {
+        fn note(&self, event: impl Into<String>) {
+            self.events.lock().unwrap().push(event.into());
+        }
     }
 
     impl FrameSource for Dark {
         fn next_frame(&mut self, _: Duration) -> Result<Option<RawFrame>, RecordingError> {
+            assert!(!self.is_paused, "read during a pause");
             if self.left == 0 && self.fails {
                 return Err(RecordingError::Damaged("test"));
             }
@@ -156,6 +235,7 @@ mod tests {
                 return Ok(None);
             }
             self.left -= 1;
+            thread::sleep(Duration::from_millis(1));
             Ok(Some(RawFrame {
                 number: 0,
                 time: Duration::ZERO,
@@ -164,20 +244,49 @@ mod tests {
         }
     }
 
-    fn run(mut source: Dark, report: impl FnMut(Update) -> bool) -> Result<Finished, ScanError> {
+    impl LiveSource for Dark {
+        fn pause(&mut self) {
+            self.is_paused = true;
+            self.note("pause");
+        }
+
+        fn resume(&mut self) -> Result<(), ScanError> {
+            self.is_paused = false;
+            self.note("resume");
+            Ok(())
+        }
+
+        fn set_brightness(&mut self, level: u32) -> Result<(), ScanError> {
+            let text = format!("brightness {level}");
+            if !self.events.lock().unwrap().contains(&text) {
+                self.note(text);
+            }
+            Ok(())
+        }
+    }
+
+    fn run(
+        mut source: Dark,
+        control: &Control,
+        report: impl FnMut(Update) -> bool,
+    ) -> Result<Outcome, ScanError> {
         let text = include_bytes!("../../calibration/testdata/example-camparam.yaml");
         let rectifier = load_rectifier(text).unwrap();
-        run_live(&mut source, &rectifier, &ScanSettings::default(), report)
+        let settings = ScanSettings::default();
+        run_live(&mut source, &rectifier, &settings, control, report)
+    }
+
+    fn dark(left: usize) -> Dark {
+        Dark {
+            left,
+            ..Default::default()
+        }
     }
 
     #[test]
     fn every_frame_is_used_or_counted_as_dropped() {
         let mut last = Progress::default();
-        let source = Dark {
-            left: 150,
-            fails: false,
-        };
-        let result = run(source, |update| {
+        let result = run(dark(150), &Control::new(255), |update| {
             last = update.progress;
             true
         });
@@ -188,22 +297,76 @@ mod tests {
 
     #[test]
     fn cancelling_stops_an_endless_source() {
-        let source = Dark {
-            left: usize::MAX,
-            fails: false,
-        };
-        assert!(matches!(run(source, |_| false), Err(ScanError::Cancelled)));
+        let result = run(dark(usize::MAX), &Control::new(255), |_| false);
+        assert!(matches!(result, Err(ScanError::Cancelled)));
+        for is_paused in [false, true] {
+            let control = Control::new(255);
+            let result = thread::scope(|scope| {
+                scope.spawn(|| {
+                    thread::sleep(Duration::from_millis(50));
+                    if is_paused {
+                        control.pause();
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                    control.cancel();
+                });
+                run(dark(usize::MAX), &control, |_| true)
+            });
+            assert!(matches!(result, Err(ScanError::Cancelled)));
+        }
     }
 
     #[test]
-    fn a_failing_source_is_reported() {
+    fn a_failing_source_is_reported_after_turning_the_laser_off() {
         let source = Dark {
             left: 3,
             fails: true,
+            ..Default::default()
         };
-        assert!(matches!(
-            run(source, |_| true),
-            Err(ScanError::Recording(_))
-        ));
+        let events = source.events.clone();
+        let result = run(source, &Control::new(255), |_| true);
+        assert!(matches!(result, Err(ScanError::Recording(_))));
+        assert_eq!(*events.lock().unwrap(), ["brightness 255", "pause"]);
+    }
+
+    #[test]
+    fn pause_resume_and_stop_reach_the_source() {
+        let source = dark(usize::MAX);
+        let events = source.events.clone();
+        let control = Control::new(255);
+        let wait_for = |count: usize| {
+            let start = Instant::now();
+            while events.lock().unwrap().len() < count {
+                assert!(
+                    start.elapsed() < Duration::from_secs(10),
+                    "nothing happened"
+                );
+                thread::sleep(Duration::from_millis(1));
+            }
+        };
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                wait_for(1);
+                control.pause();
+                wait_for(2);
+                control.set_brightness(100);
+                control.resume();
+                wait_for(4);
+                control.stop();
+                // Too late: a stopped scan stays stopped.
+                control.resume();
+                control.pause();
+            });
+            let result = run(source, &control, |_| true);
+            assert!(matches!(result, Err(ScanError::NoMarkers)));
+        });
+        let expected = [
+            "brightness 255",
+            "pause",
+            "resume",
+            "brightness 100",
+            "pause",
+        ];
+        assert_eq!(*events.lock().unwrap(), expected);
     }
 }

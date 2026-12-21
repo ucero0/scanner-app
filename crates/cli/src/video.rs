@@ -6,14 +6,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::temperature::Reading;
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use clap::{Args, ValueEnum};
 use device::{
-    LaserMode, LaserPattern, RawFrame, ReadableFile, STEREO_HEIGHT, STEREO_WIDTH, Scanner,
-    StereoFrame, VideoCamera, VideoStream, video_formats,
+    LaserPattern, RawFrame, ReadableFile, STEREO_HEIGHT, STEREO_WIDTH, Scanner, StereoFrame,
+    VideoCamera, video_formats,
 };
 use image::{ExtendedColorType, save_buffer};
 use recording::{FrameSource, Pace, SessionReader, SessionWriter};
+use scanning::LaserCamera;
 
 const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -56,10 +57,9 @@ impl From<Pattern> for LaserPattern {
     }
 }
 
-/// The running camera. Fields drop in order: laser off, then camera off.
+/// The running camera. Dropping it turns the laser off.
 struct Live {
-    laser: Option<LaserMode>,
-    stream: VideoStream,
+    camera: LaserCamera,
     interrupted: Arc<AtomicBool>,
 }
 
@@ -71,35 +71,18 @@ impl Live {
         let flag = interrupted.clone();
         ctrlc::set_handler(move || flag.store(true, Ordering::Relaxed))?;
 
-        let format = video_formats(VideoCamera::Stereo)?
-            .into_iter()
-            .find(StereoFrame::is_format)
-            .context("the camera does not offer stereo images")?;
-        let stream = VideoStream::start(VideoCamera::Stereo, &format)?;
-        let mut live = Self {
-            laser: None,
-            stream,
+        let camera = LaserCamera::start(args.pattern.map(Into::into))?;
+        Ok(Self {
+            camera,
             interrupted,
-        };
-        live.next()?;
-        if let Some(pattern) = args.pattern {
-            live.laser = Some(LaserMode::start(Scanner::connect()?, pattern.into())?);
-            // Frames that arrived during set-up have mixed settings.
-            while live.stream.next_frame(Duration::ZERO).is_ok() {}
-        }
-        Ok(live)
+        })
     }
 
     fn next(&self) -> Result<RawFrame> {
         if self.interrupted.load(Ordering::Relaxed) {
             bail!("stopped with Ctrl+C");
         }
-        Ok(self.stream.next_frame(FRAME_TIMEOUT)?)
-    }
-
-    fn settings(&self) -> Vec<String> {
-        let sent = self.laser.iter().flat_map(LaserMode::sent);
-        sent.map(ToString::to_string).collect()
+        Ok(self.camera.next_frame(FRAME_TIMEOUT)?)
     }
 }
 
@@ -272,7 +255,7 @@ pub fn record(folder: Option<PathBuf>, seconds: u64, camera: &CameraArgs) -> Res
     let files: Vec<_> = calibration.iter().map(|(n, d)| (*n, &d[..])).collect();
 
     let live = Live::start(camera)?;
-    let mut writer = SessionWriter::create(&folder, live.settings(), temperature, &files)?;
+    let mut writer = SessionWriter::create(&folder, live.camera.settings(), temperature, &files)?;
     let start = Instant::now();
     let mut summary = Summary::default();
     let result = loop {

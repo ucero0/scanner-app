@@ -1,7 +1,7 @@
 //! The window: lists of scans and recordings beside the 3D view.
 
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::mpsc::Receiver;
 
 use eframe::egui::{self, Color32, PointerButton, RichText, Sense, Ui};
 use eframe::egui_wgpu::{self, RenderState, depth_format_from_bits};
@@ -10,10 +10,12 @@ use nalgebra::{Point3, Vector2};
 use scanning::Progress;
 
 use crate::DEPTH_BITS;
+use crate::buttons::{Button, Remote};
 use crate::camera::{Camera, Side};
 use crate::cloud_view::{Cloud, Picture, TooManyPoints, Uploader};
+use crate::controller::{BRIGHTEST, Controller, Phase, Reaction, save_folder};
 use crate::library::{self, Entry, Kind};
-use crate::loading::{self, Message};
+use crate::loading::{Message, Source};
 
 const BACKGROUND: Color32 = Color32::from_rgb(24, 26, 31);
 const WARNING: Color32 = Color32::from_rgb(255, 170, 80);
@@ -25,14 +27,15 @@ const DOT_SIZE: f32 = 0.25;
 pub struct Viewer {
     scans: Vec<Entry>,
     recordings: Vec<Entry>,
-    /// The scan or recording on screen.
+    /// The saved scan on screen.
     path: Option<PathBuf>,
-    /// News while something is loading or playing.
-    messages: Option<Receiver<Message>>,
+    controller: Controller,
+    /// For the simulated buttons, and later for the scanner's own.
+    remote: Remote,
+    presses: Receiver<Button>,
     shown: Option<Shown>,
-    /// Only for recordings.
+    /// Only for new scans.
     progress: Option<Progress>,
-    problem: Option<String>,
     camera: Camera,
     /// Keeps a growing cloud in view, until the user moves the camera.
     follows: bool,
@@ -58,14 +61,16 @@ impl Viewer {
         let depth_format =
             depth_format_from_bits(DEPTH_BITS, 0).ok_or("the depth setting is not supported")?;
         context.egui_ctx.set_theme(egui::Theme::Dark);
+        let (remote, presses) = Remote::new(context.egui_ctx.clone());
         let mut viewer = Self {
             scans: Vec::new(),
             recordings: Vec::new(),
             path: None,
-            messages: None,
+            controller: Controller::new(context.egui_ctx.clone()),
+            remote,
+            presses,
             shown: None,
             progress: None,
-            problem: None,
             camera: Camera::around(Point3::origin(), 50.0),
             follows: true,
             dot_size: DOT_SIZE,
@@ -74,7 +79,7 @@ impl Viewer {
         };
         viewer.refresh();
         if let Some(file) = file {
-            viewer.open(file, &context.egui_ctx);
+            viewer.open(file);
         }
         Ok(viewer)
     }
@@ -90,49 +95,91 @@ impl Viewer {
             match library::list(&folder, kind) {
                 Ok(found) => *entries = found,
                 Err(error) => {
-                    self.problem = Some(format!("Could not list {}: {error}", folder.display()));
+                    let folder = folder.display();
+                    let problem = format!("Could not list {folder}: {error}");
+                    self.controller.notify(problem);
                 }
             }
         }
     }
 
-    /// Opens a scan or plays a recording. This ends anything still running.
-    fn open(&mut self, path: PathBuf, context: &egui::Context) {
-        self.messages = Some(loading::start(path.clone(), context.clone()));
-        self.path = Some(path);
+    /// Opens a saved scan, or starts scanning from a recording.
+    fn open(&mut self, path: PathBuf) {
+        match Kind::of(&path) {
+            Some(Kind::Scan) => {
+                if self.controller.open(path.clone()) {
+                    self.clear();
+                    self.path = Some(path);
+                }
+            }
+            Some(Kind::Recording) => {
+                self.choose(Source::Recording(path));
+                self.start();
+            }
+            None => {
+                let problem = "That is neither a PLY file nor a recording";
+                self.controller.notify(problem.to_owned());
+            }
+        }
+    }
+
+    fn choose(&mut self, source: Source) {
+        if self.controller.choose(source) {
+            self.clear();
+        }
+    }
+
+    fn start(&mut self) {
+        if self.controller.start() {
+            self.clear();
+        }
+    }
+
+    fn save(&mut self) {
+        match self.controller.save(&save_folder()) {
+            Ok(path) => {
+                self.refresh();
+                self.path = Some(path);
+            }
+            Err(error) => self.controller.notify(format!("Could not save: {error:#}")),
+        }
+    }
+
+    /// Empties the view for something new.
+    fn clear(&mut self) {
+        self.path = None;
         self.shown = None;
         self.progress = None;
-        self.problem = None;
         self.follows = true;
         self.camera.look_from(Side::Corner);
     }
 
-    fn receive(&mut self) {
-        while let Some(messages) = &self.messages {
-            let message = match messages.try_recv() {
-                Ok(message) => message,
-                Err(TryRecvError::Empty) => return,
-                Err(TryRecvError::Disconnected) => {
-                    Message::Failed("the calculations stopped early".to_owned())
+    fn react_to_buttons(&mut self) {
+        while let Ok(button) = self.presses.try_recv() {
+            match self.controller.press(button) {
+                Reaction::None => {}
+                Reaction::Started => self.clear(),
+                Reaction::Zoom(steps) => {
+                    self.camera.zoom_step(steps);
+                    self.follows = false;
                 }
-            };
-            if !matches!(message, Message::Growing(_)) {
-                self.messages = None;
             }
+        }
+    }
+
+    fn receive(&mut self) {
+        while let Some(message) = self.controller.next_message() {
             let result = match message {
                 Message::Growing(update) => {
                     self.progress = Some(update.progress);
                     self.show(&update.points, update.extent, update.is_new_cloud)
                 }
-                Message::Complete { points, extent } => self.complete(&points, extent),
-                Message::Failed(problem) => {
-                    self.problem = Some(problem);
-                    Ok(())
-                }
+                Message::Complete { points, extent, .. } => self.complete(&points, extent),
+                Message::Failed(_) => Ok(()),
             };
             if let Err(error) = result {
-                self.messages = None;
-                self.problem = Some(error.to_string());
+                self.controller.stop();
+                self.controller.notify(error.to_string());
             }
         }
     }
@@ -173,31 +220,34 @@ impl Viewer {
         if ui.button("Refresh lists").clicked() {
             self.refresh();
         }
-        let height = ui.available_height() * 0.3;
-        let mut chosen = None;
-        for (title, entries) in [
-            ("Scans", &self.scans),
-            ("Play a recording", &self.recordings),
-        ] {
+        let height = ui.available_height() * 0.22;
+        let (mut chosen_scan, mut chosen_source) = (None, None);
+        // Choosing something else would end a running scan by accident.
+        let is_ready = self.controller.phase() == Phase::Ready;
+        ui.add_enabled_ui(is_ready, |ui| {
             ui.add_space(6.0);
-            ui.heading(title);
-            if entries.is_empty() {
-                ui.label("Nothing found");
+            ui.heading("Saved scans");
+            let is_open = |path: &PathBuf| self.path.as_ref() == Some(path);
+            chosen_scan = file_list(ui, "scans", height, &self.scans, is_open);
+
+            ui.add_space(6.0);
+            ui.heading("New scan from");
+            let source = self.controller.source();
+            let is_scanner = source == Some(&Source::Scanner);
+            if ui.selectable_label(is_scanner, "Scanner").clicked() {
+                chosen_source = Some(Source::Scanner);
             }
-            egui::ScrollArea::vertical()
-                .id_salt(title)
-                .max_height(height)
-                .show(ui, |ui| {
-                    for entry in entries {
-                        let is_open = self.path.as_ref() == Some(&entry.path);
-                        if ui.selectable_label(is_open, &entry.name).clicked() {
-                            chosen = Some(entry.path.clone());
-                        }
-                    }
-                });
+            ui.label(RichText::new("or a recording:").weak());
+            let is_open =
+                |path: &PathBuf| matches!(source, Some(Source::Recording(r)) if r == path);
+            let recording = file_list(ui, "recordings", height, &self.recordings, is_open);
+            chosen_source = chosen_source.take().or(recording.map(Source::Recording));
+        });
+        if let Some(path) = chosen_scan {
+            self.open(path);
         }
-        if let Some(path) = chosen {
-            self.open(path, ui.ctx());
+        if let Some(source) = chosen_source {
+            self.choose(source);
         }
 
         ui.separator();
@@ -219,6 +269,7 @@ impl Viewer {
                 .logarithmic(true)
                 .suffix(" mm"),
         );
+        self.scanner_buttons(ui);
 
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.add_space(6.0);
@@ -227,6 +278,77 @@ impl Viewer {
             ui.label(RichText::new("Right button: move").weak());
             ui.label(RichText::new("Left button: turn").weak());
         });
+    }
+
+    /// Stand-ins for the buttons on the scanner. They only send presses, as the
+    /// scanner will.
+    fn scanner_buttons(&self, ui: &mut Ui) {
+        ui.separator();
+        ui.label("Scanner buttons (simulated)");
+        ui.horizontal(|ui| {
+            for (text, button) in [
+                ("Play", Button::Play),
+                ("M", Button::Mode),
+                ("+", Button::Plus),
+                ("−", Button::Minus),
+            ] {
+                let widget = egui::Button::new(text).min_size(egui::vec2(44.0, 30.0));
+                if ui.add(widget).clicked() {
+                    self.remote.press(button);
+                }
+            }
+        });
+        let dial = self.controller.dial().name();
+        ui.label(RichText::new(format!("M chooses: + and − change {dial}")).weak());
+    }
+
+    /// Start, pause, stop and save.
+    fn toolbar(&mut self, ui: &mut Ui) {
+        let phase = self.controller.phase();
+        let is_active = matches!(phase, Phase::Scanning | Phase::Paused);
+        let can_start = phase == Phase::Ready && self.controller.source().is_some();
+        let button = |ui: &mut Ui, text: &str, is_enabled| {
+            let widget = egui::Button::new(RichText::new(text).size(16.0));
+            ui.add_enabled(is_enabled, widget.min_size(egui::vec2(96.0, 34.0)))
+                .clicked()
+        };
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if phase == Phase::Paused {
+                if button(ui, "Resume", true) {
+                    self.controller.resume();
+                }
+            } else if button(ui, "Start", can_start) {
+                self.start();
+            }
+            if button(ui, "Pause", phase == Phase::Scanning) {
+                self.controller.pause();
+            }
+            if button(ui, "Stop", is_active) {
+                self.controller.stop();
+            }
+            if button(ui, "Save", self.controller.can_save()) {
+                self.save();
+            }
+            ui.separator();
+            let mut brightness = self.controller.brightness();
+            ui.label("Laser brightness");
+            if ui
+                .add(egui::Slider::new(&mut brightness, 1..=BRIGHTEST))
+                .changed()
+            {
+                self.controller.set_brightness(brightness);
+            }
+            ui.separator();
+            ui.label(state_text(phase));
+            if self.controller.is_laser_on() {
+                ui.label(RichText::new("LASER ON").strong().color(WARNING));
+            }
+        });
+        if let Some(notice) = self.controller.notice() {
+            ui.label(RichText::new(notice).color(WARNING).size(15.0));
+        }
+        ui.add_space(6.0);
     }
 
     fn show_all(&mut self) {
@@ -257,17 +379,15 @@ impl Viewer {
         self.draw_status(ui, area);
     }
 
-    fn empty_text(&self) -> &str {
-        if self.problem.is_some() {
-            ""
-        } else if self.messages.is_some() && self.progress.is_some() {
-            "Waiting for the first points..."
-        } else if self.messages.is_some() {
-            "Loading..."
-        } else if self.path.is_some() {
-            "There are no points to show"
-        } else {
-            "Choose a scan or recording on the left, or drop one here"
+    fn empty_text(&self) -> &'static str {
+        match (self.controller.phase(), self.controller.source()) {
+            (Phase::Scanning, _) => "Waiting for the first points...",
+            (Phase::Paused, _) => "Paused before the first points",
+            (Phase::Finishing, _) => "Finishing...",
+            (Phase::Ready, _) if self.controller.is_loading() => "Loading...",
+            (Phase::Ready, Some(_)) => "Press Start to scan",
+            (Phase::Ready, None) if self.path.is_some() => "There are no points to show",
+            (Phase::Ready, None) => "Choose a scan, the scanner or a recording on the left",
         }
     }
 
@@ -286,15 +406,12 @@ impl Viewer {
 
     fn draw_status(&self, ui: &Ui, area: egui::Rect) {
         let mut lines = Vec::new();
-        if let Some(problem) = &self.problem {
-            lines.push((problem.clone(), WARNING));
-        }
         if let Some(shown) = &self.shown {
             let count = with_spaces(shown.cloud.len());
             lines.push((format!("{count} points"), Color32::LIGHT_GRAY));
         }
         if let Some(progress) = &self.progress {
-            lines.extend(progress_lines(progress, self.messages.is_some()));
+            lines.extend(progress_lines(progress, self.controller.phase()));
         }
         let mut place = area.left_top() + egui::vec2(12.0, 10.0);
         for (text, color) in lines {
@@ -308,28 +425,71 @@ impl Viewer {
 
 impl eframe::App for Viewer {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.react_to_buttons();
         self.receive();
+        let is_closing = ui.input(|i| i.viewport().close_requested());
+        if is_closing && !self.controller.may_close() {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
         let dropped = ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_owned()));
         if let Some(path) = dropped {
-            self.open(path, ui.ctx());
+            self.open(path);
         }
         egui::Panel::left("files")
-            .default_size(230.0)
+            .default_size(250.0)
             .show(ui, |ui| self.side_panel(ui));
+        egui::Panel::top("buttons").show(ui, |ui| self.toolbar(ui));
         egui::CentralPanel::no_frame().show(ui, |ui| self.view(ui));
     }
 }
 
-fn progress_lines(progress: &Progress, is_playing: bool) -> Vec<(String, Color32)> {
-    let state = if is_playing { "Playing" } else { "Finished" };
+/// Returns the file that was clicked.
+fn file_list(
+    ui: &mut Ui,
+    id: &str,
+    height: f32,
+    entries: &[Entry],
+    is_open: impl Fn(&PathBuf) -> bool,
+) -> Option<PathBuf> {
+    if entries.is_empty() {
+        ui.label("Nothing found");
+    }
+    let mut chosen = None;
+    egui::ScrollArea::vertical()
+        .id_salt(id)
+        .max_height(height)
+        .show(ui, |ui| {
+            for entry in entries {
+                if ui
+                    .selectable_label(is_open(&entry.path), &entry.name)
+                    .clicked()
+                {
+                    chosen = Some(entry.path.clone());
+                }
+            }
+        });
+    chosen
+}
+
+fn state_text(phase: Phase) -> &'static str {
+    match phase {
+        Phase::Ready => "Ready",
+        Phase::Scanning => "Scanning",
+        Phase::Paused => "Paused",
+        Phase::Finishing => "Finishing",
+    }
+}
+
+fn progress_lines(progress: &Progress, phase: Phase) -> Vec<(String, Color32)> {
     let (tracked, frames) = (with_spaces(progress.tracked), with_spaces(progress.frames));
-    let text = format!("{state}: position known in {tracked} of {frames} frames");
+    let text = format!("Position known in {tracked} of {frames} frames");
     let mut lines = vec![(text, Color32::LIGHT_GRAY)];
     if progress.dropped > 0 {
         let dropped = with_spaces(progress.dropped);
         lines.push((format!("{dropped} frames skipped: too slow"), WARNING));
     }
-    if is_playing && progress.is_lost {
+    if phase == Phase::Scanning && progress.is_lost {
         lines.push(("Not enough markers in view".to_owned(), WARNING));
     }
     lines

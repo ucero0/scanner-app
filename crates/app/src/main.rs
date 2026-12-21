@@ -1,7 +1,9 @@
 //! Desktop window and 3D view (epic 9).
 
+mod buttons;
 mod camera;
 mod cloud_view;
+mod controller;
 mod library;
 mod loading;
 mod viewer;
@@ -28,7 +30,12 @@ fn main() -> Result<()> {
     eframe::run_native(
         "Scanner",
         options,
-        Box::new(|context| Ok(Box::new(Viewer::new(context, file)?))),
+        Box::new(|context| {
+            // Without this, Ctrl+C would end the program with the laser on.
+            let window = context.egui_ctx.clone();
+            ctrlc::set_handler(move || window.send_viewport_cmd(egui::ViewportCommand::Close))?;
+            Ok(Box::new(Viewer::new(context, file)?))
+        }),
     )
     .map_err(|e| anyhow!("could not open the window: {e}"))
 }

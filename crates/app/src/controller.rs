@@ -1,0 +1,506 @@
+//! Decides what every button does (stories U-01 and U-09). It draws nothing,
+//! so it can be tested without a window.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::TryRecvError;
+
+use anyhow::{Context, Result};
+use eframe::egui;
+use fusion::CloudPoint;
+
+use crate::buttons::{Button, Dial};
+use crate::library::{Kind, free_name};
+use crate::loading::{Job, Message, Source};
+
+/// Laser brightness in the window goes from 1 to this.
+pub const BRIGHTEST: u32 = 10;
+/// The scanner's own highest value.
+const FULL_POWER: u32 = 255;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Ready,
+    Scanning,
+    Paused,
+    /// Calculating the final cloud.
+    Finishing,
+}
+
+/// Needs a second press before it happens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Question {
+    LaserOn,
+    DiscardScan,
+}
+
+impl Question {
+    fn text(self) -> &'static str {
+        match self {
+            Self::LaserOn => {
+                "The laser will turn on. Point the scanner away from eyes, then press Start again."
+            }
+            Self::DiscardScan => {
+                "The last scan is not saved. Save it, or do the same again to discard it."
+            }
+        }
+    }
+}
+
+struct Unsaved {
+    points: Arc<Vec<CloudPoint>>,
+    name: String,
+    /// A recording can be played again, but this scan can't be repeated.
+    is_unique: bool,
+}
+
+pub struct Controller {
+    context: egui::Context,
+    source: Option<Source>,
+    phase: Phase,
+    job: Option<Job>,
+    unsaved: Option<Unsaved>,
+    asked: Option<Question>,
+    is_laser_accepted: bool,
+    dial: Dial,
+    brightness: u32,
+    notice: Option<String>,
+}
+
+impl Controller {
+    pub fn new(context: egui::Context) -> Self {
+        Self {
+            context,
+            source: None,
+            phase: Phase::Ready,
+            job: None,
+            unsaved: None,
+            asked: None,
+            is_laser_accepted: false,
+            dial: Dial::Zoom,
+            brightness: BRIGHTEST,
+            notice: None,
+        }
+    }
+
+    pub fn source(&self) -> Option<&Source> {
+        self.source.as_ref()
+    }
+
+    pub fn phase(&self) -> Phase {
+        self.phase
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.job.is_some()
+    }
+
+    pub fn dial(&self) -> Dial {
+        self.dial
+    }
+
+    pub fn brightness(&self) -> u32 {
+        self.brightness
+    }
+
+    /// A problem, a question or a confirmation for the user.
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
+    pub fn notify(&mut self, notice: String) {
+        self.notice = Some(notice);
+    }
+
+    pub fn is_laser_on(&self) -> bool {
+        self.phase == Phase::Scanning && self.source == Some(Source::Scanner)
+    }
+
+    pub fn can_save(&self) -> bool {
+        self.phase == Phase::Ready && self.unsaved.is_some()
+    }
+
+    /// Returns whether the view should be emptied for it.
+    pub fn choose(&mut self, source: Source) -> bool {
+        if self.phase != Phase::Ready || !self.may_discard() {
+            return false;
+        }
+        self.source = Some(source);
+        self.job = None;
+        self.forget_question();
+        true
+    }
+
+    /// Opens a finished scan. Returns whether it started.
+    pub fn open(&mut self, path: PathBuf) -> bool {
+        if self.phase != Phase::Ready || !self.may_discard() {
+            return false;
+        }
+        self.source = None;
+        self.forget_question();
+        self.job = Some(Job::open(path, self.context.clone()));
+        true
+    }
+
+    /// Returns whether a new scan started.
+    pub fn start(&mut self) -> bool {
+        if self.phase != Phase::Ready {
+            return false;
+        }
+        let Some(source) = self.source.clone() else {
+            self.notice = Some("Choose the scanner or a recording first".to_owned());
+            return false;
+        };
+        if !self.may_discard() {
+            return false;
+        }
+        if source == Source::Scanner && !self.is_laser_accepted {
+            if !self.confirm(Question::LaserOn) {
+                return false;
+            }
+            self.is_laser_accepted = true;
+        }
+        // The old job must be gone before the camera opens again.
+        self.job = None;
+        let power = self.power();
+        self.job = Some(Job::scan(source, power, self.context.clone()));
+        self.phase = Phase::Scanning;
+        true
+    }
+
+    pub fn pause(&mut self) {
+        if let (Phase::Scanning, Some(control)) = (self.phase, self.control()) {
+            control.pause();
+            self.phase = Phase::Paused;
+        }
+    }
+
+    pub fn resume(&mut self) {
+        if let (Phase::Paused, Some(control)) = (self.phase, self.control()) {
+            control.resume();
+            self.phase = Phase::Scanning;
+        }
+    }
+
+    /// Ends the scan and keeps what it has so far.
+    pub fn stop(&mut self) {
+        let is_active = matches!(self.phase, Phase::Scanning | Phase::Paused);
+        if let (true, Some(control)) = (is_active, self.control()) {
+            control.stop();
+            self.phase = Phase::Finishing;
+        }
+    }
+
+    pub fn set_brightness(&mut self, level: u32) {
+        self.brightness = level.clamp(1, BRIGHTEST);
+        if let Some(control) = self.control() {
+            control.set_brightness(self.power());
+        }
+    }
+
+    /// A button on the scanner.
+    pub fn press(&mut self, button: Button) -> Reaction {
+        let step = match button {
+            Button::Play => {
+                match self.phase {
+                    Phase::Ready => {
+                        if self.start() {
+                            return Reaction::Started;
+                        }
+                    }
+                    Phase::Scanning => self.pause(),
+                    Phase::Paused => self.resume(),
+                    Phase::Finishing => {}
+                }
+                return Reaction::None;
+            }
+            Button::Mode => {
+                self.dial = self.dial.next();
+                return Reaction::None;
+            }
+            Button::Plus => 1,
+            Button::Minus => -1,
+        };
+        match self.dial {
+            Dial::Zoom => Reaction::Zoom(step),
+            Dial::Brightness => {
+                self.set_brightness(self.brightness.saturating_add_signed(step));
+                Reaction::None
+            }
+        }
+    }
+
+    /// Writes the scan to a new file. Existing files are never replaced.
+    pub fn save(&mut self, folder: &Path) -> Result<PathBuf> {
+        let unsaved = self.unsaved.as_ref().context("there is nothing to save")?;
+        std::fs::create_dir_all(folder)?;
+        let path = free_name(folder, &unsaved.name);
+        fusion::write_ply(&path, &unsaved.points)?;
+        self.unsaved = None;
+        self.forget_question();
+        self.notice = Some(format!("Saved {}", path.display()));
+        Ok(path)
+    }
+
+    /// Whether the window may close now. A running scan stops first, and then
+    /// waits to be saved.
+    pub fn may_close(&mut self) -> bool {
+        let is_scanner = self.source == Some(Source::Scanner);
+        if is_scanner && self.phase != Phase::Ready {
+            if self.asked == Some(Question::DiscardScan) {
+                return true;
+            }
+            self.stop();
+            self.asked = Some(Question::DiscardScan);
+            self.notice = Some(Question::DiscardScan.text().to_owned());
+            return false;
+        }
+        self.may_discard()
+    }
+
+    /// The next news from the running job.
+    pub fn next_message(&mut self) -> Option<Message> {
+        let message = match self.job.as_ref()?.messages.try_recv() {
+            Ok(message) => message,
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => {
+                Message::Failed("The calculations stopped early".to_owned())
+            }
+        };
+        match &message {
+            Message::Growing(_) => return Some(message),
+            Message::Complete {
+                points, problem, ..
+            } => {
+                // A question about closing the window is still open.
+                let question = self.asked.map(|q| q.text().to_owned());
+                self.notice = problem.clone().or(question);
+                if let Some(source) = self.source.as_ref().filter(|_| !points.is_empty()) {
+                    self.unsaved = Some(Unsaved {
+                        points: points.clone(),
+                        name: name(source),
+                        is_unique: *source == Source::Scanner,
+                    });
+                }
+            }
+            Message::Failed(problem) => self.notice = Some(problem.clone()),
+        }
+        self.job = None;
+        self.phase = Phase::Ready;
+        Some(message)
+    }
+
+    fn control(&self) -> Option<&scanning::Control> {
+        self.job.as_ref()?.control()
+    }
+
+    fn power(&self) -> u32 {
+        self.brightness * FULL_POWER / BRIGHTEST
+    }
+
+    fn may_discard(&mut self) -> bool {
+        let is_unique = self.unsaved.as_ref().is_some_and(|u| u.is_unique);
+        if is_unique && !self.confirm(Question::DiscardScan) {
+            return false;
+        }
+        self.unsaved = None;
+        if self.asked != Some(Question::LaserOn) {
+            self.notice = None;
+        }
+        true
+    }
+
+    fn forget_question(&mut self) {
+        self.asked = None;
+        self.notice = None;
+    }
+
+    /// `true` the second time in a row that the same question comes up.
+    fn confirm(&mut self, question: Question) -> bool {
+        if self.asked.take() == Some(question) {
+            self.notice = None;
+            return true;
+        }
+        self.asked = Some(question);
+        self.notice = Some(question.text().to_owned());
+        false
+    }
+}
+
+/// What the window has to do after a button on the scanner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reaction {
+    None,
+    /// Empty the view for a new scan.
+    Started,
+    /// Steps to zoom in, or out when negative.
+    Zoom(i32),
+}
+
+fn name(source: &Source) -> String {
+    match source {
+        Source::Scanner => "scan".to_owned(),
+        Source::Recording(folder) => {
+            let name = folder.file_name().unwrap_or_default();
+            name.to_string_lossy().into_owned()
+        }
+    }
+}
+
+/// Where new scans are saved.
+pub fn save_folder() -> PathBuf {
+    let folder = crate::library::find_folder(Kind::Scan);
+    folder.unwrap_or_else(|| PathBuf::from(Kind::Scan.folder()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use device::{RawFrame, STEREO_HEIGHT, STEREO_WIDTH};
+    use nalgebra::Point3;
+    use recording::SessionWriter;
+
+    use super::*;
+
+    const FRAMES: u64 = 40;
+
+    /// Dark frames, so that it takes time but gives no points.
+    fn recording(folder: &Path) -> PathBuf {
+        let folder = folder.join("dark");
+        let text = include_bytes!("../../calibration/testdata/example-camparam.yaml");
+        let files = [("camparam.yaml", &text[..])];
+        let mut writer = SessionWriter::create(&folder, Vec::new(), None, &files).unwrap();
+        for number in 0..FRAMES {
+            let frame = RawFrame {
+                number,
+                time: Duration::from_millis(number * 11),
+                data: vec![0; 2 * STEREO_WIDTH * STEREO_HEIGHT],
+            };
+            writer.write(&frame).unwrap();
+        }
+        writer.finish().unwrap();
+        folder
+    }
+
+    fn controller(source: Source) -> Controller {
+        let mut controller = Controller::new(egui::Context::default());
+        assert!(controller.choose(source));
+        controller
+    }
+
+    fn unsaved(is_unique: bool) -> Option<Unsaved> {
+        let point = CloudPoint {
+            position: Point3::new(1.0, 2.0, 3.0),
+            frame: 4,
+        };
+        Some(Unsaved {
+            points: Arc::new(vec![point]),
+            name: "scan".to_owned(),
+            is_unique,
+        })
+    }
+
+    /// Reads messages until the job ends, and returns the last frame count.
+    fn finish(controller: &mut Controller) -> usize {
+        let start = Instant::now();
+        let mut frames = 0;
+        while controller.phase() != Phase::Ready {
+            assert!(start.elapsed() < Duration::from_secs(20), "it never ends");
+            if let Some(Message::Growing(update)) = controller.next_message() {
+                frames = update.progress.frames + update.progress.dropped;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        frames
+    }
+
+    #[test]
+    fn the_play_button_starts_pauses_and_continues() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut controller = controller(Source::Recording(recording(folder.path())));
+        assert_eq!(controller.press(Button::Play), Reaction::Started);
+        assert_eq!(controller.phase(), Phase::Scanning);
+        controller.press(Button::Play);
+        assert_eq!(controller.phase(), Phase::Paused);
+        // Longer than the recording, which must wait meanwhile.
+        std::thread::sleep(Duration::from_millis(700));
+        while controller.next_message().is_some() {}
+        assert_eq!(controller.phase(), Phase::Paused);
+        controller.press(Button::Play);
+        assert_eq!(controller.phase(), Phase::Scanning);
+        assert_eq!(finish(&mut controller), FRAMES as usize, "nothing was lost");
+        assert!(controller.notice().unwrap().contains("markers"));
+    }
+
+    #[test]
+    fn stopping_works_during_a_pause_and_ends_early() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut controller = controller(Source::Recording(recording(folder.path())));
+        assert!(controller.start());
+        assert!(!controller.start(), "it already runs");
+        controller.pause();
+        controller.stop();
+        assert_eq!(controller.phase(), Phase::Finishing);
+        assert_eq!(controller.press(Button::Play), Reaction::None);
+        assert!(finish(&mut controller) < FRAMES as usize);
+    }
+
+    #[test]
+    fn m_chooses_what_plus_and_minus_change() {
+        let mut controller = Controller::new(egui::Context::default());
+        assert_eq!(controller.press(Button::Plus), Reaction::Zoom(1));
+        assert_eq!(controller.press(Button::Minus), Reaction::Zoom(-1));
+        controller.press(Button::Mode);
+        assert_eq!(controller.press(Button::Plus), Reaction::None);
+        assert_eq!((controller.brightness(), controller.power()), (10, 255));
+        for _ in 0..20 {
+            controller.press(Button::Minus);
+        }
+        assert_eq!((controller.brightness(), controller.power()), (1, 25));
+        controller.press(Button::Mode);
+        assert_eq!(controller.press(Button::Plus), Reaction::Zoom(1));
+    }
+
+    #[test]
+    fn one_press_never_turns_the_laser_on() {
+        // Only the first press: a second one would use a connected scanner.
+        let mut controller = controller(Source::Scanner);
+        assert_eq!(controller.press(Button::Play), Reaction::None);
+        assert_eq!(controller.phase(), Phase::Ready);
+        assert!(controller.notice().unwrap().contains("laser"));
+        // Choosing again forgets the first press.
+        assert!(controller.choose(Source::Scanner));
+        assert!(!controller.start());
+        assert!(!controller.is_loading() && !controller.is_laser_on());
+    }
+
+    #[test]
+    fn an_unsaved_scan_needs_a_second_press_to_be_lost() {
+        let mut controller = controller(Source::Scanner);
+        controller.unsaved = unsaved(true);
+        assert!(!controller.may_close());
+        assert!(controller.can_save(), "still there");
+        assert!(controller.may_close());
+        controller.unsaved = unsaved(true);
+        assert!(!controller.choose(Source::Scanner));
+        assert!(controller.choose(Source::Scanner));
+        assert!(!controller.can_save());
+        controller.unsaved = unsaved(false);
+        assert!(controller.may_close(), "a recording can be played again");
+    }
+
+    #[test]
+    fn saving_never_replaces_a_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut controller = Controller::new(egui::Context::default());
+        assert!(controller.save(folder.path()).is_err());
+        for name in ["scan.ply", "scan-2.ply"] {
+            controller.unsaved = unsaved(true);
+            let path = controller.save(folder.path()).unwrap();
+            assert_eq!(path, folder.path().join(name));
+            assert_eq!(fusion::read_ply(&path).unwrap().len(), 1);
+            assert!(!controller.can_save() && controller.may_close());
+        }
+    }
+}

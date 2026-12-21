@@ -25,7 +25,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | L-01 to L-04 done; L-05, L-06 in progress |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | 🔒 partly |
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-04, T-07 in progress |
-| [9. App interface](#epic-9-app-interface) | U-01 to U-08 | U-03, U-06 in progress |
+| [9. App interface](#epic-9-app-interface) | U-01 to U-09 | U-01, U-03, U-06, U-09 in progress |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | ⬜ |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | 🔒 partly |
 | [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
@@ -39,7 +39,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | **M3. First 3D points** | C-02 to C-03, L-01 to L-06 | Single-line scan of a known object has the right size |
 | **M4. Turntable scan** | T-01 to T-04, T-07, U-01 to U-03 | One full turn builds one aligned cloud on screen, using single-line mode |
 | **M5. Handheld scan** | X-01 to X-04, T-05, U-04 to U-05 | Moving the scanner around an object builds one aligned cloud |
-| **M6. Finished model** | C-04, T-06, T-08 to T-09, U-06 to U-08, M-01 to M-07 | A scan exports as a clean STL |
+| **M6. Finished model** | C-04, T-06, T-08 to T-09, U-06 to U-09, M-01 to M-07 | A scan exports as a clean STL |
 
 Epics 11 and 12 and T-10 come after M6, or earlier if they become important.
 
@@ -134,7 +134,7 @@ As a user, I want the app to survive an unplugged cable or scanner reset, so tha
 
 ### D-07 ⬜ P2: Adjust exposure, gain and laser brightness
 As a user, I want to adjust brightness, so that I can scan dark and shiny objects.
-- [ ] Controls for exposure, gain and laser brightness, with safe limits.
+- [ ] Controls for exposure, gain and laser brightness, with safe limits. (Laser brightness is built, from 10% to 100%, but not tried on the scanner.)
 - [ ] Changes apply without restarting the stream.
 
 ### D-08 🔨 P2: Know the scanner's temperature
@@ -343,8 +343,13 @@ As a user, I want the app to turn the table and stop after a full turn. *Needs t
 
 ## Epic 9: App interface
 
-### U-01 ⬜ P1: Main window
+### U-01 🔨 P1: Main window
 As a user, I want to see scanner status and start, pause and stop.
+- [x] Start, Pause, Resume, Stop and Save work with a recording. Tried in the real window on 2026-12-21.
+- [x] Saving never replaces a file, and a scan from the scanner is only discarded after a second press.
+- [x] The first Start with the scanner shows a laser warning and needs a second press.
+- [ ] The same buttons work with the scanner. Built from the tested recording steps, but not run on it yet. Pause closes the camera, because that is the known way to turn the laser off.
+- [ ] The window shows whether the scanner is connected, and its temperature.
 
 ### U-02 ⬜ P1: Camera preview
 As a user, I want left and right live images with detected lines and markers drawn on top.
@@ -382,6 +387,13 @@ As a user, I want to pick files in Arke, because the Windows file window is too 
 - [ ] A slow or missing reply never freezes our app.
 - [ ] Without Arke, everything else still works and the Windows file window is offered.
 - [ ] Tested with the installed version (0.14.1 when this was written).
+
+### U-09 🔨 P1: Use the scanner's own buttons
+As a user, I want to control the app with the play, M, + and − buttons on the scanner, so that I can scan without touching the PC.
+- [x] Simulated buttons in the window send the same presses through the same queue as the real ones will (`Remote` in `crates/app/src/buttons.rs`).
+- [x] Play starts, pauses and continues. M chooses what + and − change: zoom or laser brightness. Revo Scan describes the same choices for M; it can also switch laser lines, which needs X-03 first.
+- [ ] We find out how the scanner reports its buttons. The reference says nothing about it yet.
+- [ ] The real buttons send their presses to the queue.
 
 ## Epic 10: Fusion and mesh
 
