@@ -112,8 +112,10 @@ impl Controller {
         self.notice = Some(notice);
     }
 
+    /// Stays `true` until the camera has really closed.
     pub fn is_laser_on(&self) -> bool {
-        self.phase == Phase::Scanning && self.source == Some(Source::Scanner)
+        let is_on = self.control().is_some_and(scanning::Control::is_source_on);
+        is_on && self.source == Some(Source::Scanner)
     }
 
     pub fn can_save(&self) -> bool {

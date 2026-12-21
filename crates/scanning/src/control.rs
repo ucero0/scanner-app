@@ -1,6 +1,6 @@
 //! Pauses and stops a running scan from another thread.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,6 +17,7 @@ pub struct Control {
     state: Mutex<State>,
     changed: Condvar,
     brightness: AtomicU32,
+    is_source_on: AtomicBool,
 }
 
 impl Control {
@@ -26,6 +27,7 @@ impl Control {
             state: Mutex::new(State::Running),
             changed: Condvar::new(),
             brightness: AtomicU32::new(brightness),
+            is_source_on: AtomicBool::new(true),
         }
     }
 
@@ -47,6 +49,16 @@ impl Control {
 
     pub fn set_brightness(&self, level: u32) {
         self.brightness.store(level, Ordering::Relaxed);
+    }
+
+    /// Whether the source may still be on. Pausing or stopping takes a moment,
+    /// and this turns `false` only once it is done.
+    pub fn is_source_on(&self) -> bool {
+        self.is_source_on.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn set_source_on(&self, is_on: bool) {
+        self.is_source_on.store(is_on, Ordering::SeqCst);
     }
 
     pub(crate) fn brightness(&self) -> u32 {

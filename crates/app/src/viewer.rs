@@ -343,6 +343,8 @@ impl Viewer {
             ui.label(state_text(phase));
             if self.controller.is_laser_on() {
                 ui.label(RichText::new("LASER ON").strong().color(WARNING));
+                // Nothing else announces the moment it goes off.
+                ui.ctx().request_repaint();
             }
         });
         if let Some(notice) = self.controller.notice() {

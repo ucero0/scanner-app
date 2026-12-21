@@ -87,6 +87,7 @@ fn read(
     let result = read_frames(source, &queue, dropped, control);
     // Laser off first, whatever happened.
     source.pause();
+    control.set_source_on(false);
     if let Err(error) = result {
         // If nobody listens any more, the scan was cancelled.
         _ = queue.send(Err(error));
@@ -104,7 +105,9 @@ fn read_frames(
             State::Running => {}
             State::Paused => {
                 source.pause();
+                control.set_source_on(false);
                 if control.wait_while_paused() == State::Running {
+                    control.set_source_on(true);
                     source.resume()?;
                 }
                 continue;
@@ -347,11 +350,17 @@ mod tests {
         thread::scope(|scope| {
             scope.spawn(|| {
                 wait_for(1);
+                assert!(control.is_source_on());
                 control.pause();
                 wait_for(2);
+                let start = Instant::now();
+                while control.is_source_on() {
+                    assert!(start.elapsed() < Duration::from_secs(10));
+                }
                 control.set_brightness(100);
                 control.resume();
                 wait_for(4);
+                assert!(control.is_source_on());
                 control.stop();
                 // Too late: a stopped scan stays stopped.
                 control.resume();
@@ -359,6 +368,7 @@ mod tests {
             });
             let result = run(source, &control, |_| true);
             assert!(matches!(result, Err(ScanError::NoMarkers)));
+            assert!(!control.is_source_on());
         });
         let expected = [
             "brightness 255",
