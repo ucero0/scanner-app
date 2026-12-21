@@ -286,6 +286,7 @@ As a user, I want reflective dots found automatically.
 ### T-02 ⬜ P1: Locate markers in 3D
 As a developer, I want each marker's 3D centre and direction.
 - [ ] Distance between two fixed markers is stable across frames.
+- [ ] Wrong matches are rejected. Markers in straight, even rows look alike: on the test box, two wrong matchings also gave neat grids, 10.1 and 12.0 mm apart. Only the number of markers and the row error gave them away.
 
 ### T-03 ⬜ P1: Track position from markers
 As a user, I want the app to know how the scanner and object move relative to each other, so that all sides line up.
