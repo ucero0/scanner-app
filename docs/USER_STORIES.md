@@ -1,6 +1,6 @@
 # User stories: Rust scanner app for the MetroY Ultra
 
-Created 2026-12-21. The app talks **directly to the scanner over USB**, without Revopoint's `3DCamera.dll`. Technologies are in [TECH_STACK.md](TECH_STACK.md); protocol facts are in `RevoScan_SDK_Reference.md` ("Ref" below), in the separate research folder listed in [AGENTS.md](../AGENTS.md).
+Created 2026-12-21. The app talks **directly to the scanner over USB**, without Revopoint's `3DCamera.dll`. Technologies are in [TECH_STACK.md](TECH_STACK.md); protocol facts are in [RevoScan_SDK_Reference.md](../research/RevoScan_SDK_Reference.md) ("Ref" below).
 
 **Status:** ✅ done · ⬜ to do · 🔒 blocked by an open question
 
@@ -50,9 +50,9 @@ All done by reading files, code, logs and the Windows device list. **Nothing has
 | ID | Completed task | Result |
 |---|---|---|
 | R-01 ✅ | List the functions of `3DCamera.dll` | 120 exports catalogued (Ref 1–10) |
-| R-02 ✅ | Decompile the SDK | 5,909 SDK and 1,616 algorithm functions in the research folder's `re-work/` |
+| R-02 ✅ | Decompile the SDK | 5,909 SDK and 1,616 algorithm functions in `research/re-work/` |
 | R-03 ✅ | Recover signatures and data structures | Ref 16 and 18 |
-| R-04 ✅ | Decode extension settings | 89 IDs in `RevoScan_Extension_IDs.md`; a few meanings still open (Ref 20.5) |
+| R-04 ✅ | Decode extension settings | 89 IDs in [RevoScan_Extension_IDs.md](../research/RevoScan_Extension_IDs.md); a few meanings still open (Ref 20.5) |
 | R-05 ✅ | Document the USB/HID command protocol | Frame format, file read, register writes (Ref 17) |
 | R-06 ✅ | Identify the scanner model | MetroY Ultra, code `0L8`, type 36 (Ref 14, 16.6a) |
 | R-07 ✅ | Understand the 3D pipeline in laser modes | Scanner sends stereo images; the PC computes the points (Ref 15, 21) |

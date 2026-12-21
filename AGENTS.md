@@ -6,9 +6,9 @@ Instructions for any AI agent working on this project. Claude Code loads this fi
 
 We are building our own 3D scanning app in **Rust** for the **Revopoint MetroY Ultra** (USB `2207:110C`). It talks **directly to the scanner over USB**, without Revopoint's `3DCamera.dll`. It will support turntable scanning first, then handheld.
 
-This repository holds the app and its plan. **No app code exists yet.** The research is in a separate folder, kept out of this repository because it contains decompiled code and a scanner serial number:
+**This is the single project folder:** app, plan and research. **No app code exists yet.**
 
-`C:\Users\ucero\OneDrive\Escritorio\RevoScan-SDK`
+The `research/` folder is **not in Git**, because it holds decompiled code and the scanner's serial number. Never commit it or force-add files from it. It has no history or backup, so be careful when editing it.
 
 ## Where to find things
 
@@ -16,15 +16,15 @@ This repository holds the app and its plan. **No app code exists yet.** The rese
 |---|---|
 | What to build, order, status, open questions | [docs/USER_STORIES.md](docs/USER_STORIES.md) |
 | Libraries, versions, project layout, technical rules | [docs/TECH_STACK.md](docs/TECH_STACK.md) |
-| Everything known about the SDK and scanner | `RevoScan_SDK_Reference.md` in the research folder (long: use the sections below) |
-| Extension setting IDs | `RevoScan_Extension_IDs.md` in the research folder |
-| Raw evidence: decompiled code, extracted tables | `re-work\` in the research folder (over 7,000 files: search it, don't read it whole) |
+| Everything known about the SDK and scanner | [research/RevoScan_SDK_Reference.md](research/RevoScan_SDK_Reference.md) (long: use the sections below) |
+| Extension setting IDs | [research/RevoScan_Extension_IDs.md](research/RevoScan_Extension_IDs.md) |
+| Raw evidence: decompiled code, extracted tables | `research/re-work/` (over 7,000 files: search it, don't read it whole) |
 
 Useful sections of the SDK reference:
 
 | Topic | Section |
 |---|---|
-| USB/HID commands and registers | 17, and `re-work\dll-hid-commands.txt` |
+| USB/HID commands and registers | 17, and `research/re-work/dll-hid-commands.txt` |
 | Image formats and calibration files | 14 |
 | Laser scanning steps, from capture to mesh | 15 |
 | Frame metadata and direction tag | 21.3, 21.4 |

@@ -1,6 +1,9 @@
 # Rust build output
 /target/
 
+# Research: decompiled code and scanner serial number, local only
+/research/
+
 # Raw scanner recordings (about 20 GB per minute) and scan output
 /recordings/
 /scans/
