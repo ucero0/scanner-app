@@ -1,55 +1,49 @@
-//! The window: a list of saved scans beside the 3D view.
+//! The window: lists of scans and recordings beside the 3D view.
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::thread;
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 use eframe::egui::{self, Color32, PointerButton, RichText, Sense, Ui};
 use eframe::egui_wgpu::{self, RenderState, depth_format_from_bits};
+use fusion::{CloudPoint, Extent};
 use nalgebra::{Point3, Vector2};
+use scanning::Progress;
 
 use crate::DEPTH_BITS;
 use crate::camera::{Camera, Side};
-use crate::cloud_view::{Cloud, Picture, install, max_points};
-use crate::library::{self, SavedScan};
+use crate::cloud_view::{Cloud, Picture, TooManyPoints, Uploader};
+use crate::library::{self, Entry, Kind};
+use crate::loading::{self, Message};
 
 const BACKGROUND: Color32 = Color32::from_rgb(24, 26, 31);
+const WARNING: Color32 = Color32::from_rgb(255, 170, 80);
 /// Millimetres.
 const DOT_SIZES: std::ops::RangeInclusive<f32> = 0.05..=2.0;
 /// Close to the space between laser points at a normal distance.
 const DOT_SIZE: f32 = 0.25;
 
 pub struct Viewer {
-    folder: Option<PathBuf>,
-    scans: Vec<SavedScan>,
-    state: State,
+    scans: Vec<Entry>,
+    recordings: Vec<Entry>,
+    /// The scan or recording on screen.
+    path: Option<PathBuf>,
+    /// News while something is loading or playing.
+    messages: Option<Receiver<Message>>,
+    shown: Option<Shown>,
+    /// Only for recordings.
+    progress: Option<Progress>,
+    problem: Option<String>,
     camera: Camera,
+    /// Keeps a growing cloud in view, until the user moves the camera.
+    follows: bool,
     dot_size: f32,
+    uploader: Uploader,
     graphics_card: String,
-    max_points: usize,
 }
 
-enum State {
-    Empty,
-    Loading {
-        path: PathBuf,
-        result: Receiver<Result<Cloud, String>>,
-    },
-    Open {
-        path: PathBuf,
-        cloud: Arc<Cloud>,
-    },
-    Failed(String),
-}
-
-impl State {
-    fn path(&self) -> Option<&Path> {
-        match self {
-            Self::Loading { path, .. } | Self::Open { path, .. } => Some(path),
-            Self::Empty | Self::Failed(_) => None,
-        }
-    }
+struct Shown {
+    cloud: Cloud,
+    extent: Extent,
 }
 
 impl Viewer {
@@ -63,16 +57,20 @@ impl Viewer {
             .ok_or("the graphics card is not available")?;
         let depth_format =
             depth_format_from_bits(DEPTH_BITS, 0).ok_or("the depth setting is not supported")?;
-        install(render, depth_format);
         context.egui_ctx.set_theme(egui::Theme::Dark);
         let mut viewer = Self {
-            folder: library::find_folder(),
             scans: Vec::new(),
-            state: State::Empty,
+            recordings: Vec::new(),
+            path: None,
+            messages: None,
+            shown: None,
+            progress: None,
+            problem: None,
             camera: Camera::around(Point3::origin(), 50.0),
+            follows: true,
             dot_size: DOT_SIZE,
+            uploader: Uploader::new(render, depth_format),
             graphics_card: render.adapter.get_info().name,
-            max_points: max_points(render),
         };
         viewer.refresh();
         if let Some(file) = file {
@@ -82,67 +80,122 @@ impl Viewer {
     }
 
     fn refresh(&mut self) {
-        let Some(folder) = &self.folder else {
-            return;
-        };
-        match library::list(folder) {
-            Ok(scans) => self.scans = scans,
-            Err(error) => self.state = State::Failed(format!("Could not list scans: {error}")),
+        for (kind, entries) in [
+            (Kind::Scan, &mut self.scans),
+            (Kind::Recording, &mut self.recordings),
+        ] {
+            let Some(folder) = library::find_folder(kind) else {
+                continue;
+            };
+            match library::list(&folder, kind) {
+                Ok(found) => *entries = found,
+                Err(error) => {
+                    self.problem = Some(format!("Could not list {}: {error}", folder.display()));
+                }
+            }
         }
     }
 
-    /// Loads on another thread, so that the window never freezes.
+    /// Opens a scan or plays a recording. This ends anything still running.
     fn open(&mut self, path: PathBuf, context: &egui::Context) {
-        let (sender, result) = channel();
-        let (file, context, max_points) = (path.clone(), context.clone(), self.max_points);
-        thread::spawn(move || {
-            // Nobody listens any more if another file was opened meanwhile.
-            _ = sender.send(load(&file, max_points));
-            context.request_repaint();
-        });
-        self.state = State::Loading { path, result };
+        self.messages = Some(loading::start(path.clone(), context.clone()));
+        self.path = Some(path);
+        self.shown = None;
+        self.progress = None;
+        self.problem = None;
+        self.follows = true;
+        self.camera.look_from(Side::Corner);
     }
 
-    fn finish_loading(&mut self) {
-        let State::Loading { path, result } = &mut self.state else {
-            return;
-        };
-        self.state = match result.try_recv() {
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => State::Failed("Loading stopped early".into()),
-            Ok(Err(message)) => State::Failed(message),
-            Ok(Ok(cloud)) => {
-                self.camera = Camera::around(cloud.center, cloud.radius);
-                State::Open {
-                    path: std::mem::take(path),
-                    cloud: Arc::new(cloud),
+    fn receive(&mut self) {
+        while let Some(messages) = &self.messages {
+            let message = match messages.try_recv() {
+                Ok(message) => message,
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    Message::Failed("the calculations stopped early".to_owned())
                 }
+            };
+            if !matches!(message, Message::Growing(_)) {
+                self.messages = None;
             }
-        };
+            let result = match message {
+                Message::Growing(update) => {
+                    self.progress = Some(update.progress);
+                    self.show(&update.points, update.extent, update.is_new_cloud)
+                }
+                Message::Complete { points, extent } => self.complete(&points, extent),
+                Message::Failed(problem) => {
+                    self.problem = Some(problem);
+                    Ok(())
+                }
+            };
+            if let Err(error) = result {
+                self.messages = None;
+                self.problem = Some(error.to_string());
+            }
+        }
+    }
+
+    fn show(
+        &mut self,
+        points: &[CloudPoint],
+        extent: Extent,
+        is_new_cloud: bool,
+    ) -> Result<(), TooManyPoints> {
+        match &mut self.shown {
+            Some(shown) if !is_new_cloud => {
+                self.uploader.append(&mut shown.cloud, points)?;
+                shown.extent = extent;
+            }
+            _ => {
+                let cloud = self.uploader.upload(points)?;
+                self.shown = Some(Shown { cloud, extent });
+            }
+        }
+        if self.follows && extent.radius > 0.0 {
+            self.camera.show(extent.center, extent.radius);
+        }
+        Ok(())
+    }
+
+    /// The finished cloud may be placed a little differently than its preview.
+    /// If the user chose a view, it moves along.
+    fn complete(&mut self, points: &[CloudPoint], extent: Extent) -> Result<(), TooManyPoints> {
+        if let Some(shown) = &self.shown {
+            self.camera.follow(extent.center - shown.extent.center);
+        }
+        self.show(points, extent, true)
     }
 
     fn side_panel(&mut self, ui: &mut Ui) {
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.heading("Scans");
-            if ui.button("Refresh").clicked() {
-                self.refresh();
-            }
-        });
-        if self.scans.is_empty() {
-            ui.label("No saved scans found. Drop a PLY file on this window to open it.");
+        if ui.button("Refresh lists").clicked() {
+            self.refresh();
         }
+        let height = ui.available_height() * 0.3;
         let mut chosen = None;
-        egui::ScrollArea::vertical()
-            .max_height(ui.available_height() * 0.6)
-            .show(ui, |ui| {
-                for scan in &self.scans {
-                    let is_open = self.state.path() == Some(&scan.path);
-                    if ui.selectable_label(is_open, &scan.name).clicked() {
-                        chosen = Some(scan.path.clone());
+        for (title, entries) in [
+            ("Scans", &self.scans),
+            ("Play a recording", &self.recordings),
+        ] {
+            ui.add_space(6.0);
+            ui.heading(title);
+            if entries.is_empty() {
+                ui.label("Nothing found");
+            }
+            egui::ScrollArea::vertical()
+                .id_salt(title)
+                .max_height(height)
+                .show(ui, |ui| {
+                    for entry in entries {
+                        let is_open = self.path.as_ref() == Some(&entry.path);
+                        if ui.selectable_label(is_open, &entry.name).clicked() {
+                            chosen = Some(entry.path.clone());
+                        }
                     }
-                }
-            });
+                });
+        }
         if let Some(path) = chosen {
             self.open(path, ui.ctx());
         }
@@ -177,66 +230,109 @@ impl Viewer {
     }
 
     fn show_all(&mut self) {
-        if let State::Open { cloud, .. } = &self.state {
-            self.camera = Camera::around(cloud.center, cloud.radius);
+        self.follows = true;
+        if let Some(shown) = &self.shown {
+            self.camera.show(shown.extent.center, shown.extent.radius);
         }
     }
 
     fn view(&mut self, ui: &mut Ui) {
         let (area, mouse) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         ui.painter().rect_filled(area, 0.0, BACKGROUND);
-        let message = match &self.state {
-            State::Empty => "Choose a scan on the left, or drop a PLY file here".to_owned(),
-            State::Loading { .. } => "Loading...".to_owned(),
-            State::Failed(message) => message.clone(),
-            State::Open { cloud, .. } if cloud.len() == 0 => "This file has no points".to_owned(),
-            State::Open { cloud, .. } => {
-                let cloud = cloud.clone();
-                move_camera(&mut self.camera, ui, &mouse);
-                if mouse.double_clicked() {
-                    self.show_all();
-                }
-                self.draw(ui, area, cloud);
-                return;
-            }
-        };
-        let font = egui::FontId::proportional(18.0);
-        let center = egui::Align2::CENTER_CENTER;
-        ui.painter()
-            .text(area.center(), center, message, font, Color32::LIGHT_GRAY);
+        let before = self.camera;
+        move_camera(&mut self.camera, ui, &mouse);
+        self.follows &= self.camera == before;
+        if mouse.double_clicked() {
+            self.show_all();
+        }
+        if let Some(shown) = self.shown.as_ref().filter(|s| !s.cloud.is_empty()) {
+            self.draw(ui, area, shown);
+        } else {
+            let font = egui::FontId::proportional(18.0);
+            let center = egui::Align2::CENTER_CENTER;
+            let text = self.empty_text();
+            ui.painter()
+                .text(area.center(), center, text, font, Color32::LIGHT_GRAY);
+        }
+        self.draw_status(ui, area);
     }
 
-    fn draw(&self, ui: &Ui, area: egui::Rect, cloud: Arc<Cloud>) {
+    fn empty_text(&self) -> &str {
+        if self.problem.is_some() {
+            ""
+        } else if self.messages.is_some() && self.progress.is_some() {
+            "Waiting for the first points..."
+        } else if self.messages.is_some() {
+            "Loading..."
+        } else if self.path.is_some() {
+            "There are no points to show"
+        } else {
+            "Choose a scan or recording on the left, or drop one here"
+        }
+    }
+
+    fn draw(&self, ui: &Ui, area: egui::Rect, shown: &Shown) {
         let size = area.size() * ui.ctx().pixels_per_point();
-        let label = format!("{} points", with_spaces(cloud.len()));
         let picture = Picture {
             matrix: self.camera.matrix(size.x / size.y),
             size: size.into(),
+            heights: shown.extent.heights,
             dot_size: self.dot_size * self.camera.magnification() * size.y,
-            cloud,
+            cloud: shown.cloud.clone(),
         };
         let callback = egui_wgpu::Callback::new_paint_callback(area, picture);
         ui.painter().add(callback);
-        let font = egui::FontId::proportional(14.0);
-        let corner = area.left_top() + egui::vec2(12.0, 10.0);
-        let align = egui::Align2::LEFT_TOP;
-        ui.painter()
-            .text(corner, align, label, font, Color32::LIGHT_GRAY);
+    }
+
+    fn draw_status(&self, ui: &Ui, area: egui::Rect) {
+        let mut lines = Vec::new();
+        if let Some(problem) = &self.problem {
+            lines.push((problem.clone(), WARNING));
+        }
+        if let Some(shown) = &self.shown {
+            let count = with_spaces(shown.cloud.len());
+            lines.push((format!("{count} points"), Color32::LIGHT_GRAY));
+        }
+        if let Some(progress) = &self.progress {
+            lines.extend(progress_lines(progress, self.messages.is_some()));
+        }
+        let mut place = area.left_top() + egui::vec2(12.0, 10.0);
+        for (text, color) in lines {
+            let font = egui::FontId::proportional(14.0);
+            let align = egui::Align2::LEFT_TOP;
+            let drawn = ui.painter().text(place, align, text, font, color);
+            place.y = drawn.bottom() + 4.0;
+        }
     }
 }
 
 impl eframe::App for Viewer {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
-        self.finish_loading();
+        self.receive();
         let dropped = ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_owned()));
         if let Some(path) = dropped {
             self.open(path, ui.ctx());
         }
-        egui::Panel::left("scans")
+        egui::Panel::left("files")
             .default_size(230.0)
             .show(ui, |ui| self.side_panel(ui));
         egui::CentralPanel::no_frame().show(ui, |ui| self.view(ui));
     }
+}
+
+fn progress_lines(progress: &Progress, is_playing: bool) -> Vec<(String, Color32)> {
+    let state = if is_playing { "Playing" } else { "Finished" };
+    let (tracked, frames) = (with_spaces(progress.tracked), with_spaces(progress.frames));
+    let text = format!("{state}: position known in {tracked} of {frames} frames");
+    let mut lines = vec![(text, Color32::LIGHT_GRAY)];
+    if progress.dropped > 0 {
+        let dropped = with_spaces(progress.dropped);
+        lines.push((format!("{dropped} frames skipped: too slow"), WARNING));
+    }
+    if is_playing && progress.is_lost {
+        lines.push(("Not enough markers in view".to_owned(), WARNING));
+    }
+    lines
 }
 
 fn move_camera(camera: &mut Camera, ui: &Ui, mouse: &egui::Response) {
@@ -251,17 +347,6 @@ fn move_camera(camera: &mut Camera, ui: &Ui, mouse: &egui::Response) {
     if mouse.hovered() {
         camera.zoom(ui.input(|i| i.smooth_scroll_delta().y));
     }
-}
-
-fn load(path: &Path, max_points: usize) -> Result<Cloud, String> {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let points = fusion::read_ply(path).map_err(|e| format!("Could not open {name}: {e}"))?;
-    if points.len() > max_points {
-        return Err(format!(
-            "{name} has more points than the graphics card accepts"
-        ));
-    }
-    Ok(Cloud::new(&points))
 }
 
 /// Writes 1234567 as "1 234 567".

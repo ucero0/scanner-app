@@ -3,18 +3,12 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use calibration::{Rectifier, StereoCalibration};
-use device::{ReadableFile, STEREO_WIDTH, StereoFrame};
+use device::{ReadableFile, StereoFrame};
 use fusion::{CloudPoint, write_ply};
 use nalgebra::Point3;
-use recon::{
-    GrayImage, LineFit, LineSettings, PlaneFit, Profile, ProfileSettings, Stroke, build_profile,
-    find_strokes,
-};
+use recon::{LineFit, PlaneFit, Profile, ProfileSettings};
 use recording::{FrameSource, Pace, SessionReader};
-
-/// The scanner writes data over the first pixels of the left image.
-const HEADER_PIXELS: usize = 100;
+use scanning::{board_profiles, laser_profile, laser_sheet, load_rectifier};
 
 pub fn from_recording(
     folder: &Path,
@@ -37,7 +31,7 @@ pub fn from_recording(
     let stereo = StereoFrame::new(&raw)?;
 
     let start = Instant::now();
-    let profile = process(stereo.left(), stereo.right(), &rectifier, &settings)?;
+    let profile = laser_profile(stereo.left(), stereo.right(), &rectifier, &settings)?;
     println!("Processed in {:.1} ms", start.elapsed().as_secs_f64() * 1e3);
     print_profile(&profile);
     if profile.points.is_empty() {
@@ -79,51 +73,6 @@ pub fn from_board(folder: &Path, calibration: &Path, save: Option<&Path>) -> Res
     save_points(save, &all)
 }
 
-/// Where the laser shines, measured on the board images.
-pub fn laser_sheet(folder: &Path, rectifier: &Rectifier) -> Result<PlaneFit> {
-    let profiles = board_profiles(folder, rectifier)?;
-    let points: Vec<_> = profiles.into_iter().flat_map(|p| p.points).collect();
-    PlaneFit::new(&points).context("the board images gave no 3D points")
-}
-
-/// One profile per board position: LaserDataL0.bin with LaserDataR0.bin, etc.
-fn board_profiles(folder: &Path, rectifier: &Rectifier) -> Result<Vec<Profile>> {
-    let path = |side, index| folder.join(format!("LaserData{side}{index}.bin"));
-    (0..)
-        .take_while(|&i| path('L', i).exists())
-        .map(|i| {
-            let (left, right) = (fs::read(path('L', i))?, fs::read(path('R', i))?);
-            process(&left, &right, rectifier, &ProfileSettings::default())
-        })
-        .collect()
-}
-
-pub fn load_rectifier(file: &[u8]) -> Result<Rectifier> {
-    let text = std::str::from_utf8(file).context("the calibration is not text")?;
-    Ok(Rectifier::new(&StereoCalibration::from_yaml(text)?)?)
-}
-
-pub fn process(
-    left: &[u8],
-    right: &[u8],
-    rectifier: &Rectifier,
-    settings: &ProfileSettings,
-) -> Result<Profile> {
-    let mut left = left.to_vec();
-    left.iter_mut().take(HEADER_PIXELS).for_each(|p| *p = 0);
-    Ok(build_profile(
-        &strokes(&left)?,
-        &strokes(right)?,
-        rectifier,
-        settings,
-    ))
-}
-
-fn strokes(pixels: &[u8]) -> Result<Vec<Stroke>> {
-    let image = GrayImage::new(pixels, STEREO_WIDTH).context("the image has the wrong size")?;
-    Ok(find_strokes(image, &LineSettings::default()))
-}
-
 fn print_profile(profile: &Profile) {
     println!(
         "{} points, {} ambiguous, {} without a match",
@@ -160,15 +109,14 @@ fn save_points(path: Option<&Path>, points: &[Point3<f64>]) -> Result<()> {
     let Some(path) = path else {
         return Ok(());
     };
-    let points: Vec<_> = points.iter().map(|p| cloud_point(p, 0)).collect();
+    let points: Vec<_> = points
+        .iter()
+        .map(|p| CloudPoint {
+            position: p.cast(),
+            frame: 0,
+        })
+        .collect();
     save_cloud(path, &points)
-}
-
-pub fn cloud_point(position: &Point3<f64>, frame: u32) -> CloudPoint {
-    CloudPoint {
-        position: position.cast(),
-        frame,
-    }
 }
 
 pub fn save_cloud(path: &Path, points: &[CloudPoint]) -> Result<()> {

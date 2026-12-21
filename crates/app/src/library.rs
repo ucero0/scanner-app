@@ -1,43 +1,80 @@
-//! Finds saved scans on disk.
+//! Finds saved scans and recordings on disk.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-const FOLDER: &str = "scans";
+/// Board images inside a copy of Revo Scan's calibration. They show where the
+/// single line shines.
+const LASER_IMAGES: &str = "laserPlane/imgD3";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Scan,
+    Recording,
+}
+
+impl Kind {
+    pub fn of(path: &Path) -> Option<Self> {
+        let is_scan = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("ply"));
+        if is_scan {
+            return Some(Self::Scan);
+        }
+        let is_recording = path.join("session.toml").is_file();
+        is_recording.then_some(Self::Recording)
+    }
+
+    fn folder(self) -> &'static str {
+        match self {
+            Self::Scan => "scans",
+            Self::Recording => "recordings",
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SavedScan {
+pub struct Entry {
     pub path: PathBuf,
     pub name: String,
     changed: SystemTime,
 }
 
-/// The `scans` folder next to the program or in a folder above it.
-pub fn find_folder() -> Option<PathBuf> {
+/// The folder next to the program, or in a folder above it.
+pub fn find_folder(kind: Kind) -> Option<PathBuf> {
     let starts = [std::env::current_dir().ok(), std::env::current_exe().ok()];
     starts.iter().flatten().find_map(|start| {
-        let folders = start.ancestors().map(|a| a.join(FOLDER));
-        folders.into_iter().find(|f| f.is_dir())
+        let mut folders = start.ancestors().map(|a| a.join(kind.folder()));
+        folders.find(|f| f.is_dir())
     })
 }
 
-/// Saved scans, newest first. Files that can't be examined are left out.
-pub fn list(folder: &Path) -> std::io::Result<Vec<SavedScan>> {
-    let mut scans: Vec<_> = fs::read_dir(folder)?
+/// Everything of one kind, newest first. Files that can't be examined are left
+/// out.
+pub fn list(folder: &Path, kind: Kind) -> std::io::Result<Vec<Entry>> {
+    let mut entries: Vec<_> = fs::read_dir(folder)?
         .flatten()
+        .filter(|entry| Kind::of(&entry.path()) == Some(kind))
         .filter_map(|entry| {
             let path = entry.path();
-            let is_scan = path.extension()?.eq_ignore_ascii_case("ply");
-            is_scan.then_some(SavedScan {
+            Some(Entry {
                 name: path.file_stem()?.to_string_lossy().into_owned(),
                 changed: entry.metadata().ok()?.modified().ok()?,
                 path,
             })
         })
         .collect();
-    scans.sort_by(|a, b| b.changed.cmp(&a.changed).then_with(|| a.name.cmp(&b.name)));
-    Ok(scans)
+    entries.sort_by(|a, b| b.changed.cmp(&a.changed).then_with(|| a.name.cmp(&b.name)));
+    Ok(entries)
+}
+
+/// The laser images beside a recording. Their folder names contain the date, so
+/// the last one is the newest.
+pub fn laser_images(recording: &Path) -> Option<PathBuf> {
+    let neighbours = fs::read_dir(recording.parent()?).ok()?.flatten();
+    let images = neighbours.map(|entry| entry.path().join(LASER_IMAGES));
+    images.filter(|path| path.is_dir()).max()
 }
 
 #[cfg(test)]
@@ -54,12 +91,27 @@ mod tests {
             let time = SystemTime::now() - Duration::from_secs(age);
             file.set_modified(time).unwrap();
         }
-        let names: Vec<_> = list(folder.path())
+        let names: Vec<_> = list(folder.path(), Kind::Scan)
             .unwrap()
             .into_iter()
             .map(|s| s.name)
             .collect();
         assert_eq!(names, ["new", "old"]);
-        assert!(list(&folder.path().join("missing")).is_err());
+        assert!(list(&folder.path().join("missing"), Kind::Scan).is_err());
+    }
+
+    #[test]
+    fn recordings_and_their_laser_images_are_found() {
+        let folder = tempfile::tempdir().unwrap();
+        let place = |name: &str| folder.path().join(name);
+        for name in ["first", "calibration-1/laserPlane/imgD3", "empty"] {
+            fs::create_dir_all(place(name)).unwrap();
+        }
+        fs::write(place("first/session.toml"), "").unwrap();
+        let found = list(folder.path(), Kind::Recording).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, place("first"));
+        let images = laser_images(&found[0].path).unwrap();
+        assert!(images.starts_with(place("calibration-1")));
     }
 }

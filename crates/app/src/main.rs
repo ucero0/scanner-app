@@ -3,6 +3,7 @@
 mod camera;
 mod cloud_view;
 mod library;
+mod loading;
 mod viewer;
 
 use std::path::PathBuf;

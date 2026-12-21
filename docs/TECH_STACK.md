@@ -110,6 +110,7 @@ scanner-app/
 │  ├─ calibration/  camparam.yaml, metroExtra.bin, rectification
 │  ├─ recon/        lines, markers, matching, 3D points
 │  ├─ tracking/     scanner position, marker map, refinement
+│  ├─ scanning/     frames to one cloud, afterwards or live
 │  ├─ fusion/       merging, mesh, export
 │  ├─ cli/          test and diagnostic commands
 │  └─ app/          windows and 3D view

@@ -47,15 +47,27 @@ impl Side {
 impl Camera {
     /// Shows a whole sphere.
     pub fn around(center: Point3<f32>, radius: f32) -> Self {
-        let distance = radius / (FIELD_OF_VIEW / 2.0).sin();
         let mut camera = Self {
             target: center,
-            distance: distance.clamp(*DISTANCES.start(), *DISTANCES.end()),
+            distance: 0.0,
             yaw: 0.0,
             pitch: 0.0,
         };
         camera.look_from(Side::Corner);
+        camera.show(center, radius);
         camera
+    }
+
+    /// Shows a whole sphere from the current direction.
+    pub fn show(&mut self, center: Point3<f32>, radius: f32) {
+        let distance = radius / (FIELD_OF_VIEW / 2.0).sin();
+        self.target = center;
+        self.distance = distance.clamp(*DISTANCES.start(), *DISTANCES.end());
+    }
+
+    /// Moves along with the object, so that the picture stays the same.
+    pub fn follow(&mut self, movement: Vector3<f32>) {
+        self.target += movement;
     }
 
     pub fn look_from(&mut self, side: Side) {

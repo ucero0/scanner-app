@@ -20,6 +20,16 @@ pub struct MarkerSettings {
     pub far: f64,
 }
 
+impl Default for MarkerSettings {
+    fn default() -> Self {
+        Self {
+            diameter: 6.0,
+            near: 150.0,
+            far: 600.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Marker {
     /// Millimetres, seen from the left camera.

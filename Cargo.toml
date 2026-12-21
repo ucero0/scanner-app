@@ -34,6 +34,7 @@ device = { path = "crates/device" }
 fusion = { path = "crates/fusion" }
 recon = { path = "crates/recon" }
 recording = { path = "crates/recording" }
+scanning = { path = "crates/scanning" }
 tracking = { path = "crates/tracking" }
 
 [workspace.lints.rust]

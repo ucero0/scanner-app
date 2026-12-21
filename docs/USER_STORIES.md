@@ -353,8 +353,9 @@ As a user, I want left and right live images with detected lines and markers dra
 As a user, I want points to appear as I scan, and to rotate, pan and zoom.
 - [x] A finished scan can be turned, moved and zoomed. Automatic tests check that it follows the mouse the right way round.
 - [x] The graphics card has room to spare: 200,000 points could be drawn about 2,500 times a second and 5 million over 300 times (RTX 2070 SUPER, 2026-12-21). The screen's own rate is the limit, which was 30 Hz on the 4K screen.
-- [ ] Points appear while scanning.
-- [ ] Display stays smooth and never slows capture.
+- [x] Points appear while a recording plays at its original speed. `m4-object-01` (50 s, 4,391 frames): no frame skipped, points ready for drawing typically 17 ms after their frame (95% within 29 ms), about one of eight processor cores busy, and the final cloud is byte for byte the one from `scanner scan` (2026-12-21).
+- [ ] Points appear while the scanner itself is running.
+- [ ] Display stays smooth and never slows capture. (Reading has its own thread: frames that don't fit in the queue are skipped, counted and shown. To be confirmed with the scanner.)
 
 ### U-04 ⬜ P1: Distance guide
 As a user, I want to see if I'm too close or too far.
@@ -367,7 +368,7 @@ As a user, I want to continue my work later.
 - [ ] A crash loses at most the last few seconds of scanning.
 - [ ] A project screen lists saved scans with name, date and preview image, and opens one with a click.
 - [ ] The list appears without waiting for previews, and loading never freezes the window. (So far: the window lists the files in `scans` and loads them in the background; there are no projects or previews yet.)
-- [ ] Projects and recordings can be dropped onto the window from Arke or File Explorer. (PLY files: built, dropping not tried yet.)
+- [ ] Projects and recordings can be dropped onto the window from Arke or File Explorer. (PLY files and recordings: built, dropping not tried yet.)
 - [ ] The Windows file window is only a backup, never needed for everyday use.
 
 ### U-07 ⬜ P2: Edit points

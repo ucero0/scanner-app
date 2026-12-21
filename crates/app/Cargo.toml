@@ -8,9 +8,13 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 bytemuck.workspace = true
+device.workspace = true
 eframe.workspace = true
 fusion.workspace = true
 nalgebra.workspace = true
+recording.workspace = true
+scanning.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

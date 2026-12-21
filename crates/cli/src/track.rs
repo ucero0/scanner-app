@@ -9,11 +9,11 @@ use device::{RawFrame, ReadableFile, StereoFrame};
 use nalgebra::{Isometry3, Point3};
 use recon::DotKind;
 use recording::{Pace, SessionReader};
+use scanning::{dots, load_rectifier};
 use tracking::{MarkerMap, MarkerSettings, locate_markers};
 
-use crate::dots::{dots, root_mean_square};
+use crate::dots::root_mean_square;
 use crate::frames::process_all;
-use crate::points::load_rectifier;
 
 /// Turns are added up in steps of at least this many degrees. Adding every
 /// frame would also add up the tiny jitter between frames.

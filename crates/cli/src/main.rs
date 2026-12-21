@@ -8,6 +8,7 @@ use calibration::StereoCalibration;
 use clap::{Parser, Subcommand};
 use device::{ConnectError, ReadableFile, Scanner, find_scanners};
 use recon::ProfileSettings;
+use scanning::ScanSettings;
 use tracing_subscriber::EnvFilter;
 use tracking::MarkerSettings;
 
@@ -115,13 +116,13 @@ enum Command {
         folder: PathBuf,
         /// Diameter of the bright part of a marker in millimetres. It is used
         /// to reject wrong matches
-        #[arg(long, default_value_t = 6.0)]
+        #[arg(long, default_value_t = MarkerSettings::default().diameter)]
         diameter: f64,
         /// Nearest accepted distance in millimetres
-        #[arg(long, default_value_t = 150.0)]
+        #[arg(long, default_value_t = MarkerSettings::default().near)]
         near: f64,
         /// Farthest accepted distance in millimetres
-        #[arg(long, default_value_t = 600.0)]
+        #[arg(long, default_value_t = MarkerSettings::default().far)]
         far: f64,
     },
     /// Join the laser lines of a whole recording into one cloud of 3D points
@@ -135,28 +136,28 @@ enum Command {
         #[arg(long, value_name = "FOLDER")]
         board: Option<PathBuf>,
         /// Lowest height over the plate to keep, in millimetres
-        #[arg(long, default_value_t = 1.0)]
+        #[arg(long, default_value_t = ScanSettings::default().above)]
         above: f64,
         /// Keep the plate and the background too
         #[arg(long)]
         keep_all: bool,
         /// Diameter of the bright part of a marker in millimetres
-        #[arg(long, default_value_t = 6.0)]
+        #[arg(long, default_value_t = MarkerSettings::default().diameter)]
         diameter: f64,
-        #[arg(long, default_value_t = 150.0)]
+        #[arg(long, default_value_t = MarkerSettings::default().near)]
         near: f64,
-        #[arg(long, default_value_t = 600.0)]
+        #[arg(long, default_value_t = MarkerSettings::default().far)]
         far: f64,
     },
     /// Follow the movement of a turntable or the scanner in a recording
     Track {
         folder: PathBuf,
         /// Diameter of the bright part of a marker in millimetres
-        #[arg(long, default_value_t = 6.0)]
+        #[arg(long, default_value_t = MarkerSettings::default().diameter)]
         diameter: f64,
-        #[arg(long, default_value_t = 150.0)]
+        #[arg(long, default_value_t = MarkerSettings::default().near)]
         near: f64,
-        #[arg(long, default_value_t = 600.0)]
+        #[arg(long, default_value_t = MarkerSettings::default().far)]
         far: f64,
         /// Save every marker position as a CSV table
         #[arg(long, value_name = "FILE")]
@@ -239,7 +240,7 @@ fn main() -> Result<()> {
             near,
             far,
         } => {
-            let settings = scan::ScanSettings {
+            let settings = ScanSettings {
                 markers: MarkerSettings {
                     diameter,
                     near,

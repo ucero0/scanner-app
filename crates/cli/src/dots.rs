@@ -5,13 +5,12 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use calibration::Rectifier;
-use device::{ReadableFile, STEREO_WIDTH, StereoFrame};
+use device::{ReadableFile, StereoFrame};
 use nalgebra::Point3;
-use recon::{Dot, DotKind, GrayImage, GridFit, find_dots};
+use recon::{Dot, DotKind, GridFit};
 use recording::{FrameSource, Pace, SessionReader};
+use scanning::{dots, load_rectifier};
 use tracking::{MarkerSettings, locate_markers};
-
-use crate::points::load_rectifier;
 
 /// Matching dots may be this many rows apart after rectification.
 const ROW_TOLERANCE: f64 = 2.0;
@@ -181,11 +180,6 @@ pub fn measure_markers(folder: &Path, settings: &MarkerSettings) -> Result<()> {
 
 fn read(path: &Path) -> Result<Vec<u8>> {
     fs::read(path).with_context(|| format!("could not read {}", path.display()))
-}
-
-pub fn dots(pixels: &[u8], kind: DotKind) -> Result<Vec<Dot>> {
-    let image = GrayImage::new(pixels, STEREO_WIDTH).context("the image has the wrong size")?;
-    Ok(find_dots(image, kind))
 }
 
 /// Dots with several possible partners, in either image, are left out.
