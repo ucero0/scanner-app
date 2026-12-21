@@ -14,6 +14,7 @@ calibration.workspace = true
 clap.workspace = true
 ctrlc.workspace = true
 device.workspace = true
+fusion.workspace = true
 image.workspace = true
 nalgebra.workspace = true
 rayon.workspace = true

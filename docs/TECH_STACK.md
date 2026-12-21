@@ -32,7 +32,7 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Versions ar
 |---|---|---|---|
 | Commands over HID | `hidapi` | 2.6.7 | 1024-byte reports; Windows already has the driver |
 | Video capture | `windows` (Media Foundation) | 0.101.0 | Direct access gives raw frames with no hidden conversion |
-| Raw bytes to structures | `bytemuck` | 1.25.2 | Frame metadata and binary files |
+| Raw bytes to structures | `bytemuck` | 1.25.2 | Frame metadata, binary files and points for the GPU |
 
 ### Processing
 
@@ -66,7 +66,7 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Versions ar
 | Project database | `rusqlite` | 0.44.0 | Positions, markers, settings and 3D points; protects against crashes. **Raw video goes in plain files, not here** |
 | Compressing recordings | `lz4_flex` | 0.14.2 | Optional; measure speed and benefit first |
 | PNG images | `image` | 0.25.10 | Debug images |
-| PLY | `ply-rs-bw` | 4.0.1 | |
+| PLY | Our own reader and writer | – | Small, tested, and reads only what we need: binary files with 32-bit positions |
 | STL | `stl_io` | 0.11.1 | |
 | OBJ | Our own writer | – | Simple text format |
 | `camparam.yaml` | Our own small reader | – | OpenCV's YAML header and matrix tags are non-standard, so a general parser may reject them |

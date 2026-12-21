@@ -11,7 +11,7 @@ use tracking::{MarkerMap, MarkerSettings, Plate, find_pose, locate_markers};
 
 use crate::dots::dots;
 use crate::frames::process_all;
-use crate::points::{laser_sheet, load_rectifier, print_error, process, save_cloud};
+use crate::points::{cloud_point, laser_sheet, load_rectifier, print_error, process, save_cloud};
 
 /// Points this close to the plate, in millimetres, are taken as the plate.
 const PLATE_THICKNESS: f64 = 3.0;
@@ -94,6 +94,7 @@ pub fn build_cloud(
     let object: Vec<_> = cloud
         .into_iter()
         .filter(|(p, _)| settings.keep_all || (plate.covers(p) && p.z >= settings.above))
+        .map(|(p, frame)| cloud_point(&p, frame))
         .collect();
     println!("Done in {:.0} s", start.elapsed().as_secs_f64());
     if object.is_empty() {

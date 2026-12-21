@@ -1,0 +1,228 @@
+//! Point clouds as PLY files (stories L-06 and M-06).
+
+use std::fs::{self, File};
+use std::io::{self, BufWriter, Write};
+use std::path::Path;
+
+use nalgebra::Point3;
+use thiserror::Error;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CloudPoint {
+    /// In millimetres.
+    pub position: Point3<f32>,
+    /// The frame of the recording it came from; 0 when unknown.
+    pub frame: u32,
+}
+
+#[derive(Debug, Error)]
+pub enum PlyError {
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error("this is not a PLY file")]
+    NotPly,
+    #[error("this kind of PLY file is not supported: {0}")]
+    Unsupported(&'static str),
+    #[error("the PLY file is damaged: {0}")]
+    Damaged(&'static str),
+}
+
+pub fn write_ply(path: &Path, points: &[CloudPoint]) -> Result<(), PlyError> {
+    let mut file = BufWriter::new(File::create(path)?);
+    write!(
+        file,
+        "ply\nformat binary_little_endian 1.0\ncomment millimetres\nelement vertex {}\n\
+         property float x\nproperty float y\nproperty float z\nproperty uint frame\nend_header\n",
+        points.len()
+    )?;
+    for point in points {
+        for value in point.position.iter() {
+            file.write_all(&value.to_le_bytes())?;
+        }
+        file.write_all(&point.frame.to_le_bytes())?;
+    }
+    Ok(file.flush()?)
+}
+
+/// Reads binary little-endian files, from this app or another. Points that are
+/// not finite are left out.
+pub fn read_ply(path: &Path) -> Result<Vec<CloudPoint>, PlyError> {
+    parse(&fs::read(path)?)
+}
+
+const HEADER_END: &[u8] = b"end_header\n";
+
+fn parse(file: &[u8]) -> Result<Vec<CloudPoint>, PlyError> {
+    if !file.starts_with(b"ply") {
+        return Err(PlyError::NotPly);
+    }
+    let end = file
+        .windows(HEADER_END.len())
+        .position(|w| w == HEADER_END)
+        .ok_or(PlyError::Damaged("its header has no end"))?;
+    let header =
+        str::from_utf8(&file[..end]).map_err(|_| PlyError::Damaged("its header is not text"))?;
+    let layout = Layout::parse(header)?;
+    let size = layout
+        .count
+        .checked_mul(layout.stride)
+        .ok_or(PlyError::Damaged("it claims too many points"))?;
+    let body = file[end + HEADER_END.len()..]
+        .get(..size)
+        .ok_or(PlyError::Damaged("points are missing at the end"))?;
+    let points = body.chunks_exact(layout.stride).map(|p| layout.read(p));
+    Ok(points
+        .filter(|p| p.position.iter().all(|v| v.is_finite()))
+        .collect())
+}
+
+/// Where the values we use are inside one point.
+struct Layout {
+    count: usize,
+    stride: usize,
+    position: [usize; 3],
+    frame: Option<usize>,
+}
+
+impl Layout {
+    fn parse(header: &str) -> Result<Self, PlyError> {
+        let mut count = None;
+        let mut stride = 0;
+        let mut position = [None; 3];
+        let mut frame = None;
+        for line in header.lines() {
+            let words: Vec<_> = line.split_whitespace().collect();
+            match words[..] {
+                ["format", "binary_little_endian", _] => {}
+                ["format", ..] => return Err(PlyError::Unsupported("it is not binary")),
+                ["element", "vertex", number] => {
+                    let number = number.parse();
+                    count = Some(number.map_err(|_| PlyError::Damaged("bad number of points"))?);
+                }
+                // Points come first, so whatever follows them can be skipped.
+                ["element", ..] if count.is_some() => break,
+                ["element", ..] => {
+                    return Err(PlyError::Unsupported("points are not first"));
+                }
+                ["property", "list", ..] => {
+                    return Err(PlyError::Unsupported("points contain lists"));
+                }
+                ["property", kind, name] => {
+                    let is_float = matches!(kind, "float" | "float32");
+                    let axis = ["x", "y", "z"].iter().position(|a| *a == name);
+                    match axis {
+                        Some(axis) if is_float => position[axis] = Some(stride),
+                        Some(_) => {
+                            return Err(PlyError::Unsupported("positions are not 32-bit"));
+                        }
+                        None if name == "frame" && matches!(kind, "uint" | "uint32") => {
+                            frame = Some(stride);
+                        }
+                        None => {}
+                    }
+                    stride += size_of_kind(kind)?;
+                }
+                _ => {}
+            }
+        }
+        let [Some(x), Some(y), Some(z)] = position else {
+            return Err(PlyError::Unsupported("it has no 3D points"));
+        };
+        Ok(Self {
+            count: count.ok_or(PlyError::Unsupported("it has no 3D points"))?,
+            stride,
+            position: [x, y, z],
+            frame,
+        })
+    }
+
+    fn read(&self, point: &[u8]) -> CloudPoint {
+        let bytes = |at: usize| [point[at], point[at + 1], point[at + 2], point[at + 3]];
+        CloudPoint {
+            position: Point3::from(self.position.map(|at| f32::from_le_bytes(bytes(at)))),
+            frame: self.frame.map_or(0, |at| u32::from_le_bytes(bytes(at))),
+        }
+    }
+}
+
+fn size_of_kind(kind: &str) -> Result<usize, PlyError> {
+    Ok(match kind {
+        "char" | "uchar" | "int8" | "uint8" => 1,
+        "short" | "ushort" | "int16" | "uint16" => 2,
+        "int" | "uint" | "float" | "int32" | "uint32" | "float32" => 4,
+        "double" | "float64" => 8,
+        _ => return Err(PlyError::Unsupported("it has an unknown number type")),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn points() -> Vec<CloudPoint> {
+        let point = |i: u32| CloudPoint {
+            position: Point3::new(i as f32 * 0.1, -3.5, 1e-3 * i as f32),
+            frame: i,
+        };
+        (0..100).map(point).collect()
+    }
+
+    #[test]
+    fn reads_what_it_writes() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("cloud.ply");
+        write_ply(&path, &points()).unwrap();
+        assert_eq!(read_ply(&path).unwrap(), points());
+        write_ply(&path, &[]).unwrap();
+        assert_eq!(read_ply(&path).unwrap(), []);
+    }
+
+    #[test]
+    fn reads_other_layouts() {
+        let mut file = b"ply\nformat binary_little_endian 1.0\nelement vertex 2\n\
+            property uchar red\nproperty float x\nproperty double weight\nproperty float y\n\
+            property float z\nelement face 1\nproperty list uchar int vertex_indices\n\
+            end_header\n"
+            .to_vec();
+        for x in [1.0f32, f32::NAN] {
+            file.push(9);
+            file.extend(x.to_le_bytes());
+            file.extend(7.0f64.to_le_bytes());
+            file.extend(2.0f32.to_le_bytes());
+            file.extend(3.0f32.to_le_bytes());
+        }
+        let expected = CloudPoint {
+            position: Point3::new(1.0, 2.0, 3.0),
+            frame: 0,
+        };
+        assert_eq!(parse(&file).unwrap(), [expected], "one point is not finite");
+    }
+
+    #[test]
+    fn explains_files_it_cannot_read() {
+        assert!(matches!(parse(b"hello"), Err(PlyError::NotPly)));
+        assert!(matches!(parse(b"ply\nformat"), Err(PlyError::Damaged(_))));
+        let head = "ply\nformat binary_little_endian 1.0\n";
+        let xyz = "property float x\nproperty float y\nproperty float z\n";
+        let unsupported = [
+            format!("ply\nformat ascii 1.0\nelement vertex 1\n{xyz}end_header\n"),
+            format!("{head}element vertex 1\nproperty float x\nend_header\n"),
+            format!("{head}element vertex 1\nproperty list uchar int a\n{xyz}end_header\n"),
+            format!("{head}element vertex 1\nproperty odd a\n{xyz}end_header\n"),
+            format!("{head}end_header\n"),
+        ];
+        for file in unsupported {
+            assert!(
+                matches!(parse(file.as_bytes()), Err(PlyError::Unsupported(_))),
+                "{file}"
+            );
+        }
+        for count in ["1", "99999999999999999", "-1"] {
+            let file = format!("{head}element vertex {count}\n{xyz}end_header\n1234");
+            assert!(
+                matches!(parse(file.as_bytes()), Err(PlyError::Damaged(_))),
+                "{file}"
+            );
+        }
+    }
+}

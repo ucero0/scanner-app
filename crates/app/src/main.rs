@@ -1,5 +1,33 @@
-//! Desktop window and 3D view (epic 9). Not started.
+//! Desktop window and 3D view (epic 9).
 
-fn main() {
-    println!("The desktop app is not built yet. Use the `scanner` command-line tool.");
+mod camera;
+mod cloud_view;
+mod library;
+mod viewer;
+
+use std::path::PathBuf;
+
+use anyhow::{Result, anyhow};
+use eframe::egui;
+
+use viewer::Viewer;
+
+/// Bits per pixel for sorting points by distance.
+const DEPTH_BITS: u8 = 32;
+
+fn main() -> Result<()> {
+    let file = std::env::args_os().nth(1).map(PathBuf::from);
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1280.0, 800.0])
+            .with_min_inner_size([640.0, 400.0]),
+        depth_buffer: DEPTH_BITS,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Scanner",
+        options,
+        Box::new(|context| Ok(Box::new(Viewer::new(context, file)?))),
+    )
+    .map_err(|e| anyhow!("could not open the window: {e}"))
 }

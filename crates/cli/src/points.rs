@@ -1,11 +1,11 @@
 use std::fs;
-use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use calibration::{Rectifier, StereoCalibration};
 use device::{ReadableFile, STEREO_WIDTH, StereoFrame};
+use fusion::{CloudPoint, write_ply};
 use nalgebra::Point3;
 use recon::{
     GrayImage, LineFit, LineSettings, PlaneFit, Profile, ProfileSettings, Stroke, build_profile,
@@ -160,26 +160,19 @@ fn save_points(path: Option<&Path>, points: &[Point3<f64>]) -> Result<()> {
     let Some(path) = path else {
         return Ok(());
     };
-    let points: Vec<_> = points.iter().map(|&p| (p, 0)).collect();
+    let points: Vec<_> = points.iter().map(|p| cloud_point(p, 0)).collect();
     save_cloud(path, &points)
 }
 
-/// Saves points with the number of the frame each one came from.
-pub fn save_cloud(path: &Path, points: &[(Point3<f64>, u32)]) -> Result<()> {
-    let mut file = BufWriter::new(fs::File::create(path)?);
-    write!(
-        file,
-        "ply\nformat binary_little_endian 1.0\ncomment millimetres\nelement vertex {}\n\
-         property float x\nproperty float y\nproperty float z\nproperty uint frame\nend_header\n",
-        points.len()
-    )?;
-    for (point, frame) in points {
-        for value in point.iter() {
-            file.write_all(&(*value as f32).to_le_bytes())?;
-        }
-        file.write_all(&frame.to_le_bytes())?;
+pub fn cloud_point(position: &Point3<f64>, frame: u32) -> CloudPoint {
+    CloudPoint {
+        position: position.cast(),
+        frame,
     }
-    file.flush()?;
+}
+
+pub fn save_cloud(path: &Path, points: &[CloudPoint]) -> Result<()> {
+    write_ply(path, points).with_context(|| format!("could not write {}", path.display()))?;
     println!("Saved {}", path.display());
     Ok(())
 }

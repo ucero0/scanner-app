@@ -25,7 +25,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | L-01 to L-04 done; L-05, L-06 in progress |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | 🔒 partly |
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-04, T-07 in progress |
-| [9. App interface](#epic-9-app-interface) | U-01 to U-08 | ⬜ |
+| [9. App interface](#epic-9-app-interface) | U-01 to U-08 | U-03, U-06 in progress |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | ⬜ |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | 🔒 partly |
 | [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
@@ -259,7 +259,7 @@ As a user, I want a known object measured correctly, so that we know the method 
 
 ### L-06 🔨 P1: Export raw points
 As a user, I want points saved as PLY, so that I can view them in other tools.
-- [ ] The file opens correctly in a standard viewer (`scanner points <recording> --save file.ply`).
+- [ ] The file opens correctly in a standard viewer (`scanner points <recording> --save file.ply`). It opens in our own app; another program has not been tried.
 
 ## Epic 7: Cross and parallel lines
 
@@ -349,8 +349,11 @@ As a user, I want to see scanner status and start, pause and stop.
 ### U-02 ⬜ P1: Camera preview
 As a user, I want left and right live images with detected lines and markers drawn on top.
 
-### U-03 ⬜ P1: Live 3D view
+### U-03 🔨 P1: Live 3D view
 As a user, I want points to appear as I scan, and to rotate, pan and zoom.
+- [x] A finished scan can be turned, moved and zoomed. Automatic tests check that it follows the mouse the right way round.
+- [x] The graphics card has room to spare: 200,000 points could be drawn about 2,500 times a second and 5 million over 300 times (RTX 2070 SUPER, 2026-12-21). The screen's own rate is the limit, which was 30 Hz on the 4K screen.
+- [ ] Points appear while scanning.
 - [ ] Display stays smooth and never slows capture.
 
 ### U-04 ⬜ P1: Distance guide
@@ -359,12 +362,12 @@ As a user, I want to see if I'm too close or too far.
 ### U-05 ⬜ P1: Tracking warning
 As a user, I want a clear signal when tracking is lost.
 
-### U-06 ⬜ P2: Save and open projects
+### U-06 🔨 P2: Save and open projects
 As a user, I want to continue my work later.
 - [ ] A crash loses at most the last few seconds of scanning.
 - [ ] A project screen lists saved scans with name, date and preview image, and opens one with a click.
-- [ ] The list appears without waiting for previews, and loading never freezes the window.
-- [ ] Projects and recordings can be dropped onto the window from Arke or File Explorer.
+- [ ] The list appears without waiting for previews, and loading never freezes the window. (So far: the window lists the files in `scans` and loads them in the background; there are no projects or previews yet.)
+- [ ] Projects and recordings can be dropped onto the window from Arke or File Explorer. (PLY files: built, dropping not tried yet.)
 - [ ] The Windows file window is only a backup, never needed for everyday use.
 
 ### U-07 ⬜ P2: Edit points
