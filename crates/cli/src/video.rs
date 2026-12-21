@@ -108,6 +108,9 @@ struct Summary {
     frames: u64,
     bytes: u64,
     missing: u64,
+    /// Frames the scanner took but never delivered.
+    skipped: u64,
+    last_counter: Option<u32>,
     first_time: Duration,
     last: Option<(u64, Duration)>,
     longest_gap: Duration,
@@ -125,8 +128,13 @@ impl Summary {
         self.last = Some((raw.number, raw.time));
         self.frames += 1;
         self.bytes += raw.data.len() as u64;
-        let direction = StereoFrame::new(raw)?.direction();
-        *self.directions.entry(direction).or_default() += 1;
+        let frame = StereoFrame::new(raw)?;
+        *self.directions.entry(frame.direction()).or_default() += 1;
+        if let Some(last) = self.last_counter {
+            let steps = u64::from(frame.counter().saturating_sub(last));
+            self.skipped += steps.saturating_sub(1);
+        }
+        self.last_counter = Some(frame.counter());
         Ok(())
     }
 
@@ -144,6 +152,11 @@ impl Summary {
             rate * self.bytes as f64 / self.frames as f64 / 1e6
         );
         println!("Frames we lost: {}", self.missing);
+        // The counter also has gaps where we lost frames ourselves.
+        println!(
+            "Frames the scanner skipped: {}",
+            self.skipped.saturating_sub(self.missing)
+        );
         println!(
             "Longest gap between frames: {:.1} ms",
             self.longest_gap.as_secs_f64() * 1e3
@@ -195,10 +208,11 @@ fn save_pair(folder: &Path, raw: &RawFrame) -> Result<()> {
     }
     let header: String = frame.header().iter().map(|b| format!("{b:02x}")).collect();
     let text = format!(
-        "time {:.4} s\ndirection {}\nclock {}\nheader {header}\n",
+        "time {:.4} s\ndirection {}\nclock {} ms\ncounter {}\nheader {header}\n",
         raw.time.as_secs_f64(),
         frame.direction(),
-        frame.timestamp()
+        frame.timestamp_ms(),
+        frame.counter()
     );
     fs::write(folder.join(format!("{name}.txt")), text)?;
     Ok(())

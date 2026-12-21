@@ -60,14 +60,20 @@ impl<'a> StereoFrame<'a> {
         self.data[0x12]
     }
 
-    /// The scanner's own clock. The unit is not confirmed.
-    pub fn timestamp(self) -> u32 {
-        u32::from_le_bytes([
-            self.data[0x14],
-            self.data[0x15],
-            self.data[0x16],
-            self.data[0x17],
-        ])
+    /// The scanner's own clock, in milliseconds.
+    pub fn timestamp_ms(self) -> u32 {
+        self.header_u32(0x14)
+    }
+
+    /// Counts every frame the scanner takes. Gaps are frames it never
+    /// delivered, which is normal at full speed.
+    pub fn counter(self) -> u32 {
+        self.header_u32(0x50)
+    }
+
+    fn header_u32(self, at: usize) -> u32 {
+        let d = self.data;
+        u32::from_le_bytes([d[at], d[at + 1], d[at + 2], d[at + 3]])
     }
 }
 
@@ -91,13 +97,15 @@ mod tests {
         data.extend(vec![2; IMAGE_BYTES]);
         data[0x12] = 15;
         data[0x14..0x18].copy_from_slice(&0x0102_0304_u32.to_le_bytes());
+        data[0x50..0x54].copy_from_slice(&850_u32.to_le_bytes());
         let raw = raw(data);
         let frame = StereoFrame::new(&raw).unwrap();
         assert_eq!(frame.left().len(), IMAGE_BYTES);
         assert_eq!(frame.left()[IMAGE_BYTES - 1], 1);
         assert!(frame.right().iter().all(|&p| p == 2));
         assert_eq!(frame.direction(), 15);
-        assert_eq!(frame.timestamp(), 0x0102_0304);
+        assert_eq!(frame.timestamp_ms(), 0x0102_0304);
+        assert_eq!(frame.counter(), 850);
     }
 
     #[test]

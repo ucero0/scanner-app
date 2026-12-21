@@ -18,9 +18,9 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 |---|---|---|
 | [0. Research](#epic-0-research) | R-01 to R-12 | ✅ Done |
 | [1. Project setup](#epic-1-project-setup) | S-01 to S-04 | S-01 to S-03 done |
-| [2. Scanner connection](#epic-2-scanner-connection-and-commands) | D-01 to D-07 | D-02, D-03 done; D-01, D-04, D-05 in progress |
+| [2. Scanner connection](#epic-2-scanner-connection-and-commands) | D-01 to D-07 | D-02 to D-04 done; D-01, D-05 in progress |
 | [3. Video capture](#epic-3-video-capture) | V-01 to V-05 | V-01 done; V-02 to V-04 in progress |
-| [4. Recording and replay](#epic-4-recording-and-replay) | P-01 to P-03 | P-01, P-02 in progress |
+| [4. Recording and replay](#epic-4-recording-and-replay) | P-01 to P-03 | P-01, P-02 done |
 | [5. Calibration](#epic-5-calibration) | C-01 to C-04 | C-01 done |
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | ⬜ |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | 🔒 partly |
@@ -112,19 +112,19 @@ As a user, I want the app to be unable to damage my scanner, so that a bug can't
 - [x] Firmware, recovery, network, region-code and file-write commands do not exist in the code.
 - [x] Unit tests prove unapproved registers and values are rejected **before D-04 is tried on the scanner**.
 
-### D-04 🔨 P1: Send a setting
+### D-04 ✅ P1: Send a setting
 As a developer, I want to write one register at a time, so that the scanner stays stable.
-- [ ] Commands are queued with a safe delay (start at about 150 ms, Ref 17.1).
+- [x] Commands are sent one at a time with a safe delay (start at about 150 ms, Ref 17.1).
 - [x] Frame time `0x910` and exposure `0x911` can only be set together.
 - [x] Every command is logged. There are no replies: Revo Scan asks for none on this scanner (all 5,018 commands in its log).
-- [ ] A real scanner accepts the commands (so far tested only against a stand-in).
+- [x] The real scanner accepts the commands: on 2026-12-21 the frame rate rose from 28.9 to 88.5 per second and exposure dropped as set.
 
 ### D-05 🔨 P1: Start and stop laser mode
 As a user, I want to turn the laser on and off, so that I can scan.
-- [ ] Cross-line mode follows the sequence Revo Scan logged:
+- [x] Cross-line mode follows the sequence Revo Scan logged:
   start stream → `0x707 200 600` → `0x3001 7` → `0xb01 0` → `0xb05 0` → `0x488 0` → `0x903 0x10` → `0xb07 42` → `0xb01 1` → `0xb04 1` → `0x910 7000` → `0x911 200` → `0x48d 255` → `0xb08 218` → `0xb07 42` → `0xb04 1`
 - [ ] Single-line uses `0x3001 9` (seen by CloudClean, not in our logs, so confirm it).
-- [ ] The laser turns off on stop, on normal exit, after a handled error and on Ctrl+C. The commands are built and tested offline (`0xb04 0` → `0xb01 0` → `0xb05 0`, as logged); the real laser is still to check.
+- [ ] The laser turns off on stop, on normal exit, after a handled error and on Ctrl+C. The commands (`0xb04 0` → `0xb01 0` → `0xb05 0`, as logged) were sent at the end of a real recording; someone still has to see the laser go off.
 - [ ] We test and document what the laser does if the app crashes.
 
 ### D-06 ⬜ P1: Recover from disconnection
@@ -148,14 +148,14 @@ As a developer, I want raw frames from the depth camera, so that I can process t
 
 ### V-02 🔨 P1: Keep up with full speed
 As a user, I want no lost frames, so that my scan has no gaps.
-- [ ] Sustains about 88 frames/s (about 340 MB/s) for 60 seconds. With start-up settings we got 28.9 frames/s (111 MB/s) for 20 seconds with none lost; full speed needs laser mode (D-05).
+- [ ] Sustains about 88 frames/s (about 340 MB/s) for 60 seconds. Reached 88.5 frames/s (340 MB/s) while recording to disk for 10 seconds, with none lost by us; 60 seconds is still to test. The scanner takes about 108 frames/s and skips about 18% itself. Revo Scan receives 88 to 89 too.
 - [x] Dropped frames are counted and shown.
 - [x] Slow processing never blocks capture: a separate thread receives frames and drops them when the queue is full.
 
 ### V-03 🔨 P1: Read the frame metadata
 As a developer, I want the 100-byte header decoded, so that I know which laser pattern each frame shows.
-- [x] Timestamp (`+0x14`) and direction (`+0x12`) match real frames: direction alternates 1, 0, 1, 0 and the clock always rises. Its unit is not confirmed.
-- [ ] The meaning of each direction value (0, 1, 2, 4, 15) is documented for each mode. Start-up state: 0 and 1 are the two diagonal directions of the cross pattern.
+- [x] Timestamp (`+0x14`) and direction (`+0x12`) match real frames: direction alternates 1, 0, 1, 0 and the clock always rises, in milliseconds. A frame counter at `+0x50` shows skipped frames, after which the same direction can come twice.
+- [ ] The meaning of each direction value (0, 1, 2, 4, 15) is documented for each mode. Start-up state and cross mode: 0 and 1 are the two diagonal directions of the cross pattern.
 
 ### V-04 🔨 P1: Save a test image
 As a developer, I want left and right images as PNG files, so that I can check them by eye.
@@ -167,17 +167,17 @@ As a user, I want laser brightness to adjust itself, so that lines are neither t
 
 ## Epic 4: Recording and replay
 
-### P-01 🔨 P1: Record a session
+### P-01 ✅ P1: Record a session
 As a developer, I want to save raw frames, so that I can develop without the scanner.
-- [ ] Saves frames, metadata, settings and calibration together (`scanner record`; not yet run on the scanner).
-- [ ] Shows disk use. Raw video is about 20 GB per minute, so recording stops safely before the disk is full (10 GB always stays free).
+- [x] Saves frames, metadata, settings and calibration together (`scanner record`).
+- [x] Shows disk use. Raw video is about 20 GB per minute, so recording stops safely before the disk is full (10 GB always stays free).
 - [x] Default folder is outside OneDrive, and OneDrive folders are refused.
 
-### P-02 🔨 P1: Replay a session
+### P-02 ✅ P1: Replay a session
 As a developer, I want a recording to behave like a live scanner, so that the same code handles both.
 - [x] Capture and replay share one interface (`FrameSource`).
 - [x] Replay runs at real speed, at full speed or frame by frame.
-- [ ] A real recording replays without the scanner.
+- [x] A real recording replays without using the scanner (886 frames, 3.4 GB).
 
 ### P-03 ⬜ P1: Reference recordings
 As a developer, I want a small set of standard recordings, so that I can detect when a change makes results worse.
