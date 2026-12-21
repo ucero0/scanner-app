@@ -1,9 +1,13 @@
 //! Turns stereo laser images into 3D points (epic 6).
 
+mod dots;
 mod fit;
+mod grid;
 mod line;
 mod profile;
 
+pub use dots::find_dots;
 pub use fit::{LineFit, PlaneFit};
+pub use grid::GridFit;
 pub use line::{GrayImage, LineSettings, Stroke, StrokePoint, find_strokes};
 pub use profile::{Profile, ProfileSettings, build_profile};

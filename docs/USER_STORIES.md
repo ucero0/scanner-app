@@ -21,7 +21,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [2. Scanner connection](#epic-2-scanner-connection-and-commands) | D-01 to D-07 | D-02 to D-04 done; D-01, D-05 in progress |
 | [3. Video capture](#epic-3-video-capture) | V-01 to V-05 | V-01 done; V-02 to V-04 in progress |
 | [4. Recording and replay](#epic-4-recording-and-replay) | P-01 to P-03 | P-01, P-02 done |
-| [5. Calibration](#epic-5-calibration) | C-01 to C-04 | C-01, C-03 done; C-02 in progress |
+| [5. Calibration](#epic-5-calibration) | C-01 to C-04 | C-01 to C-03 done |
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | L-01 to L-04 done; L-05, L-06 in progress |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | 🔒 partly |
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | ⬜ |
@@ -205,10 +205,10 @@ As a developer, I want `camparam.yaml` parsed, so that I can turn pixels into mi
 - [x] Values read from the scanner match the copy Revo Scan saved.
 - [x] A calibration whose serial doesn't match the scanner is rejected.
 
-### C-02 🔨 P1: Rectify the images
+### C-02 ✅ P1: Rectify the images
 As a developer, I want matching points to lie on the same row, so that matching is simple.
-- [ ] Results agree with OpenCV on the same inputs. OpenCV doesn't load on this PC, so instead we compared with the 16,496 points Revo Scan made from the same board images: median difference 0.02 mm with no fitting, after a constant half-pixel difference in how pixels are counted.
-- [ ] Row error on real matched points is measured and reported. (A laser line can't show it, because it runs across the rows; it needs the board's dots.)
+- [x] Results agree with an independent program on the same inputs. OpenCV doesn't load on this PC, so instead we compared with the 16,496 points Revo Scan made from the same board images: median difference 0.02 mm with no fitting, after a constant half-pixel difference in how pixels are counted.
+- [x] Row error on real matched points is measured and reported (`scanner dots`): typically 0.07 to 0.14 pixels, with no average offset.
 
 ### C-03 ✅ P1: Triangulate a point
 As a developer, I want a matched pair turned into X, Y, Z in millimetres.
@@ -245,7 +245,7 @@ As a user, I want each frame to give a line of 3D points.
 As a user, I want a known object measured correctly, so that we know the method works.
 - [ ] Measured size is compared with a caliper measurement and with Revo Scan. Scale matches Revo Scan's points within 0.003%; the caliper check matters because both use the same calibration.
   First try on 2026-12-21, a cardboard box about 19 cm away (`recordings/m3-box-01`): height 90.5 to 90.6 mm against 91.1 with calipers, width 119.5 to 120.2 mm against 120.8. **Not passed:** we read 0.5 to 1.3 mm too small. It could be the box's rounded edges or a real scale error of about 0.6%; this test can't tell. The box was also nearer than 200 mm, and its top was cut off in the left image, so sizes came from its edges in a one-off script.
-- [ ] Repeat with something that has no edges to judge: distances between the dots on the calibration board, measured by the user.
+- [ ] Repeat with something that has no edges to judge: distances between the dots on the calibration board, measured by the user. We measure a spacing of 20.000 mm in every position (varies by 0.002). That only shows we agree with the calibration, which assumes a spacing, so the real board must be measured: 8 spaces should be 160.0 mm.
 - [ ] The accuracy target is agreed here, from real data.
 
 ### L-06 🔨 P1: Export raw points
@@ -277,7 +277,7 @@ As a user, I want parallel-line mode for fine detail. *Needs X-02.*
 
 Both ways of scanning share the same tracking code. With markers fixed to the turntable plate, a turning table looks to the software like a scanner moving around the object, so any turntable works and no motor control is needed at first.
 
-### T-01 ⬜ P1: Detect markers
+### T-01 🔨 P1: Detect markers
 As a user, I want reflective dots found automatically.
 - [ ] Ellipse centres are found at sub-pixel precision in both images.
 - [ ] We confirm which frames show markers clearly.

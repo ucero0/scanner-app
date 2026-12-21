@@ -94,7 +94,7 @@ fn board_profiles(folder: &Path, rectifier: &Rectifier) -> Result<Vec<Profile>> 
         .collect()
 }
 
-fn load_rectifier(file: &[u8]) -> Result<Rectifier> {
+pub fn load_rectifier(file: &[u8]) -> Result<Rectifier> {
     let text = std::str::from_utf8(file).context("the calibration is not text")?;
     Ok(Rectifier::new(&StereoCalibration::from_yaml(text)?)?)
 }

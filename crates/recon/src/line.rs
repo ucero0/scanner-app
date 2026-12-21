@@ -20,6 +20,18 @@ impl<'a> GrayImage<'a> {
         (width > 0 && pixels.len().is_multiple_of(width)).then_some(Self { pixels, width })
     }
 
+    pub fn width(self) -> usize {
+        self.width
+    }
+
+    pub fn height(self) -> usize {
+        self.pixels.len() / self.width
+    }
+
+    pub fn at(self, x: usize, y: usize) -> u8 {
+        self.pixels[y * self.width + x]
+    }
+
     fn rows(self) -> impl Iterator<Item = &'a [u8]> {
         self.pixels.chunks_exact(self.width)
     }

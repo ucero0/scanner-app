@@ -10,6 +10,7 @@ use device::{ConnectError, ReadableFile, Scanner, find_scanners};
 use recon::ProfileSettings;
 use tracing_subscriber::EnvFilter;
 
+mod dots;
 mod points;
 mod video;
 
@@ -94,6 +95,14 @@ enum Command {
         #[arg(long, value_name = "FILE")]
         save: Option<PathBuf>,
     },
+    /// Measure the dot spacing of a calibration board, without a scanner
+    Dots {
+        /// Folder with IRDataL0.bin, IRDataR0.bin and so on
+        folder: PathBuf,
+        /// Folder with the scanner's camparam.yaml
+        #[arg(long, default_value = "calibration-data")]
+        calibration: PathBuf,
+    },
     /// Make 3D points from Revo Scan's flat board images and measure flatness
     Board {
         /// Folder with LaserDataL0.bin, LaserDataR0.bin and so on
@@ -143,6 +152,10 @@ fn main() -> Result<()> {
             };
             points::from_recording(&folder, frame, settings, board.as_deref(), save.as_deref())
         }
+        Command::Dots {
+            folder,
+            calibration,
+        } => dots::measure(&folder, &calibration),
         Command::Board {
             folder,
             calibration,

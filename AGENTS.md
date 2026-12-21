@@ -96,4 +96,5 @@ Use the strongest check that is worth its cost:
 | Measure, save images or record (**laser on**) | `cargo run --release -p cli -- speed`, `grab` or `record`, with `--allow-laser` |
 | Make 3D points from a recording | `cargo run --release -p cli -- points <folder> --board <board images> --save scans/x.ply` |
 | Measure flatness on the board images | `cargo run --release -p cli -- board <folder>` |
+| Measure the calibration board's dot spacing | `cargo run --release -p cli -- dots <folder>` |
 | Play a recording | `cargo run --release -p cli -- replay <folder>` |
