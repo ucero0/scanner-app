@@ -243,7 +243,9 @@ As a user, I want each frame to give a line of 3D points.
 
 ### L-05 🔨 P1: Validate the size
 As a user, I want a known object measured correctly, so that we know the method works.
-- [ ] Measured size is compared with a caliper measurement and with Revo Scan. Scale matches Revo Scan's points within 0.003%; the caliper check is still to do, and it matters because both use the same calibration.
+- [ ] Measured size is compared with a caliper measurement and with Revo Scan. Scale matches Revo Scan's points within 0.003%; the caliper check matters because both use the same calibration.
+  First try on 2026-12-21, a cardboard box about 19 cm away (`recordings/m3-box-01`): height 90.5 to 90.6 mm against 91.1 with calipers, width 119.5 to 120.2 mm against 120.8. **Not passed:** we read 0.5 to 1.3 mm too small. It could be the box's rounded edges or a real scale error of about 0.6%; this test can't tell. The box was also nearer than 200 mm, and its top was cut off in the left image, so sizes came from its edges in a one-off script.
+- [ ] Repeat with something that has no edges to judge: distances between the dots on the calibration board, measured by the user.
 - [ ] The accuracy target is agreed here, from real data.
 
 ### L-06 🔨 P1: Export raw points
