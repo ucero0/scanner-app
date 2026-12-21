@@ -1,6 +1,6 @@
 # Technology stack
 
-Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Versions are the latest stable releases on crates.io that day. This is the plan: none of it has been built or tested yet.
+Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Versions are the latest stable releases on crates.io that day. Built and tested so far: the `device` commands, `calibration` and `cli` parts needed for M1. The rest is still a plan.
 
 ## Decisions
 
@@ -19,9 +19,9 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Versions ar
 
 | Tool | Version | Status on this PC |
 |---|---|---|
-| Rust (stable, `x86_64-pc-windows-msvc`) | 1.100.1 | **Not found, to install** |
-| Microsoft C++ build tools | 2022 | Visual Studio folders exist; the C++ component still needs checking |
-| Git | any recent | To check |
+| Rust (stable, `x86_64-pc-windows-msvc`) | 1.100.1 | Installed 2026-12-21 |
+| Microsoft C++ build tools | 2022 | Present |
+| Git | 2.38.1 | Present |
 | GPU | RTX 2070 SUPER, 8 GB | Present |
 
 ## Libraries

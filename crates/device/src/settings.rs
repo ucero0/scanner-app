@@ -1,0 +1,300 @@
+//! The approved scanner settings (story D-03).
+//!
+//! Every register write goes through [`RegisterWrite::new`], which checks the
+//! table below. Limits stay within what Revo Scan itself sent to a MetroY Ultra
+//! (`sdk.log`, November and December 2026). Nothing here can be sent yet: that
+//! is story D-04.
+
+use std::fmt;
+
+use thiserror::Error;
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum SettingError {
+    #[error("register {0:#x} is not approved")]
+    Register(u16),
+    #[error("register {register:#x} needs {expected} value(s), got {actual}")]
+    Count {
+        register: u16,
+        expected: usize,
+        actual: usize,
+    },
+    #[error("value {value} is outside the safe range for register {register:#x}")]
+    Value { register: u16, value: u32 },
+    #[error("the near distance must be smaller than the far distance")]
+    DepthOrder,
+}
+
+enum Allowed {
+    Range(u32, u32),
+    OneOf(&'static [u32]),
+}
+
+impl Allowed {
+    fn accepts(&self, value: u32) -> bool {
+        match self {
+            Self::Range(low, high) => (*low..=*high).contains(&value),
+            Self::OneOf(values) => values.contains(&value),
+        }
+    }
+}
+
+const RETURN_SCAN: u16 = 0x488;
+const LASER_BRIGHTNESS: u16 = 0x48D;
+const DEPTH_RANGE: u16 = 0x707;
+const GAIN: u16 = 0x903;
+const FRAME_TIME: u16 = 0x910;
+const EXPOSURE: u16 = 0x911;
+const SWITCH_B01: u16 = 0xB01;
+const LASER_POWER: u16 = 0xB04;
+const PROJECTOR: u16 = 0xB05;
+const LEVEL_B07: u16 = 0xB07;
+const LEVEL_B08: u16 = 0xB08;
+const PATTERN: u16 = 0x3001;
+
+const ON_OFF: Allowed = Allowed::OneOf(&[0, 1]);
+const GAIN_CODES: Allowed = Allowed::OneOf(&[0x10, 0x18, 0x20, 0x28, 0x30, 0x38, 0x40, 0x48, 0x50]);
+const MILLIMETRES: Allowed = Allowed::Range(200, 600);
+
+/// Adding a line here lets the app change something on the scanner. Only do it
+/// with evidence that the register and its limits are safe.
+///
+/// The longest exposure (6000) is below the shortest frame time (7000), so an
+/// exposure can never exceed its frame.
+const APPROVED: &[(u16, &[Allowed])] = &[
+    (RETURN_SCAN, &[ON_OFF]),
+    (LASER_BRIGHTNESS, &[Allowed::Range(1, 255)]),
+    (DEPTH_RANGE, &[MILLIMETRES, MILLIMETRES]),
+    (GAIN, &[GAIN_CODES]),
+    (FRAME_TIME, &[Allowed::Range(7_000, 60_000)]),
+    (EXPOSURE, &[Allowed::Range(200, 6_000)]),
+    (SWITCH_B01, &[ON_OFF]),
+    (LASER_POWER, &[ON_OFF]),
+    (PROJECTOR, &[ON_OFF]),
+    (LEVEL_B07, &[Allowed::Range(0, 255)]),
+    (LEVEL_B08, &[Allowed::Range(49, 1_045)]),
+    (PATTERN, &[Allowed::OneOf(&[7, 9, 11])]),
+];
+
+/// One checked register write. Other crates can read it but not create it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegisterWrite {
+    register: u16,
+    values: Vec<u32>,
+}
+
+impl RegisterWrite {
+    fn new(register: u16, values: &[u32]) -> Result<Self, SettingError> {
+        let (_, allowed) = APPROVED
+            .iter()
+            .find(|(r, _)| *r == register)
+            .ok_or(SettingError::Register(register))?;
+        if allowed.len() != values.len() {
+            return Err(SettingError::Count {
+                register,
+                expected: allowed.len(),
+                actual: values.len(),
+            });
+        }
+        for (rule, &value) in allowed.iter().zip(values) {
+            if !rule.accepts(value) {
+                return Err(SettingError::Value { register, value });
+            }
+        }
+        Ok(Self {
+            register,
+            values: values.to_vec(),
+        })
+    }
+
+    pub fn register(&self) -> u16 {
+        self.register
+    }
+
+    pub fn values(&self) -> &[u32] {
+        &self.values
+    }
+}
+
+impl fmt::Display for RegisterWrite {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:#x}", self.register)?;
+        self.values.iter().try_for_each(|v| write!(f, " {v}"))
+    }
+}
+
+/// Laser line patterns. The meanings come from CloudClean's notes; Revo Scan
+/// sent all three values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaserPattern {
+    Cross,
+    Single,
+    Parallel,
+}
+
+/// A setting the app may change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Setting {
+    /// Working distance in millimetres.
+    DepthRange {
+        near: u32,
+        far: u32,
+    },
+    Pattern(LaserPattern),
+    LaserPower(bool),
+    LaserBrightness(u32),
+    /// Sensor gain code, where 16 means 1x.
+    Gain(u32),
+    /// Always sent together: changing only the frame time stalls the video.
+    Timing {
+        frame_time: u32,
+        exposure: u32,
+    },
+    Projector(bool),
+    ReturnScan(bool),
+    /// Part of the start-up sequence; meaning not confirmed.
+    SwitchB01(bool),
+    /// Part of the start-up sequence; probably a brightness level.
+    LevelB07(u32),
+    /// Part of the start-up sequence; meaning not confirmed.
+    LevelB08(u32),
+}
+
+impl Setting {
+    /// The checked register writes for this setting, in sending order.
+    pub fn writes(self) -> Result<Vec<RegisterWrite>, SettingError> {
+        let one = |register, value| RegisterWrite::new(register, &[value]).map(|w| vec![w]);
+        match self {
+            Self::DepthRange { near, far } => {
+                let write = RegisterWrite::new(DEPTH_RANGE, &[near, far])?;
+                if near >= far {
+                    return Err(SettingError::DepthOrder);
+                }
+                Ok(vec![write])
+            }
+            Self::Pattern(LaserPattern::Cross) => one(PATTERN, 7),
+            Self::Pattern(LaserPattern::Single) => one(PATTERN, 9),
+            Self::Pattern(LaserPattern::Parallel) => one(PATTERN, 11),
+            Self::LaserPower(on) => one(LASER_POWER, on.into()),
+            Self::LaserBrightness(level) => one(LASER_BRIGHTNESS, level),
+            Self::Gain(code) => one(GAIN, code),
+            Self::Timing {
+                frame_time,
+                exposure,
+            } => Ok(vec![
+                RegisterWrite::new(FRAME_TIME, &[frame_time])?,
+                RegisterWrite::new(EXPOSURE, &[exposure])?,
+            ]),
+            Self::Projector(on) => one(PROJECTOR, on.into()),
+            Self::ReturnScan(on) => one(RETURN_SCAN, on.into()),
+            Self::SwitchB01(on) => one(SWITCH_B01, on.into()),
+            Self::LevelB07(level) => one(LEVEL_B07, level),
+            Self::LevelB08(level) => one(LEVEL_B08, level),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn depth(near: u32, far: u32) -> Setting {
+        Setting::DepthRange { near, far }
+    }
+
+    fn timing(frame_time: u32, exposure: u32) -> Setting {
+        Setting::Timing {
+            frame_time,
+            exposure,
+        }
+    }
+
+    fn text(settings: &[Setting]) -> Vec<String> {
+        let writes = settings.iter().flat_map(|s| s.writes().unwrap());
+        writes.map(|w| w.to_string()).collect()
+    }
+
+    #[test]
+    fn every_other_register_is_rejected() {
+        let approved = [
+            0x488, 0x48D, 0x707, 0x903, 0x910, 0x911, 0xB01, 0xB04, 0xB05, 0xB07, 0xB08, 0x3001,
+        ];
+        for register in 0..=u16::MAX {
+            for values in [&[][..], &[1], &[200, 300], &[1, 2, 3]] {
+                let result = RegisterWrite::new(register, values);
+                let refused = result == Err(SettingError::Register(register));
+                assert_eq!(refused, !approved.contains(&register), "{register:#x}");
+            }
+        }
+    }
+
+    #[test]
+    fn values_outside_the_limits_are_rejected() {
+        let bad = [
+            depth(199, 400),
+            depth(200, 601),
+            Setting::LaserBrightness(0),
+            Setting::LaserBrightness(256),
+            Setting::Gain(0x0F),
+            Setting::Gain(0x11),
+            Setting::Gain(0x58),
+            timing(6_999, 200),
+            timing(60_001, 200),
+            timing(7_000, 199),
+            timing(7_000, 6_001),
+            Setting::LevelB07(256),
+            Setting::LevelB08(48),
+            Setting::LevelB08(1_046),
+            Setting::LevelB08(u32::MAX),
+        ];
+        for setting in bad {
+            let result = setting.writes();
+            assert!(
+                matches!(result, Err(SettingError::Value { .. })),
+                "{setting:?}"
+            );
+        }
+        assert_eq!(depth(400, 400).writes(), Err(SettingError::DepthOrder));
+        assert_eq!(depth(500, 300).writes(), Err(SettingError::DepthOrder));
+    }
+
+    #[test]
+    fn wrong_number_of_values_is_rejected() {
+        for (register, values) in [
+            (DEPTH_RANGE, &[200][..]),
+            (LASER_POWER, &[1, 1]),
+            (GAIN, &[]),
+        ] {
+            let result = RegisterWrite::new(register, values);
+            assert!(matches!(result, Err(SettingError::Count { .. })));
+        }
+    }
+
+    #[test]
+    fn frame_time_always_comes_with_exposure() {
+        assert_eq!(text(&[timing(7_000, 200)]), ["0x910 7000", "0x911 200"]);
+    }
+
+    #[test]
+    fn reproduces_the_logged_cross_line_start_up() {
+        let sequence = [
+            depth(200, 600),
+            Setting::Pattern(LaserPattern::Cross),
+            Setting::SwitchB01(false),
+            Setting::Projector(false),
+            Setting::ReturnScan(false),
+            Setting::Gain(0x10),
+            Setting::LevelB07(42),
+            Setting::SwitchB01(true),
+            Setting::LaserPower(true),
+            timing(7_000, 200),
+            Setting::LaserBrightness(255),
+            Setting::LevelB08(218),
+            Setting::LevelB07(42),
+            Setting::LaserPower(true),
+        ];
+        let expected = "0x707 200 600|0x3001 7|0xb01 0|0xb05 0|0x488 0|0x903 16|0xb07 42|\
+                        0xb01 1|0xb04 1|0x910 7000|0x911 200|0x48d 255|0xb08 218|0xb07 42|0xb04 1";
+        assert_eq!(text(&sequence).join("|"), expected);
+    }
+}

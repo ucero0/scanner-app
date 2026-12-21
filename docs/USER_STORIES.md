@@ -17,11 +17,11 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | Epic | Stories | Status |
 |---|---|---|
 | [0. Research](#epic-0-research) | R-01 to R-12 | ✅ Done |
-| [1. Project setup](#epic-1-project-setup) | S-01 to S-03 | ⬜ |
-| [2. Scanner connection](#epic-2-scanner-connection-and-commands) | D-01 to D-07 | ⬜ |
+| [1. Project setup](#epic-1-project-setup) | S-01 to S-03 | ✅ Done |
+| [2. Scanner connection](#epic-2-scanner-connection-and-commands) | D-01 to D-07 | D-02, D-03 done; D-01 nearly |
 | [3. Video capture](#epic-3-video-capture) | V-01 to V-05 | ⬜ |
 | [4. Recording and replay](#epic-4-recording-and-replay) | P-01 to P-03 | ⬜ |
-| [5. Calibration](#epic-5-calibration) | C-01 to C-04 | ⬜ |
+| [5. Calibration](#epic-5-calibration) | C-01 to C-04 | C-01 done |
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | ⬜ |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | 🔒 partly |
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | ⬜ |
@@ -34,7 +34,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 
 | Milestone | Stories | It is reached when |
 |---|---|---|
-| **M1. Talk to the scanner** | S-01 to S-03, D-01 to D-03, C-01 | Calibration read from the scanner matches the copy on disk |
+| **M1. Talk to the scanner** | S-01 to S-03, D-01 to D-03, C-01 | Calibration read from the scanner matches the copy on disk. **Reached 2026-12-21** |
 | **M2. Record frames** | D-04 to D-07, V-01 to V-05, P-01 to P-03 | A laser scan is recorded and replayed without the scanner |
 | **M3. First 3D points** | C-02 to C-03, L-01 to L-06 | Single-line scan of a known object has the right size |
 | **M4. Turntable scan** | T-01 to T-04, T-07, U-01 to U-03 | One full turn builds one aligned cloud on screen, using single-line mode |
@@ -47,7 +47,7 @@ Epics 11 and 12 and T-10 come after M6, or earlier if they become important.
 
 ## Epic 0: Research
 
-All done by reading files, code, logs and the Windows device list. **Nothing has been sent to the scanner yet.**
+All done by reading files, code, logs and the Windows device list. The scanner was first contacted later, in M1, with file reads only.
 
 | ID | Completed task | Result |
 |---|---|---|
@@ -68,41 +68,42 @@ All done by reading files, code, logs and the Windows device list. **Nothing has
 
 ## Epic 1: Project setup
 
-### S-01 ⬜ P1: Install the tools
+### S-01 ✅ P1: Install the tools
 As a developer, I want Rust and its build tools installed, so that I can compile the app.
-- [ ] `rustc` and `cargo` run in a new terminal.
-- [ ] A hello-world program builds with the MSVC toolchain.
+- [x] `rustc` and `cargo` run in a new terminal.
+- [x] A hello-world program builds with the MSVC toolchain.
 
-### S-02 ⬜ P1: Create the project
+### S-02 ✅ P1: Create the project
 As a developer, I want a workspace split into clear crates, so that each part can be tested alone.
 - [x] The project is in Git and **outside OneDrive** (`C:\dev\scanner-app`).
-- [ ] The crates in [TECH_STACK.md](TECH_STACK.md#project-layout) exist and build.
-- [ ] No Revopoint DLL, decompiled code or CloudClean code is in the repository.
+- [x] The crates in [TECH_STACK.md](TECH_STACK.md#project-layout) exist and build.
+- [x] No Revopoint DLL, decompiled code or CloudClean code is in the repository.
 
-### S-03 ⬜ P1: Automatic checks
+### S-03 ✅ P1: Automatic checks
 As a developer, I want formatting, lint and tests to run with one command, so that mistakes are caught early.
-- [ ] One command runs format check, lint and all tests that need no scanner.
-- [ ] Tests that need the scanner are separate and never run by default.
+- [x] One command runs format check, lint and all tests that need no scanner.
+- [x] Tests that need the scanner are separate and never run by default.
 
 ## Epic 2: Scanner connection and commands
 
 ### D-01 ⬜ P1: Find the scanner
 As a user, I want the app to detect my scanner, so that I don't have to configure anything.
-- [ ] Finds USB `2207:110C` and shows its serial number.
-- [ ] Clear messages for "not connected" and "in use by another program".
+- [x] Finds USB `2207:110C` and shows its serial number.
+- [x] Clear message for "in use by another program". Windows lets two programs open the scanner, so we look for running Revopoint programs.
+- [ ] Clear message for "not connected": written, still to be tried with the cable unplugged.
 
-### D-02 ⬜ P1: Read a file from the scanner
+### D-02 ✅ P1: Read a file from the scanner
 As a developer, I want to read files over HID, so that I can get the factory calibration.
-- [ ] Reads `/data/camparam/camparam.yaml` with command `00 05`.
-- [ ] Handles multi-report replies, "not found" and timeouts.
-- [ ] Only paths on an approved list can be read.
+- [x] Reads `/data/camparam/camparam.yaml` with command `00 05`.
+- [x] Handles multi-report replies, "not found" and timeouts.
+- [x] Only paths on an approved list can be read.
 
-### D-03 ⬜ P1: Block dangerous commands
+### D-03 ✅ P1: Block dangerous commands
 As a user, I want the app to be unable to damage my scanner, so that a bug can't brick it.
-- [ ] Only approved registers can be written, each with a checked value range.
-- [ ] The app has no function that accepts free-form shell text.
-- [ ] Firmware, recovery, network, region-code and file-write commands do not exist in the code.
-- [ ] Unit tests prove unapproved registers and values are rejected **before D-04 is tried on the scanner**.
+- [x] Only approved registers can be written, each with a checked value range.
+- [x] The app has no function that accepts free-form shell text.
+- [x] Firmware, recovery, network, region-code and file-write commands do not exist in the code.
+- [x] Unit tests prove unapproved registers and values are rejected **before D-04 is tried on the scanner**.
 
 ### D-04 ⬜ P1: Send a setting
 As a developer, I want to write one register at a time, so that the scanner stays stable.
@@ -171,15 +172,26 @@ As a developer, I want a recording to behave like a live scanner, so that the sa
 ### P-03 ⬜ P1: Reference recordings
 As a developer, I want a small set of standard recordings, so that I can detect when a change makes results worse.
 - [ ] Includes a flat surface, an object of known size and a marker board.
+- [ ] Starts from the images Revo Scan's calibration left on this PC (see below).
 - [ ] Short extracts are small enough for automatic tests.
+
+**Sample images already on this PC.** Revo Scan's calibration of 2026-11-29 left raw 1600×1200 8-bit image pairs of a flat board in `%LOCALAPPDATA%\Revopoint\RevoScan6\calibration\RevoScanCalibration\default\<serial>\laserPlane\`. Each set has 19 board positions, plus 4 check positions in `chkD0` to `chkD3`:
+
+| Folder | Lines (seen in the images) | Useful for |
+|---|---|---|
+| `imgD0`, `imgD1` | The two diagonal directions of the cross pattern | X-01 to X-03 |
+| `imgD2` | Near-vertical parallel lines | X-04 |
+| `imgD3` | One line | L-01 to L-04 |
+
+They may match direction tags 0, 1, 2 and 4, but that is a guess until V-03. The images are private: keep them out of Git. A new calibration may overwrite them, so copy them before relying on them.
 
 ## Epic 5: Calibration
 
-### C-01 ⬜ P1: Load the stereo calibration
+### C-01 ✅ P1: Load the stereo calibration
 As a developer, I want `camparam.yaml` parsed, so that I can turn pixels into millimetres.
-- [ ] Reads both cameras, distortion, rotation and translation.
-- [ ] Values read from the scanner match the copy Revo Scan saved.
-- [ ] A calibration whose serial doesn't match the scanner is rejected.
+- [x] Reads both cameras, distortion, rotation and translation.
+- [x] Values read from the scanner match the copy Revo Scan saved.
+- [x] A calibration whose serial doesn't match the scanner is rejected.
 
 ### C-02 ⬜ P1: Rectify the images
 As a developer, I want matching points to lie on the same row, so that matching is simple.
@@ -231,7 +243,7 @@ As a user, I want points saved as PLY, so that I can view them in other tools.
 As a developer, I want the laser-plane calibration, so that I can tell many lines apart.
 - [ ] The file layout is documented. (First look: serial, date, then numbers that appear to be grouped in 240-row bands.)
 - [ ] Predicted lines match lines seen in a recording.
-- [ ] **Fallback:** if it can't be decoded, we measure the laser planes ourselves using a flat board.
+- [ ] **Fallback:** if it can't be decoded, we calculate the laser planes ourselves from the flat-board images listed under Epic 4.
 
 ### X-02 🔒 P1: Identify each line
 As a developer, I want to know which laser line each point belongs to, so that left and right are matched correctly. *Needs X-01.*

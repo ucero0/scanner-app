@@ -6,7 +6,7 @@ Instructions for any AI agent working on this project. Claude Code loads this fi
 
 We are building our own 3D scanning app in **Rust** for the **Revopoint MetroY Ultra** (USB `2207:110C`). It talks **directly to the scanner over USB**, without Revopoint's `3DCamera.dll`. It will support turntable scanning first, then handheld.
 
-**This is the single project folder:** app, plan and research. **No app code exists yet.**
+**This is the single project folder:** app, plan and research. Milestone M1 is reached; see the user stories for what comes next.
 
 The `research/` folder is **not in Git**, because it holds decompiled code and the scanner's serial number. Never commit it or force-add files from it. It has no history or backup, so be careful when editing it.
 
@@ -41,7 +41,7 @@ The HID command channel runs commands with **full rights on the scanner**. A mis
 
 - **Never** send firmware, recovery, network, region-code or file-write commands.
 - **Never** add a function that sends free-form shell text. Only approved registers with checked values (story D-03).
-- **Don't write any register until D-03 is implemented and tested.** Reading approved files (D-02) is fine.
+- The approved settings and limits are in `crates/device/src/settings.rs`. **Don't add a register or widen a limit without evidence and the user's OK.** Sending settings (D-04) is not built yet; reading approved files is fine.
 - Send one register per command, about 150 ms apart. Always set `0x910` and `0x911` together.
 - Ask the user before the first run of anything that changes a setting or turns on the laser.
 - Close Revo Scan first: only one program can use the scanner.
@@ -58,4 +58,9 @@ The HID command channel runs commands with **full rights on the scanner**. A mis
 
 ## Commands
 
-None yet. Add the build, test and lint commands here when S-02 and S-03 are done.
+| Task | Command |
+|---|---|
+| All checks that need no scanner (run before finishing any story) | `pwsh -NoProfile -File check.ps1` |
+| Read-only scanner tests | `cargo test -p device --test hardware -- --ignored --test-threads=1` |
+| Find the scanner | `cargo run -p cli -- info` |
+| Read the calibration | `cargo run -p cli -- calibration` |

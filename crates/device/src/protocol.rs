@@ -1,0 +1,74 @@
+//! Byte layout of the HID file-read messages (reference section 17.1, and the
+//! SDK's `hidReadFile` / `hidReadHead`).
+
+pub(crate) const REPORT_SIZE: usize = 1024;
+pub(crate) const HEADER_SIZE: usize = 44;
+const MAGIC: [u8; 4] = [0x5A; 4];
+const READ_FILE: [u8; 2] = [0x00, 0x05];
+const PATH_FIELD: usize = 256;
+const LENGTH_OFFSET: usize = 40;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Reply {
+    /// The file exists; its contents start right after the header.
+    Found {
+        length: usize,
+    },
+    NotFound,
+    Failed(u16),
+}
+
+/// Builds a file-read request, including the leading HID report ID (0).
+pub(crate) fn read_request(file: crate::ReadableFile) -> Vec<u8> {
+    let path = file.device_path().as_bytes();
+    assert!(path.len() < PATH_FIELD, "path must leave room for a NUL");
+    let mut out = vec![0; 1 + HEADER_SIZE + PATH_FIELD];
+    let message = &mut out[1..];
+    message[..4].copy_from_slice(&MAGIC);
+    message[4..6].copy_from_slice(&READ_FILE);
+    message[LENGTH_OFFSET..HEADER_SIZE].copy_from_slice(&(PATH_FIELD as u32).to_le_bytes());
+    message[HEADER_SIZE..HEADER_SIZE + path.len()].copy_from_slice(path);
+    out
+}
+
+/// Reads a reply header. `None` means the report answers something else.
+pub(crate) fn parse_reply(report: &[u8]) -> Option<Reply> {
+    if report.len() < HEADER_SIZE || report[..4] != MAGIC || report[4..6] != READ_FILE {
+        return None;
+    }
+    let length = report[LENGTH_OFFSET..HEADER_SIZE].try_into().ok()?;
+    Some(match u16::from_le_bytes([report[6], report[7]]) {
+        1 => Reply::Found {
+            length: u32::from_le_bytes(length) as usize,
+        },
+        7 => Reply::NotFound,
+        status => Reply::Failed(status),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ReadableFile;
+
+    #[test]
+    fn request_matches_the_layout_used_by_the_sdk() {
+        let request = read_request(ReadableFile::StereoCalibration);
+        assert_eq!(request.len(), 0x12D);
+        assert_eq!(request[0], 0, "report ID");
+        assert_eq!(request[1..7], [0x5A, 0x5A, 0x5A, 0x5A, 0x00, 0x05]);
+        assert_eq!(request[41..45], [0x00, 0x01, 0x00, 0x00]);
+        assert_eq!(&request[45..74], b"/data/camparam/camparam.yaml\0");
+        assert!(request[74..].iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn short_or_foreign_reports_are_ignored() {
+        assert_eq!(parse_reply(&[0x5A; 10]), None);
+        assert_eq!(parse_reply(&[0; 1024]), None);
+        let mut other_command = vec![0; 1024];
+        other_command[..4].copy_from_slice(&MAGIC);
+        other_command[4..6].copy_from_slice(&[0x01, 0x01]);
+        assert_eq!(parse_reply(&other_command), None);
+    }
+}

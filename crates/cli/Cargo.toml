@@ -1,0 +1,20 @@
+[package]
+name = "cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+calibration.workspace = true
+clap.workspace = true
+device.workspace = true
+tracing-subscriber.workspace = true
+
+[[bin]]
+name = "scanner"
+path = "src/main.rs"
