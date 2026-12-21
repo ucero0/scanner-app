@@ -41,7 +41,7 @@ The HID command channel runs commands with **full rights on the scanner**. A mis
 
 - **Never** send firmware, recovery, network, region-code or file-write commands.
 - **Never** add a function that sends free-form shell text. Only approved registers with checked values (story D-03).
-- The approved settings and limits are in `crates/device/src/settings.rs`. **Don't add a register or widen a limit without evidence and the user's OK.** `LaserMode` in `laser.rs` sends them; cross mode has run on the real scanner, single and parallel have not. Reading approved files is fine.
+- The approved settings and limits are in `crates/device/src/settings.rs`. **Don't add a register or widen a limit without evidence and the user's OK.** `LaserMode` in `laser.rs` sends them; cross and single-line modes have run on the real scanner, parallel has not. Reading approved files is fine.
 - Send one register per command, about 150 ms apart. Always set `0x910` and `0x911` together.
 - **Opening the stereo camera turns on the laser**, even if no command is sent. Never add `--allow-laser` without the user's OK for that test.
 - Ask the user before the first run of anything that changes a setting or turns on the laser.

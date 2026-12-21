@@ -123,7 +123,7 @@ As a developer, I want to write one register at a time, so that the scanner stay
 As a user, I want to turn the laser on and off, so that I can scan.
 - [x] Cross-line mode follows the sequence Revo Scan logged:
   start stream → `0x707 200 600` → `0x3001 7` → `0xb01 0` → `0xb05 0` → `0x488 0` → `0x903 0x10` → `0xb07 42` → `0xb01 1` → `0xb04 1` → `0x910 7000` → `0x911 200` → `0x48d 255` → `0xb08 218` → `0xb07 42` → `0xb04 1`
-- [ ] Single-line uses `0x3001 9` (seen by CloudClean, not in our logs, so confirm it).
+- [x] Single-line uses `0x3001 9`. Confirmed on the scanner on 2026-12-21: one near-vertical line in both cameras.
 - [ ] The laser turns off on stop, on normal exit, after a handled error and on Ctrl+C. The commands (`0xb04 0` → `0xb01 0` → `0xb05 0`, as logged) work: the user saw the laser go off after a normal recording on 2026-12-21. Errors and Ctrl+C are tested offline only.
 - [ ] We test and document what the laser does if the app crashes.
 
@@ -155,7 +155,7 @@ As a user, I want no lost frames, so that my scan has no gaps.
 ### V-03 🔨 P1: Read the frame metadata
 As a developer, I want the 100-byte header decoded, so that I know which laser pattern each frame shows.
 - [x] Timestamp (`+0x14`) and direction (`+0x12`) match real frames: direction alternates 1, 0, 1, 0 and the clock always rises, in milliseconds. A frame counter at `+0x50` shows skipped frames, after which the same direction can come twice.
-- [ ] The meaning of each direction value (0, 1, 2, 4, 15) is documented for each mode. Start-up state and cross mode: 0 and 1 are the two diagonal directions of the cross pattern.
+- [ ] The meaning of each direction value (0, 1, 2, 4, 15) is documented for each mode. Start-up state and cross mode: 0 and 1 are the two diagonal directions of the cross pattern. Single-line mode: always 2. Parallel mode is still to test.
 
 ### V-04 🔨 P1: Save a test image
 As a developer, I want left and right images as PNG files, so that I can check them by eye.
@@ -164,6 +164,7 @@ As a developer, I want left and right images as PNG files, so that I can check t
 ### V-05 ⬜ P2: Automatic exposure
 As a user, I want laser brightness to adjust itself, so that lines are neither too dark nor saturated.
 - [ ] Uses measured line brightness, and can be turned off.
+- [ ] Handles the first single-line recording's problem: with the start-up brightness, the line on a pale statue is saturated (255) and looks too wide.
 
 ## Epic 4: Recording and replay
 
