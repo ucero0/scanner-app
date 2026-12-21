@@ -7,3 +7,10 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+calibration.workspace = true
+nalgebra.workspace = true
+
+[dev-dependencies]
+approx.workspace = true

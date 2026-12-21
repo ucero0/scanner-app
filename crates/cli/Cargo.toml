@@ -15,6 +15,8 @@ clap.workspace = true
 ctrlc.workspace = true
 device.workspace = true
 image.workspace = true
+nalgebra.workspace = true
+recon.workspace = true
 recording.workspace = true
 tracing-subscriber.workspace = true
 

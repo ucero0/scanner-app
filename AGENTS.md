@@ -94,4 +94,6 @@ Use the strongest check that is worth its cost:
 | Read the calibration | `cargo run -p cli -- calibration` |
 | List video formats (laser stays off) | `cargo run -p cli -- formats` |
 | Measure, save images or record (**laser on**) | `cargo run --release -p cli -- speed`, `grab` or `record`, with `--allow-laser` |
+| Make 3D points from a recording | `cargo run --release -p cli -- points <folder> --board <board images> --save scans/x.ply` |
+| Measure flatness on the board images | `cargo run --release -p cli -- board <folder>` |
 | Play a recording | `cargo run --release -p cli -- replay <folder>` |

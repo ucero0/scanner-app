@@ -7,8 +7,10 @@ use anyhow::{Context, Result, bail};
 use calibration::StereoCalibration;
 use clap::{Parser, Subcommand};
 use device::{ConnectError, ReadableFile, Scanner, find_scanners};
+use recon::ProfileSettings;
 use tracing_subscriber::EnvFilter;
 
+mod points;
 mod video;
 
 use video::CameraArgs;
@@ -72,6 +74,37 @@ enum Command {
         #[arg(long)]
         real_time: bool,
     },
+    /// Make 3D points from one frame of a recording, without a scanner
+    Points {
+        folder: PathBuf,
+        /// Which frame to use, counted from 0
+        #[arg(long, default_value_t = 0)]
+        frame: usize,
+        /// Nearest accepted distance in millimetres
+        #[arg(long, default_value_t = ProfileSettings::default().near)]
+        near: f64,
+        /// Farthest accepted distance in millimetres
+        #[arg(long, default_value_t = ProfileSettings::default().far)]
+        far: f64,
+        /// Folder with flat board images of the same single line. They show
+        /// where the laser shines, so reflections can be removed
+        #[arg(long, value_name = "FOLDER")]
+        board: Option<PathBuf>,
+        /// Save the points as a PLY file
+        #[arg(long, value_name = "FILE")]
+        save: Option<PathBuf>,
+    },
+    /// Make 3D points from Revo Scan's flat board images and measure flatness
+    Board {
+        /// Folder with LaserDataL0.bin, LaserDataR0.bin and so on
+        folder: PathBuf,
+        /// Folder with the scanner's camparam.yaml
+        #[arg(long, default_value = "calibration-data")]
+        calibration: PathBuf,
+        /// Save the points as a PLY file
+        #[arg(long, value_name = "FILE")]
+        save: Option<PathBuf>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -95,6 +128,26 @@ fn main() -> Result<()> {
             camera,
         } => video::record(folder, seconds, &camera),
         Command::Replay { folder, real_time } => video::replay(&folder, real_time),
+        Command::Points {
+            folder,
+            frame,
+            near,
+            far,
+            board,
+            save,
+        } => {
+            let settings = ProfileSettings {
+                near,
+                far,
+                sheet: None,
+            };
+            points::from_recording(&folder, frame, settings, board.as_deref(), save.as_deref())
+        }
+        Command::Board {
+            folder,
+            calibration,
+            save,
+        } => points::from_board(&folder, &calibration, save.as_deref()),
         Command::Calibration { compare, save } => {
             read_calibration(compare.as_deref(), save.as_deref())
         }

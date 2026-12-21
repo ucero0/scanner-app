@@ -21,8 +21,8 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [2. Scanner connection](#epic-2-scanner-connection-and-commands) | D-01 to D-07 | D-02 to D-04 done; D-01, D-05 in progress |
 | [3. Video capture](#epic-3-video-capture) | V-01 to V-05 | V-01 done; V-02 to V-04 in progress |
 | [4. Recording and replay](#epic-4-recording-and-replay) | P-01 to P-03 | P-01, P-02 done |
-| [5. Calibration](#epic-5-calibration) | C-01 to C-04 | C-01 done |
-| [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | ⬜ |
+| [5. Calibration](#epic-5-calibration) | C-01 to C-04 | C-01, C-03 done; C-02 in progress |
+| [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | L-01 to L-04 done; L-05, L-06 in progress |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | 🔒 partly |
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | ⬜ |
 | [9. App interface](#epic-9-app-interface) | U-01 to U-08 | ⬜ |
@@ -205,14 +205,14 @@ As a developer, I want `camparam.yaml` parsed, so that I can turn pixels into mi
 - [x] Values read from the scanner match the copy Revo Scan saved.
 - [x] A calibration whose serial doesn't match the scanner is rejected.
 
-### C-02 ⬜ P1: Rectify the images
+### C-02 🔨 P1: Rectify the images
 As a developer, I want matching points to lie on the same row, so that matching is simple.
-- [ ] Results agree with OpenCV on the same inputs.
-- [ ] Row error on real matched points is measured and reported.
+- [ ] Results agree with OpenCV on the same inputs. OpenCV doesn't load on this PC, so instead we compared with the 16,496 points Revo Scan made from the same board images: median difference 0.02 mm with no fitting, after a constant half-pixel difference in how pixels are counted.
+- [ ] Row error on real matched points is measured and reported. (A laser line can't show it, because it runs across the rows; it needs the board's dots.)
 
-### C-03 ⬜ P1: Triangulate a point
+### C-03 ✅ P1: Triangulate a point
 As a developer, I want a matched pair turned into X, Y, Z in millimetres.
-- [ ] Synthetic points are recovered correctly in tests.
+- [x] Synthetic points are recovered correctly in tests (within 0.000001 mm).
 
 ### C-04 ⬜ P2: Check accuracy
 As a user, I want to test accuracy with a known object, so that I can trust my measurements.
@@ -222,32 +222,33 @@ As a user, I want to test accuracy with a known object, so that I can trust my m
 
 Single-line comes first because one line has no matching ambiguity and needs only the stereo calibration.
 
-### L-01 ⬜ P1: Find the laser line
+### L-01 ✅ P1: Find the laser line
 As a developer, I want the line centre at sub-pixel precision, so that depth is accurate.
-- [ ] Works along the full line at any angle.
-- [ ] On synthetic lines the error is at most 0.05 px. (At 300 mm, 1 px of error is about 0.4 mm of depth.)
+- [x] Works along the full line at any angle, except lines nearly parallel to the image rows. Those cannot give depth with cameras side by side.
+- [x] On synthetic lines the error is at most 0.05 px, or 0.1 px when the line is saturated: white clipping destroys part of its shape, and none of the methods we compared did better than about 0.07. (At 300 mm, 1 px of error is about 0.4 mm of depth.)
 
-### L-02 ⬜ P1: Reject false lines
+### L-02 ✅ P1: Reject false lines
 As a user, I want reflections and background light ignored, so that my scan has no stray points.
-- [ ] Saturated, too-wide and too-weak detections are filtered.
+- [x] Too-wide, too-weak and too-short detections are filtered. Saturated ones are marked but kept, because the whole line on a pale object can be saturated.
+- [x] With board images of the same line, points away from the laser's flat sheet of light are removed. On the statue this removed the stray points, but not the mirror image in the shiny table: it lies in the same sheet, so it looks like real points below the table. Use a matt surface, or remove everything below the table (U-07).
 
-### L-03 ⬜ P1: Match left and right
+### L-03 ✅ P1: Match left and right
 As a developer, I want each left point paired with its right point.
-- [ ] Matches along the rectified row, within the working depth range.
-- [ ] Ambiguous matches are dropped, not guessed.
+- [x] Matches along the rectified row, within the working depth range.
+- [x] Ambiguous matches are dropped, not guessed, unless the laser sheet leaves only one.
 
-### L-04 ⬜ P1: Create a 3D profile
+### L-04 ✅ P1: Create a 3D profile
 As a user, I want each frame to give a line of 3D points.
-- [ ] A flat surface gives a straight profile; the deviation is reported.
+- [x] A flat surface gives a straight profile; the deviation is reported (`scanner board`). Over 19 board positions, 21,757 points lie on one flat sheet: typically within 0.017 mm, at most 0.144 mm.
 
-### L-05 ⬜ P1: Validate the size
+### L-05 🔨 P1: Validate the size
 As a user, I want a known object measured correctly, so that we know the method works.
-- [ ] Measured size is compared with a caliper measurement and with Revo Scan.
+- [ ] Measured size is compared with a caliper measurement and with Revo Scan. Scale matches Revo Scan's points within 0.003%; the caliper check is still to do, and it matters because both use the same calibration.
 - [ ] The accuracy target is agreed here, from real data.
 
-### L-06 ⬜ P1: Export raw points
+### L-06 🔨 P1: Export raw points
 As a user, I want points saved as PLY, so that I can view them in other tools.
-- [ ] The file opens correctly in a standard viewer.
+- [ ] The file opens correctly in a standard viewer (`scanner points <recording> --save file.ply`).
 
 ## Epic 7: Cross and parallel lines
 

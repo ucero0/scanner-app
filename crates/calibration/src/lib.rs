@@ -1,8 +1,11 @@
-//! Loads the scanner's stereo calibration (story C-01).
+//! Loads the scanner's stereo calibration and turns pixels into 3D points
+//! (stories C-01 to C-03).
 
 mod opencv_yaml;
+mod rectify;
 mod stereo;
 
+pub use rectify::Rectifier;
 pub use stereo::{Camera, StereoCalibration};
 
 use thiserror::Error;
