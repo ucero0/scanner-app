@@ -349,7 +349,7 @@ As a user, I want to see scanner status and start, pause and stop.
 - [x] Saving never replaces a file, and a scan from the scanner is only discarded after a second press.
 - [x] The first Start with the scanner shows a laser warning and needs a second press.
 - [x] Start, Pause, Resume, Stop and Save run on the scanner, with 1,158 frames tracked and none skipped (2026-12-21). First frames came 3.3 s after Start, and the final cloud was ready 0.9 s after Stop. Pause closes the camera, because that is the known way to turn the laser off.
-- [ ] The laser is seen to go off at Pause and at Stop.
+- [x] The laser is seen to go off at Pause and at Stop. Watched by the user on 2026-12-21; the camera had closed 0.8 s after each press, and the "LASER ON" sign stayed until then.
 - [ ] Parts scanned before and after a pause line up. In the first test the table kept turning, so they shared no surface to compare.
 - [ ] The window shows whether the scanner is connected, and its temperature.
 
