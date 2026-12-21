@@ -2,7 +2,7 @@
 
 Created 2026-12-21. The app talks **directly to the scanner over USB**, without Revopoint's `3DCamera.dll`. Technologies are in [TECH_STACK.md](TECH_STACK.md); protocol facts are in [RevoScan_SDK_Reference.md](../research/RevoScan_SDK_Reference.md) ("Ref" below).
 
-**Status:** ✅ done · ⬜ to do · 🔒 blocked by an open question
+**Status:** ✅ done · 🔨 in progress · ⬜ to do · 🔒 blocked by an open question
 
 **Priority:** **P1** = needed for a first real 3D scan · **P2** = needed for a usable app · **P3** = later
 
@@ -17,10 +17,10 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | Epic | Stories | Status |
 |---|---|---|
 | [0. Research](#epic-0-research) | R-01 to R-12 | ✅ Done |
-| [1. Project setup](#epic-1-project-setup) | S-01 to S-03 | ✅ Done |
-| [2. Scanner connection](#epic-2-scanner-connection-and-commands) | D-01 to D-07 | D-02, D-03 done; D-01 nearly |
-| [3. Video capture](#epic-3-video-capture) | V-01 to V-05 | ⬜ |
-| [4. Recording and replay](#epic-4-recording-and-replay) | P-01 to P-03 | ⬜ |
+| [1. Project setup](#epic-1-project-setup) | S-01 to S-04 | S-01 to S-03 done |
+| [2. Scanner connection](#epic-2-scanner-connection-and-commands) | D-01 to D-07 | D-02, D-03 done; D-01, D-04, D-05 in progress |
+| [3. Video capture](#epic-3-video-capture) | V-01 to V-05 | V-01 done; V-02 to V-04 in progress |
+| [4. Recording and replay](#epic-4-recording-and-replay) | P-01 to P-03 | P-01, P-02 in progress |
 | [5. Calibration](#epic-5-calibration) | C-01 to C-04 | C-01 done |
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | ⬜ |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | 🔒 partly |
@@ -84,6 +84,13 @@ As a developer, I want formatting, lint and tests to run with one command, so th
 - [x] One command runs format check, lint and all tests that need no scanner.
 - [x] Tests that need the scanner are separate and never run by default.
 
+### S-04 ⬜ P2: Prove the safety-critical code
+As a user, I want the code that can change my scanner to be proven correct, so that no input can send an unsafe command.
+- [ ] Kani runs in Ubuntu under WSL, because it doesn't support Windows. The logic to prove must build there without the Windows and USB libraries; it may need its own crate.
+- [ ] Proven: no setting can produce a register or value outside the approved table.
+- [ ] Proven: reading USB replies and frame headers never crashes, for any bytes up to a stated length.
+- [ ] One command runs all proofs, and the guide says when to run it.
+
 ## Epic 2: Scanner connection and commands
 
 ### D-01 ⬜ P1: Find the scanner
@@ -105,18 +112,19 @@ As a user, I want the app to be unable to damage my scanner, so that a bug can't
 - [x] Firmware, recovery, network, region-code and file-write commands do not exist in the code.
 - [x] Unit tests prove unapproved registers and values are rejected **before D-04 is tried on the scanner**.
 
-### D-04 ⬜ P1: Send a setting
+### D-04 🔨 P1: Send a setting
 As a developer, I want to write one register at a time, so that the scanner stays stable.
 - [ ] Commands are queued with a safe delay (start at about 150 ms, Ref 17.1).
-- [ ] Frame time `0x910` and exposure `0x911` can only be set together.
-- [ ] Every command and reply is logged.
+- [x] Frame time `0x910` and exposure `0x911` can only be set together.
+- [x] Every command is logged. There are no replies: Revo Scan asks for none on this scanner (all 5,018 commands in its log).
+- [ ] A real scanner accepts the commands (so far tested only against a stand-in).
 
-### D-05 ⬜ P1: Start and stop laser mode
+### D-05 🔨 P1: Start and stop laser mode
 As a user, I want to turn the laser on and off, so that I can scan.
 - [ ] Cross-line mode follows the sequence Revo Scan logged:
   start stream → `0x707 200 600` → `0x3001 7` → `0xb01 0` → `0xb05 0` → `0x488 0` → `0x903 0x10` → `0xb07 42` → `0xb01 1` → `0xb04 1` → `0x910 7000` → `0x911 200` → `0x48d 255` → `0xb08 218` → `0xb07 42` → `0xb04 1`
 - [ ] Single-line uses `0x3001 9` (seen by CloudClean, not in our logs, so confirm it).
-- [ ] The laser turns off on stop, on normal exit and after a handled error.
+- [ ] The laser turns off on stop, on normal exit, after a handled error and on Ctrl+C. The commands are built and tested offline (`0xb04 0` → `0xb01 0` → `0xb05 0`, as logged); the real laser is still to check.
 - [ ] We test and document what the laser does if the app crashes.
 
 ### D-06 ⬜ P1: Recover from disconnection
@@ -131,26 +139,27 @@ As a user, I want to adjust brightness, so that I can scan dark and shiny object
 
 ## Epic 3: Video capture
 
-### V-01 ⬜ P1: Receive stereo video
+### V-01 ✅ P1: Receive stereo video
 As a developer, I want raw frames from the depth camera, so that I can process them.
-- [ ] We list the formats Windows offers and record them in the reference.
-- [ ] Frames arrive unmodified, with no colour conversion.
-- [ ] Expected layout, to confirm: 1600×2400, 8-bit grey, left image above right.
+- [x] We list the formats Windows offers (`scanner formats`). Stereo frames come as "YUY2 1600x1200 at 5 fps", a label only: the bytes are two grey images, and the real rate is higher.
+- [x] Frames arrive unmodified, with no colour conversion.
+- [x] Layout confirmed on real frames: 1600×2400, 8-bit grey, left image above right.
+- [x] **Opening the stereo camera turns on the laser**, before we send any command. Camera commands therefore need `--allow-laser`.
 
-### V-02 ⬜ P1: Keep up with full speed
+### V-02 🔨 P1: Keep up with full speed
 As a user, I want no lost frames, so that my scan has no gaps.
-- [ ] Sustains about 88 frames/s (about 340 MB/s) for 60 seconds.
-- [ ] Dropped frames are counted and shown.
-- [ ] Slow processing never blocks capture.
+- [ ] Sustains about 88 frames/s (about 340 MB/s) for 60 seconds. With start-up settings we got 28.9 frames/s (111 MB/s) for 20 seconds with none lost; full speed needs laser mode (D-05).
+- [x] Dropped frames are counted and shown.
+- [x] Slow processing never blocks capture: a separate thread receives frames and drops them when the queue is full.
 
-### V-03 ⬜ P1: Read the frame metadata
+### V-03 🔨 P1: Read the frame metadata
 As a developer, I want the 100-byte header decoded, so that I know which laser pattern each frame shows.
-- [ ] Timestamp (`+0x14`) and direction (`+0x12`) match real frames.
-- [ ] The meaning of each direction value (0, 1, 2, 4, 15) is documented for each mode.
+- [x] Timestamp (`+0x14`) and direction (`+0x12`) match real frames: direction alternates 1, 0, 1, 0 and the clock always rises. Its unit is not confirmed.
+- [ ] The meaning of each direction value (0, 1, 2, 4, 15) is documented for each mode. Start-up state: 0 and 1 are the two diagonal directions of the cross pattern.
 
-### V-04 ⬜ P1: Save a test image
+### V-04 🔨 P1: Save a test image
 As a developer, I want left and right images as PNG files, so that I can check them by eye.
-- [ ] One command saves a pair, plus its metadata.
+- [ ] One command saves a pair, plus its metadata (`scanner grab`). Images checked on real frames; the metadata file is new and untested.
 
 ### V-05 ⬜ P2: Automatic exposure
 As a user, I want laser brightness to adjust itself, so that lines are neither too dark nor saturated.
@@ -158,16 +167,17 @@ As a user, I want laser brightness to adjust itself, so that lines are neither t
 
 ## Epic 4: Recording and replay
 
-### P-01 ⬜ P1: Record a session
+### P-01 🔨 P1: Record a session
 As a developer, I want to save raw frames, so that I can develop without the scanner.
-- [ ] Saves frames, metadata, settings and calibration together.
-- [ ] Shows disk use. Raw video is about 20 GB per minute, so recording stops safely before the disk is full.
-- [ ] Default folder is outside OneDrive.
+- [ ] Saves frames, metadata, settings and calibration together (`scanner record`; not yet run on the scanner).
+- [ ] Shows disk use. Raw video is about 20 GB per minute, so recording stops safely before the disk is full (10 GB always stays free).
+- [x] Default folder is outside OneDrive, and OneDrive folders are refused.
 
-### P-02 ⬜ P1: Replay a session
+### P-02 🔨 P1: Replay a session
 As a developer, I want a recording to behave like a live scanner, so that the same code handles both.
-- [ ] Capture and replay share one interface.
-- [ ] Replay runs at real speed, at full speed or frame by frame.
+- [x] Capture and replay share one interface (`FrameSource`).
+- [x] Replay runs at real speed, at full speed or frame by frame.
+- [ ] A real recording replays without the scanner.
 
 ### P-03 ⬜ P1: Reference recordings
 As a developer, I want a small set of standard recordings, so that I can detect when a change makes results worse.

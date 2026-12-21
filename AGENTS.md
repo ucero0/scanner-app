@@ -41,8 +41,9 @@ The HID command channel runs commands with **full rights on the scanner**. A mis
 
 - **Never** send firmware, recovery, network, region-code or file-write commands.
 - **Never** add a function that sends free-form shell text. Only approved registers with checked values (story D-03).
-- The approved settings and limits are in `crates/device/src/settings.rs`. **Don't add a register or widen a limit without evidence and the user's OK.** Sending settings (D-04) is not built yet; reading approved files is fine.
+- The approved settings and limits are in `crates/device/src/settings.rs`. **Don't add a register or widen a limit without evidence and the user's OK.** `LaserMode` in `laser.rs` sends them, but it has not run on the real scanner yet; reading approved files is fine.
 - Send one register per command, about 150 ms apart. Always set `0x910` and `0x911` together.
+- **Opening the stereo camera turns on the laser**, even if no command is sent. Never add `--allow-laser` without the user's OK for that test.
 - Ask the user before the first run of anything that changes a setting or turns on the laser.
 - Close Revo Scan first: only one program can use the scanner.
 
@@ -56,6 +57,33 @@ The HID command channel runs commands with **full rights on the scanner**. A mis
 - **Keep recordings out of OneDrive and Git**, apart from short test extracts. Raw video is about 20 GB per minute.
 - **Protect private data.** Don't publish the scanner's serial number, calibration or logs.
 
+## Clean code
+
+- **Names say what things are.** Use full words and include units where they matter (`baseline_mm`).
+- **One job per function and module.** Split a function when its parts need separate explanations.
+- **Keep it simple.** Build what the current story needs. No unused options, layers or "for later" code.
+- **Don't repeat knowledge.** A limit, layout or constant lives in one place. Two similar lines are fine.
+- **Make wrong states impossible.** Prefer enums and checked types, like `RegisterWrite`, over loose numbers, text and flags.
+- **Handle every error.** Return a typed error that tells the user what to do. No `unwrap` outside tests; never ignore an error silently.
+- **Separate logic from hardware.** Keep USB, files and time at the edges, so the logic can be tested without a scanner.
+- **Comments explain why**, not what. Link the story or reference section for scanner facts.
+- **Leave no dead code**, commented-out code or debug prints. Match the style around you.
+- **Keep `unsafe` in as few files as possible**, each use with a `SAFETY` comment saying why it is sound.
+
+## Proving code correct
+
+Use the strongest check that is worth its cost:
+
+| Check | Use it for |
+|---|---|
+| Types and strict lints | Everything |
+| Unit tests | Every behaviour, including failures. A fixed bug gets a test that failed before the fix |
+| Exhaustive tests | Small input ranges, such as all 65,536 registers (already done) |
+| Random tests (`proptest`) | Parsers, file formats and geometry with many possible inputs |
+| Formal verification (Kani) | Small safety-critical logic: setting limits, USB messages, frame headers |
+
+**Formal verification is planned, not in use yet** (story S-04). Never describe code as proven or verified unless its proof ran and passed. A proof covers only the property it states, within its limits. It says nothing about the real scanner, so hardware tests are still needed. Don't try to prove the whole app, the interface or calls into Windows.
+
 ## Commands
 
 | Task | Command |
@@ -64,3 +92,6 @@ The HID command channel runs commands with **full rights on the scanner**. A mis
 | Read-only scanner tests | `cargo test -p device --test hardware -- --ignored --test-threads=1` |
 | Find the scanner | `cargo run -p cli -- info` |
 | Read the calibration | `cargo run -p cli -- calibration` |
+| List video formats (laser stays off) | `cargo run -p cli -- formats` |
+| Measure, save images or record (**laser on**) | `cargo run --release -p cli -- speed`, `grab` or `record`, with `--allow-laser` |
+| Play a recording | `cargo run --release -p cli -- replay <folder>` |

@@ -2,8 +2,7 @@
 //!
 //! Every register write goes through [`RegisterWrite::new`], which checks the
 //! table below. Limits stay within what Revo Scan itself sent to a MetroY Ultra
-//! (`sdk.log`, November and December 2026). Nothing here can be sent yet: that
-//! is story D-04.
+//! (`sdk.log`, November and December 2026). [`crate::LaserMode`] sends them.
 
 use std::fmt;
 

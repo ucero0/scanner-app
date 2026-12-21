@@ -1,0 +1,193 @@
+//! Turns laser mode on and off (stories D-04 and D-05).
+//!
+//! The order of commands comes from Revo Scan's log. The scanner sends no
+//! reply to them, so only the video shows whether they worked.
+//!
+//! Opening the stereo camera also lights the laser by itself, even without
+//! these commands (seen on 2026-12-21).
+
+use std::thread;
+use std::time::Duration;
+
+use thiserror::Error;
+
+use crate::protocol::register_command;
+use crate::reader::{Link, ReadError};
+use crate::{LaserPattern, RegisterWrite, Scanner, Setting, SettingError};
+
+/// Revo Scan leaves about this much time between commands.
+const PAUSE: Duration = Duration::from_millis(150);
+
+#[derive(Debug, Error)]
+pub enum CommandError {
+    #[error(transparent)]
+    Setting(#[from] SettingError),
+    #[error(transparent)]
+    Link(#[from] ReadError),
+}
+
+/// Laser mode with one pattern. Dropping it turns the laser off.
+pub struct LaserMode(Guard<Scanner>);
+
+impl LaserMode {
+    /// Turns the laser on. Start the stereo video first, as Revo Scan does.
+    pub fn start(scanner: Scanner, pattern: LaserPattern) -> Result<Self, CommandError> {
+        Guard::start(scanner, pattern, PAUSE).map(Self)
+    }
+
+    /// Every command sent so far, to keep with a recording.
+    pub fn sent(&self) -> &[RegisterWrite] {
+        &self.0.sent
+    }
+}
+
+struct Guard<L: Link> {
+    link: L,
+    pause: Duration,
+    sent: Vec<RegisterWrite>,
+}
+
+impl<L: Link> Guard<L> {
+    fn start(link: L, pattern: LaserPattern, pause: Duration) -> Result<Self, CommandError> {
+        // The guard exists before the first command, so a failure halfway
+        // still turns the laser off.
+        let mut guard = Self {
+            link,
+            pause,
+            sent: Vec::new(),
+        };
+        for setting in on_sequence(pattern) {
+            guard.apply(setting)?;
+        }
+        Ok(guard)
+    }
+
+    fn apply(&mut self, setting: Setting) -> Result<(), CommandError> {
+        for write in setting.writes()? {
+            tracing::info!(%write, "sending setting");
+            self.link.write(&register_command(&write))?;
+            self.sent.push(write);
+            thread::sleep(self.pause);
+        }
+        Ok(())
+    }
+}
+
+impl<L: Link> Drop for Guard<L> {
+    fn drop(&mut self) {
+        // Each command is tried even if the one before it failed.
+        for setting in OFF_SEQUENCE {
+            if let Err(error) = self.apply(setting) {
+                tracing::error!(%error, ?setting, "could not turn the laser off");
+            }
+        }
+    }
+}
+
+fn on_sequence(pattern: LaserPattern) -> [Setting; 14] {
+    [
+        Setting::DepthRange {
+            near: 200,
+            far: 600,
+        },
+        Setting::Pattern(pattern),
+        Setting::SwitchB01(false),
+        Setting::Projector(false),
+        Setting::ReturnScan(false),
+        Setting::Gain(0x10),
+        Setting::LevelB07(42),
+        Setting::SwitchB01(true),
+        Setting::LaserPower(true),
+        Setting::Timing {
+            frame_time: 7_000,
+            exposure: 200,
+        },
+        Setting::LaserBrightness(255),
+        Setting::LevelB08(218),
+        Setting::LevelB07(42),
+        Setting::LaserPower(true),
+    ]
+}
+
+const OFF_SEQUENCE: [Setting; 3] = [
+    Setting::LaserPower(false),
+    Setting::SwitchB01(false),
+    Setting::Projector(false),
+];
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use super::*;
+
+    const ON: &str = "0x707 200 600|0x3001 7|0xb01 0|0xb05 0|0x488 0|0x903 16|0xb07 42|0xb01 1|\
+                      0xb04 1|0x910 7000|0x911 200|0x48d 255|0xb08 218|0xb07 42|0xb04 1";
+    const OFF: &str = "0xb04 0|0xb01 0|0xb05 0";
+
+    /// Records commands, and fails the one at position `fail_at`.
+    struct FakeLink {
+        commands: Rc<RefCell<Vec<String>>>,
+        fail_at: Option<usize>,
+    }
+
+    impl Link for FakeLink {
+        fn write(&self, data: &[u8]) -> Result<(), ReadError> {
+            let mut commands = self.commands.borrow_mut();
+            let text = String::from_utf8(data[45..data.len() - 1].to_vec()).unwrap();
+            let text = text.strip_prefix("echo s ").unwrap();
+            commands.push(text.strip_suffix(" > /dev/rk_preisp").unwrap().to_owned());
+            if self.fail_at == Some(commands.len() - 1) {
+                return Err(ReadError::Usb("test".into()));
+            }
+            Ok(())
+        }
+
+        fn read(&self, _: &mut [u8], _: Duration) -> Result<usize, ReadError> {
+            panic!("setting commands have no reply");
+        }
+    }
+
+    fn run(pattern: LaserPattern, fail_at: Option<usize>) -> (bool, String) {
+        let commands = Rc::new(RefCell::new(Vec::new()));
+        let link = FakeLink {
+            commands: commands.clone(),
+            fail_at,
+        };
+        let started = Guard::start(link, pattern, Duration::ZERO).is_ok();
+        let text = commands.borrow().join("|");
+        (started, text)
+    }
+
+    #[test]
+    fn follows_the_logged_order_and_turns_off_at_the_end() {
+        let (started, commands) = run(LaserPattern::Cross, None);
+        assert!(started);
+        assert_eq!(commands, format!("{ON}|{OFF}"));
+    }
+
+    #[test]
+    fn single_line_changes_only_the_pattern() {
+        let (_, commands) = run(LaserPattern::Single, None);
+        let expected = ON.replace("0x3001 7", "0x3001 9");
+        assert_eq!(commands, format!("{expected}|{OFF}"));
+    }
+
+    #[test]
+    fn a_failure_at_any_point_still_turns_the_laser_off() {
+        for fail_at in 0..15 {
+            let (started, commands) = run(LaserPattern::Cross, Some(fail_at));
+            assert!(!started);
+            assert!(commands.ends_with(OFF), "failed at {fail_at}: {commands}");
+            assert_eq!(commands.split('|').count(), fail_at + 1 + 3);
+        }
+    }
+
+    #[test]
+    fn a_failed_off_command_does_not_stop_the_others() {
+        let (started, commands) = run(LaserPattern::Cross, Some(15));
+        assert!(started);
+        assert!(commands.ends_with(OFF));
+    }
+}

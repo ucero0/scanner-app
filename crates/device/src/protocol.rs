@@ -1,10 +1,14 @@
-//! Byte layout of the HID file-read messages (reference section 17.1, and the
-//! SDK's `hidReadFile` / `hidReadHead`).
+//! Byte layout of the HID messages (reference section 17.1, and the SDK's
+//! `hidReadFile`, `hidReadHead` and `hidExecuteCommand`).
+
+use crate::RegisterWrite;
 
 pub(crate) const REPORT_SIZE: usize = 1024;
 pub(crate) const HEADER_SIZE: usize = 44;
 const MAGIC: [u8; 4] = [0x5A; 4];
 const READ_FILE: [u8; 2] = [0x00, 0x05];
+/// Runs a command without a reply, as the SDK does on this scanner.
+const RUN_COMMAND: [u8; 4] = [0x01, 0x01, 0x00, 0x10];
 const PATH_FIELD: usize = 256;
 const LENGTH_OFFSET: usize = 40;
 
@@ -31,6 +35,20 @@ pub(crate) fn read_request(file: crate::ReadableFile) -> Vec<u8> {
     out
 }
 
+/// Builds the command for one approved register write, including the leading
+/// HID report ID (0). The scanner runs it in a shell with full rights, so the
+/// text must never come from anywhere but a [`RegisterWrite`].
+pub(crate) fn register_command(write: &RegisterWrite) -> Vec<u8> {
+    let text = format!("echo s {write} > /dev/rk_preisp\0");
+    let mut out = vec![0; 1 + HEADER_SIZE];
+    let message = &mut out[1..];
+    message[..4].copy_from_slice(&MAGIC);
+    message[4..8].copy_from_slice(&RUN_COMMAND);
+    message[LENGTH_OFFSET..HEADER_SIZE].copy_from_slice(&(text.len() as u32).to_le_bytes());
+    out.extend(text.as_bytes());
+    out
+}
+
 /// Reads a reply header. `None` means the report answers something else.
 pub(crate) fn parse_reply(report: &[u8]) -> Option<Reply> {
     if report.len() < HEADER_SIZE || report[..4] != MAGIC || report[4..6] != READ_FILE {
@@ -49,7 +67,7 @@ pub(crate) fn parse_reply(report: &[u8]) -> Option<Reply> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ReadableFile;
+    use crate::{LaserPattern, ReadableFile, Setting};
 
     #[test]
     fn request_matches_the_layout_used_by_the_sdk() {
@@ -60,6 +78,19 @@ mod tests {
         assert_eq!(request[41..45], [0x00, 0x01, 0x00, 0x00]);
         assert_eq!(&request[45..74], b"/data/camparam/camparam.yaml\0");
         assert!(request[74..].iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn register_command_matches_the_layout_used_by_the_sdk() {
+        let writes = Setting::Pattern(LaserPattern::Cross).writes().unwrap();
+        let command = register_command(&writes[0]);
+        let text = b"echo s 0x3001 7 > /dev/rk_preisp\0";
+        assert_eq!(command.len(), 45 + text.len());
+        assert_eq!(command[0], 0, "report ID");
+        assert_eq!(command[1..9], [0x5A, 0x5A, 0x5A, 0x5A, 1, 1, 0, 0x10]);
+        assert!(command[9..41].iter().all(|&b| b == 0));
+        assert_eq!(command[41..45], (text.len() as u32).to_le_bytes());
+        assert_eq!(&command[45..], text);
     }
 
     #[test]

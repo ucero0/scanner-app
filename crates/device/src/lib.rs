@@ -5,14 +5,20 @@
 //! ([`Setting`]). It must never accept free-form paths or shell text.
 
 mod conflict;
+mod laser;
 mod protocol;
 mod reader;
 mod scanner;
 mod settings;
+mod stereo_frame;
+mod video;
 
+pub use laser::{CommandError, LaserMode};
 pub use reader::ReadError;
 pub use scanner::{ConnectError, Scanner, ScannerInfo, find_scanners};
 pub use settings::{LaserPattern, RegisterWrite, Setting, SettingError};
+pub use stereo_frame::{FrameSizeError, STEREO_HEIGHT, STEREO_WIDTH, StereoFrame};
+pub use video::{RawFrame, VideoCamera, VideoError, VideoFormat, VideoStream, video_formats};
 
 /// The only files on the scanner that this app may read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

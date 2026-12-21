@@ -9,6 +9,10 @@ use clap::{Parser, Subcommand};
 use device::{ConnectError, ReadableFile, Scanner, find_scanners};
 use tracing_subscriber::EnvFilter;
 
+mod video;
+
+use video::CameraArgs;
+
 #[derive(Parser)]
 #[command(name = "scanner", about = "Tools for the MetroY Ultra", version)]
 struct Args {
@@ -29,6 +33,45 @@ enum Command {
         #[arg(long, value_name = "FOLDER")]
         save: Option<PathBuf>,
     },
+    /// List the video formats of both cameras, without starting video
+    Formats,
+    /// Save stereo image pairs as PNG files
+    Grab {
+        /// Folder for the images. Keep them out of Git
+        folder: PathBuf,
+        /// Number of pairs to save
+        #[arg(long, default_value_t = 4)]
+        count: u32,
+        /// Save only every n-th frame
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
+        every: u32,
+        #[command(flatten)]
+        camera: CameraArgs,
+    },
+    /// Measure how fast stereo frames arrive and whether any are lost
+    Speed {
+        #[arg(long, default_value_t = 10)]
+        seconds: u64,
+        #[command(flatten)]
+        camera: CameraArgs,
+    },
+    /// Record raw frames with the settings and calibration
+    Record {
+        /// Folder for the recording [default: a new one in recordings]
+        #[arg(long)]
+        folder: Option<PathBuf>,
+        #[arg(long, default_value_t = 10)]
+        seconds: u64,
+        #[command(flatten)]
+        camera: CameraArgs,
+    },
+    /// Play a recording and check it, without a scanner
+    Replay {
+        folder: PathBuf,
+        /// Keep the original timing instead of going as fast as possible
+        #[arg(long)]
+        real_time: bool,
+    },
 }
 
 fn main() -> Result<()> {
@@ -38,6 +81,20 @@ fn main() -> Result<()> {
         .init();
     match Args::parse().command {
         Command::Info => info(),
+        Command::Formats => video::formats(),
+        Command::Grab {
+            folder,
+            count,
+            every,
+            camera,
+        } => video::grab(&folder, count, every, &camera),
+        Command::Speed { seconds, camera } => video::speed(seconds, &camera),
+        Command::Record {
+            folder,
+            seconds,
+            camera,
+        } => video::record(folder, seconds, &camera),
+        Command::Replay { folder, real_time } => video::replay(&folder, real_time),
         Command::Calibration { compare, save } => {
             read_calibration(compare.as_deref(), save.as_deref())
         }

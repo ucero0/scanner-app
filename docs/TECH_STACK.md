@@ -1,6 +1,6 @@
 # Technology stack
 
-Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Versions are the latest stable releases on crates.io that day. Built and tested so far: the `device` commands, `calibration` and `cli` parts needed for M1. The rest is still a plan.
+Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Versions are the latest stable releases on crates.io that day. Built and tested so far: the `device` commands, `calibration` and `cli` parts needed for M1, plus video capture and `recording` for M2 (laser commands and recording are not yet tried on the scanner). The rest is still a plan.
 
 ## Decisions
 
@@ -79,6 +79,7 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Versions ar
 | Command-line tools | `clap` | 4.6.10 |
 | Comparing decimals in tests | `approx` | 0.7.0 |
 | Randomised tests | `proptest` | 1.12.0 |
+| Formal verification of safety-critical parts (planned, S-04) | `kani-verifier`, in Ubuntu under WSL | 0.68.0 |
 | Speed measurement | `criterion` | 0.8.2 |
 
 ## What we write ourselves

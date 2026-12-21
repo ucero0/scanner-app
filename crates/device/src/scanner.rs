@@ -78,20 +78,18 @@ impl Scanner {
 
     /// Reads one approved file. This changes nothing on the scanner.
     pub fn read_file(&self, file: ReadableFile) -> Result<Vec<u8>, ReadError> {
-        read_file(&HidLink(&self.device), file, READ_TIMEOUT)
+        read_file(self, file, READ_TIMEOUT)
     }
 }
 
-struct HidLink<'a>(&'a HidDevice);
-
-impl Link for HidLink<'_> {
+impl Link for Scanner {
     fn write(&self, data: &[u8]) -> Result<(), ReadError> {
-        self.0.write(data).map(drop).map_err(usb)
+        self.device.write(data).map(drop).map_err(usb)
     }
 
     fn read(&self, buffer: &mut [u8], timeout: Duration) -> Result<usize, ReadError> {
         let ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
-        self.0.read_timeout(buffer, ms).map_err(usb)
+        self.device.read_timeout(buffer, ms).map_err(usb)
     }
 }
 

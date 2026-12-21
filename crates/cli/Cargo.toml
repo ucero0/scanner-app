@@ -12,7 +12,10 @@ workspace = true
 anyhow.workspace = true
 calibration.workspace = true
 clap.workspace = true
+ctrlc.workspace = true
 device.workspace = true
+image.workspace = true
+recording.workspace = true
 tracing-subscriber.workspace = true
 
 [[bin]]
