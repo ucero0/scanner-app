@@ -188,24 +188,32 @@ fn dots(pixels: &[u8], kind: DotKind) -> Result<Vec<Dot>> {
     Ok(find_dots(image, kind))
 }
 
+/// Dots with several possible partners, in either image, are left out.
 fn match_dots(left: &[Dot], right: &[Dot], rectifier: &Rectifier) -> Matches {
+    let left: Vec<_> = left.iter().map(|d| rectifier.left(d.center)).collect();
     let right: Vec<_> = right.iter().map(|d| rectifier.right(d.center)).collect();
+    let mut pairs = Vec::new();
+    for (l, on_left) in left.iter().enumerate() {
+        for (r, on_right) in right.iter().enumerate() {
+            let depth = rectifier.depth(on_left.x, on_right.x);
+            if (on_right.y - on_left.y).abs() <= ROW_TOLERANCE
+                && depth.is_some_and(|d| BOARD_DEPTH.contains(&d))
+            {
+                pairs.push((l, r));
+            }
+        }
+    }
+    let is_unique =
+        |&&(l, r): &&(usize, usize)| pairs.iter().filter(|p| p.0 == l || p.1 == r).count() == 1;
     let mut matches = Matches {
         points: Vec::new(),
         row_errors: Vec::new(),
     };
-    for left in left.iter().map(|d| rectifier.left(d.center)) {
-        let mut partners = right.iter().filter(|r| {
-            let depth = rectifier.depth(left.x, r.x);
-            (r.y - left.y).abs() <= ROW_TOLERANCE && depth.is_some_and(|d| BOARD_DEPTH.contains(&d))
-        });
-        // With several possible partners, none can be trusted.
-        if let (Some(partner), None) = (partners.next(), partners.next()) {
-            matches
-                .points
-                .extend(rectifier.triangulate(left, partner.x));
-            matches.row_errors.push(partner.y - left.y);
-        }
+    for &(l, r) in pairs.iter().filter(is_unique) {
+        matches
+            .points
+            .extend(rectifier.triangulate(left[l], right[r].x));
+        matches.row_errors.push(right[r].y - left[l].y);
     }
     matches
 }
@@ -231,4 +239,35 @@ fn mean(values: &[f64]) -> f64 {
 
 fn root_mean_square(values: &[f64]) -> f64 {
     (values.iter().map(|v| v * v).sum::<f64>() / values.len() as f64).sqrt()
+}
+
+#[cfg(test)]
+mod tests {
+    use nalgebra::{Point2, Vector2};
+
+    use super::*;
+
+    fn dot(x: f64, y: f64) -> Dot {
+        Dot {
+            center: Point2::new(x, y),
+            radii: [Vector2::x() * 5.0, Vector2::y() * 5.0],
+        }
+    }
+
+    #[test]
+    fn dots_with_several_possible_partners_are_dropped() {
+        let text = include_bytes!("../../calibration/testdata/example-camparam.yaml");
+        let rectifier = load_rectifier(text).unwrap();
+        let count = |left: &[f64], right: &[f64]| {
+            // This example's right camera sees the same dots 5 rows lower.
+            let left: Vec<_> = left.iter().map(|&x| dot(x, 600.0)).collect();
+            let right: Vec<_> = right.iter().map(|&x| dot(x, 605.0)).collect();
+            let matches = match_dots(&left, &right, &rectifier);
+            assert_eq!(matches.points.len(), matches.row_errors.len());
+            matches.points.len()
+        };
+        assert_eq!(count(&[800.0], &[700.0]), 1);
+        assert_eq!(count(&[800.0], &[700.0, 730.0]), 0);
+        assert_eq!(count(&[800.0, 830.0], &[700.0]), 0);
+    }
 }

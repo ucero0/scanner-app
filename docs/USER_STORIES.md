@@ -242,7 +242,7 @@ As a user, I want reflections and background light ignored, so that my scan has 
 ### L-03 ✅ P1: Match left and right
 As a developer, I want each left point paired with its right point.
 - [x] Matches along the rectified row, within the working depth range.
-- [x] Ambiguous matches are dropped, not guessed, unless the laser sheet leaves only one.
+- [x] Ambiguous matches are dropped, not guessed, unless the laser sheet leaves only one. This covers extra lines in either image: until a fix on 2026-12-21, a reflection seen only by the left camera gave false points.
 
 ### L-04 ✅ P1: Create a 3D profile
 As a user, I want each frame to give a line of 3D points.

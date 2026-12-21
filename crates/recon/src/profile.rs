@@ -33,45 +33,80 @@ impl Default for ProfileSettings {
 pub struct Profile {
     /// In millimetres, seen from the left camera.
     pub points: Vec<Point3<f64>>,
-    /// Left points that fitted more than one right line, so were dropped.
+    /// Left points dropped because they or their partner fitted several lines.
     pub ambiguous: usize,
     /// Left points without a partner in range.
     pub unmatched: usize,
 }
 
+/// Matches points on the same row. A match counts only when neither point has
+/// another possible partner, because a reflection may show in just one image.
 pub fn build_profile(
     left: &[Stroke],
     right: &[Stroke],
     rectifier: &Rectifier,
     settings: &ProfileSettings,
 ) -> Profile {
-    let right: Vec<Vec<Point2<f64>>> = right
-        .iter()
-        .map(|s| rectify(s, |p| rectifier.right(p)))
-        .collect();
+    let rectify_all = |strokes: &[Stroke], map: &dyn Fn(Point2<f64>) -> Point2<f64>| {
+        strokes.iter().map(|s| rectify(s, map)).collect::<Vec<_>>()
+    };
+    let left = rectify_all(left, &|p| rectifier.left(p));
+    let right = rectify_all(right, &|p| rectifier.right(p));
+
     let mut profile = Profile::default();
-    for point in left.iter().flat_map(|s| rectify(s, |p| rectifier.left(p))) {
-        let mut matches = right.iter().filter_map(|stroke| {
-            let x = x_at_row(stroke, point.y)?;
-            let depth = rectifier.depth(point.x, x)?;
-            if !(settings.near..=settings.far).contains(&depth) {
-                return None;
+    for (index, stroke) in left.iter().enumerate() {
+        for &point in stroke {
+            let mut matches = right.iter().filter_map(|other| {
+                let right_x = x_at_row(other, point.y)?;
+                let found = locate(point, right_x, rectifier, settings)?;
+                Some((right_x, found))
+            });
+            let (right_x, found) = match (matches.next(), matches.next()) {
+                (Some(only), None) => only,
+                (Some(_), Some(_)) => {
+                    profile.ambiguous += 1;
+                    continue;
+                }
+                (None, _) => {
+                    profile.unmatched += 1;
+                    continue;
+                }
+            };
+            let has_rival = left.iter().enumerate().any(|(other, stroke)| {
+                other != index
+                    && x_at_row(stroke, point.y).is_some_and(|x| {
+                        locate(Point2::new(x, point.y), right_x, rectifier, settings).is_some()
+                    })
+            });
+            if has_rival {
+                profile.ambiguous += 1;
+            } else {
+                profile.points.push(found);
             }
-            let found = rectifier.triangulate(point, x)?;
-            let on_sheet = |s: &PlaneFit| s.distance(&found) <= SHEET_TOLERANCE;
-            settings
-                .sheet
-                .as_ref()
-                .is_none_or(on_sheet)
-                .then_some(found)
-        });
-        match (matches.next(), matches.next()) {
-            (Some(found), None) => profile.points.push(found),
-            (Some(_), Some(_)) => profile.ambiguous += 1,
-            (None, _) => profile.unmatched += 1,
         }
     }
     profile
+}
+
+/// The 3D point of a possible match. `None` when it is out of range or away
+/// from the laser sheet.
+fn locate(
+    left: Point2<f64>,
+    right_x: f64,
+    rectifier: &Rectifier,
+    settings: &ProfileSettings,
+) -> Option<Point3<f64>> {
+    let depth = rectifier.depth(left.x, right_x)?;
+    if !(settings.near..=settings.far).contains(&depth) {
+        return None;
+    }
+    let found = rectifier.triangulate(left, right_x)?;
+    let on_sheet = |s: &PlaneFit| s.distance(&found) <= SHEET_TOLERANCE;
+    settings
+        .sheet
+        .as_ref()
+        .is_none_or(on_sheet)
+        .then_some(found)
 }
 
 fn rectify(stroke: &Stroke, map: impl Fn(Point2<f64>) -> Point2<f64>) -> Vec<Point2<f64>> {
@@ -135,6 +170,30 @@ mod tests {
         assert_eq!(decided.points, clear.points);
         let wrong = build_profile(&left, &[reflection], &rectifier, &settings);
         assert!(wrong.points.is_empty());
+    }
+
+    #[test]
+    fn drops_left_lines_that_share_a_right_line() {
+        let text = include_str!("../../calibration/testdata/example-camparam.yaml");
+        let calibration = StereoCalibration::from_yaml(text).unwrap();
+        let rectifier = Rectifier::new(&calibration).unwrap();
+        let mut settings = ProfileSettings {
+            near: 1.0,
+            far: 1e6,
+            sheet: None,
+        };
+        let (real, reflection) = (vertical(800.0), vertical(830.0));
+        let right = [vertical(700.0)];
+        let clear = build_profile(std::slice::from_ref(&real), &right, &rectifier, &settings);
+
+        let left = [real, reflection];
+        let unclear = build_profile(&left, &right, &rectifier, &settings);
+        assert!(unclear.ambiguous > 160, "{}", unclear.ambiguous);
+        assert!(unclear.points.len() < 20, "{}", unclear.points.len());
+
+        settings.sheet = PlaneFit::new(&clear.points);
+        let decided = build_profile(&left, &right, &rectifier, &settings);
+        assert_eq!(decided.points, clear.points);
     }
 
     #[test]
