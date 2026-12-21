@@ -4,13 +4,15 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use device::{ReadableFile, StereoFrame};
-use nalgebra::Isometry3;
+use calibration::Rectifier;
+use device::{RawFrame, ReadableFile, StereoFrame};
+use nalgebra::{Isometry3, Point3};
 use recon::DotKind;
-use recording::{FrameSource, Pace, SessionReader};
+use recording::{Pace, SessionReader};
 use tracking::{MarkerMap, MarkerSettings, locate_markers};
 
 use crate::dots::{dots, root_mean_square};
+use crate::frames::process_all;
 use crate::points::load_rectifier;
 
 /// Turns are added up in steps of at least this many degrees. Adding every
@@ -21,6 +23,18 @@ const TURN_STEP: f64 = 2.0;
 const TABLE_HEADER: &str = "frame,time,marker,seen_x,seen_y,seen_z,map_x,map_y,map_z\n";
 /// Turn between two progress lines, in degrees.
 const REPORT_EVERY: f64 = 30.0;
+
+/// Positions of the markers in one frame.
+fn see_markers(
+    frame: &StereoFrame,
+    rectifier: &Rectifier,
+    settings: &MarkerSettings,
+) -> Result<Vec<Point3<f64>>> {
+    let left = dots(frame.left(), DotKind::Bright)?;
+    let right = dots(frame.right(), DotKind::Bright)?;
+    let markers = locate_markers(&left, &right, rectifier, settings);
+    Ok(markers.iter().map(|m| m.position).collect())
+}
 
 pub fn follow(folder: &Path, settings: &MarkerSettings, save: Option<&Path>) -> Result<()> {
     let mut table = String::from(TABLE_HEADER);
@@ -35,14 +49,13 @@ pub fn follow(folder: &Path, settings: &MarkerSettings, save: Option<&Path>) -> 
     let (mut frames, mut lost) = (0, 0);
     let (mut turned, mut reported) = (0.0, 0.0);
     let (mut errors, mut finding, mut tracking) = (Vec::new(), Duration::ZERO, Duration::ZERO);
-    while let Some(raw) = reader.next_frame(Duration::ZERO)? {
-        let frame = StereoFrame::new(&raw)?;
+    let look = |raw: &RawFrame| {
         let start = Instant::now();
-        let left = dots(frame.left(), DotKind::Bright)?;
-        let right = dots(frame.right(), DotKind::Bright)?;
-        let markers = locate_markers(&left, &right, &rectifier, settings);
-        let points: Vec<_> = markers.iter().map(|m| m.position).collect();
-        finding += start.elapsed();
+        let points = see_markers(&StereoFrame::new(raw)?, &rectifier, settings)?;
+        Ok((raw.time.as_secs_f64(), points, start.elapsed()))
+    };
+    process_all(&mut reader, look, |(time, points, elapsed)| {
+        finding += elapsed;
         frames += 1;
         if map.is_none() {
             map = MarkerMap::start(&points);
@@ -52,7 +65,7 @@ pub fn follow(folder: &Path, settings: &MarkerSettings, save: Option<&Path>) -> 
         tracking += start.elapsed();
         let Some(pose) = pose else {
             lost += 1;
-            continue;
+            return Ok(());
         };
         last = pose.motion;
         farthest = farthest.max(last.translation.vector.norm());
@@ -68,7 +81,7 @@ pub fn follow(folder: &Path, settings: &MarkerSettings, save: Option<&Path>) -> 
                 table,
                 "{},{:.4},{marker},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4}",
                 frames - 1,
-                raw.time.as_secs_f64(),
+                time,
                 s.x,
                 s.y,
                 s.z,
@@ -79,12 +92,10 @@ pub fn follow(folder: &Path, settings: &MarkerSettings, save: Option<&Path>) -> 
         }
         if turned - reported >= REPORT_EVERY {
             reported = turned;
-            println!(
-                "{:6.2} s: turned {turned:.0} degrees",
-                raw.time.as_secs_f64()
-            );
+            println!("{time:6.2} s: turned {turned:.0} degrees");
         }
-    }
+        Ok(())
+    })?;
     let Some(map) = map.filter(|_| !errors.is_empty()) else {
         bail!("no recognisable markers of {} mm found", settings.diameter);
     };
@@ -106,7 +117,7 @@ pub fn follow(folder: &Path, settings: &MarkerSettings, save: Option<&Path>) -> 
     );
     let average = |time: Duration| time.as_secs_f64() * 1e3 / f64::from(frames);
     println!(
-        "Time per frame: {:.1} ms to find markers, {:.1} ms to track",
+        "Time per frame on one core: {:.1} ms to find markers, {:.1} ms to track",
         average(finding),
         average(tracking)
     );

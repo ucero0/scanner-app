@@ -100,4 +100,5 @@ Use the strongest check that is worth its cost:
 | Measure the calibration board's dot spacing | `cargo run --release -p cli -- dots <folder>` |
 | Measure the markers in a recording | `cargo run --release -p cli -- markers <folder>`, with `--diameter <mm>` if they are not 6 mm |
 | Follow a turntable or the scanner by its markers | `cargo run --release -p cli -- track <folder>` |
+| Join a turntable recording into one cloud | `cargo run --release -p cli -- scan <folder> --board <board images> --save scans/x.ply` |
 | Play a recording | `cargo run --release -p cli -- replay <folder>` |

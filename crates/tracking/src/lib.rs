@@ -2,8 +2,10 @@
 
 mod locate;
 mod map;
+mod plate;
 mod pose;
 
 pub use locate::{Marker, MarkerSettings, locate_markers};
 pub use map::MarkerMap;
+pub use plate::Plate;
 pub use pose::{Pose, find_pose};

@@ -27,10 +27,7 @@ pub fn from_recording(
     let file = reader.calibration_file(ReadableFile::StereoCalibration.file_name())?;
     let rectifier = load_rectifier(&file)?;
     if let Some(board) = board {
-        let profiles = board_profiles(board, &rectifier)?;
-        let points: Vec<_> = profiles.into_iter().flat_map(|p| p.points).collect();
-        let sheet = PlaneFit::new(&points).context("the board images gave no 3D points")?;
-        settings.sheet = Some(sheet);
+        settings.sheet = Some(laser_sheet(board, &rectifier)?);
     }
     let mut raw = None;
     for _ in 0..=frame {
@@ -82,6 +79,13 @@ pub fn from_board(folder: &Path, calibration: &Path, save: Option<&Path>) -> Res
     save_points(save, &all)
 }
 
+/// Where the laser shines, measured on the board images.
+pub fn laser_sheet(folder: &Path, rectifier: &Rectifier) -> Result<PlaneFit> {
+    let profiles = board_profiles(folder, rectifier)?;
+    let points: Vec<_> = profiles.into_iter().flat_map(|p| p.points).collect();
+    PlaneFit::new(&points).context("the board images gave no 3D points")
+}
+
 /// One profile per board position: LaserDataL0.bin with LaserDataR0.bin, etc.
 fn board_profiles(folder: &Path, rectifier: &Rectifier) -> Result<Vec<Profile>> {
     let path = |side, index| folder.join(format!("LaserData{side}{index}.bin"));
@@ -99,7 +103,7 @@ pub fn load_rectifier(file: &[u8]) -> Result<Rectifier> {
     Ok(Rectifier::new(&StereoCalibration::from_yaml(text)?)?)
 }
 
-fn process(
+pub fn process(
     left: &[u8],
     right: &[u8],
     rectifier: &Rectifier,
@@ -138,7 +142,7 @@ fn print_extent(points: &[Point3<f64>]) {
     }
 }
 
-fn print_error(label: &str, points: &[Point3<f64>], distance: impl Fn(&Point3<f64>) -> f64) {
+pub fn print_error(label: &str, points: &[Point3<f64>], distance: impl Fn(&Point3<f64>) -> f64) {
     let mut errors: Vec<f64> = points.iter().map(distance).collect();
     errors.sort_by(f64::total_cmp);
     let Some(largest) = errors.last() else {
@@ -152,7 +156,7 @@ fn print_error(label: &str, points: &[Point3<f64>], distance: impl Fn(&Point3<f6
     );
 }
 
-fn save_points(path: Option<&Path>, points: &[Point3<f64>]) -> Result<()> {
+pub fn save_points(path: Option<&Path>, points: &[Point3<f64>]) -> Result<()> {
     let Some(path) = path else {
         return Ok(());
     };

@@ -22,8 +22,32 @@ const FILL: std::ops::RangeInclusive<f64> = 0.9..=1.1;
 /// The spread of a single square pixel. Whole pixels hide it, so it must be
 /// added; soft edges blur the shape by it, so it must be taken away.
 const PIXEL_SPREAD: f64 = 1.0 / 12.0;
+/// Erases a bit more than the dot, to include its soft edge.
+const ERASE_SIZE: f64 = 1.3;
 /// Soft pixels around a dot that still belong to it.
 const MARGIN: usize = 3;
+
+/// Blackens dots, so that they are not taken for pieces of a laser line.
+pub fn erase_dots(pixels: &mut [u8], width: usize, dots: &[Dot]) {
+    for dot in dots {
+        let reach = dot.radii[0].norm() * ERASE_SIZE;
+        // Pixel rows and columns that the dot can touch.
+        let range = |center: f64| {
+            let first = (center - reach).max(0.0) as usize;
+            first..=(center + reach).max(0.0) as usize
+        };
+        for y in range(dot.center.y) {
+            for x in range(dot.center.x).filter(|&x| x < width) {
+                let offset = Point2::new(x as f64, y as f64) - dot.center;
+                let share = |radius: Vector2<f64>| offset.dot(&radius) / radius.norm_squared();
+                let is_inside = share(dot.radii[0]).hypot(share(dot.radii[1])) <= ERASE_SIZE;
+                if is_inside && let Some(pixel) = pixels.get_mut(y * width + x) {
+                    *pixel = 0;
+                }
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DotKind {
@@ -287,6 +311,26 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert!((found[0].center - Point2::new(100.3, 90.6)).norm() < 0.05);
         assert!(bright(true).is_empty());
+    }
+
+    #[test]
+    fn erases_a_dot_but_not_its_surroundings() {
+        let dark = draw(|x, y| ((x - 100.0) / 12.0).hypot((y - 90.0) / 7.0) < 1.0);
+        let mut pixels: Vec<u8> = dark.iter().map(|p| 150 - p).collect();
+        let found = find_dots(GrayImage::new(&pixels, SIZE).unwrap(), DotKind::Bright);
+        assert_eq!(found.len(), 1);
+        erase_dots(&mut pixels, SIZE, &found);
+        assert!(pixels.iter().all(|&p| p <= 10));
+        assert_eq!(pixels[90 * SIZE + 100], 0);
+        assert_eq!(pixels[90 * SIZE + 120], 10, "beside the long side");
+        assert_eq!(pixels[102 * SIZE + 100], 10, "below the short side");
+
+        // Dots at the edge of the image must not cause a panic.
+        let edge = Dot {
+            center: Point2::new(199.0, 199.0),
+            ..found[0]
+        };
+        erase_dots(&mut pixels, SIZE, &[edge]);
     }
 
     #[test]

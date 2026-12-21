@@ -12,7 +12,9 @@ use tracing_subscriber::EnvFilter;
 use tracking::MarkerSettings;
 
 mod dots;
+mod frames;
 mod points;
+mod scan;
 mod temperature;
 mod track;
 mod video;
@@ -122,6 +124,30 @@ enum Command {
         #[arg(long, default_value_t = 600.0)]
         far: f64,
     },
+    /// Join the laser lines of a whole recording into one cloud of 3D points
+    Scan {
+        folder: PathBuf,
+        /// Where to save the points, as a PLY file
+        #[arg(long, value_name = "FILE")]
+        save: PathBuf,
+        /// Folder with flat board images of the same single line. They show
+        /// where the laser shines, so reflections can be removed
+        #[arg(long, value_name = "FOLDER")]
+        board: Option<PathBuf>,
+        /// Lowest height over the plate to keep, in millimetres
+        #[arg(long, default_value_t = 1.0)]
+        above: f64,
+        /// Keep the plate and the background too
+        #[arg(long)]
+        keep_all: bool,
+        /// Diameter of the bright part of a marker in millimetres
+        #[arg(long, default_value_t = 6.0)]
+        diameter: f64,
+        #[arg(long, default_value_t = 150.0)]
+        near: f64,
+        #[arg(long, default_value_t = 600.0)]
+        far: f64,
+    },
     /// Follow the movement of a turntable or the scanner in a recording
     Track {
         folder: PathBuf,
@@ -202,6 +228,32 @@ fn main() -> Result<()> {
                 far,
             };
             dots::measure_markers(&folder, &settings)
+        }
+        Command::Scan {
+            folder,
+            save,
+            board,
+            above,
+            keep_all,
+            diameter,
+            near,
+            far,
+        } => {
+            let settings = scan::ScanSettings {
+                markers: MarkerSettings {
+                    diameter,
+                    near,
+                    far,
+                },
+                laser: ProfileSettings {
+                    near,
+                    far,
+                    sheet: None,
+                },
+                above,
+                keep_all,
+            };
+            scan::build_cloud(&folder, settings, board.as_deref(), &save)
         }
         Command::Track {
             folder,

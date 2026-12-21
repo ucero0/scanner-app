@@ -16,6 +16,7 @@ ctrlc.workspace = true
 device.workspace = true
 image.workspace = true
 nalgebra.workspace = true
+rayon.workspace = true
 recon.workspace = true
 recording.workspace = true
 tracking.workspace = true

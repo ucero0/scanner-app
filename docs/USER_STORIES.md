@@ -24,7 +24,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [5. Calibration](#epic-5-calibration) | C-01 to C-04 | C-01 to C-03 done |
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | L-01 to L-04 done; L-05, L-06 in progress |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | 🔒 partly |
-| [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-04 in progress |
+| [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-04, T-07 in progress |
 | [9. App interface](#epic-9-app-interface) | U-01 to U-08 | ⬜ |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | ⬜ |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | 🔒 partly |
@@ -317,10 +317,12 @@ As a user, I want the full scan optimised at the end, so that errors don't build
 - [ ] Find the cause of a smooth error that depends on where a marker is in view. On `recordings/m4-table-turn-01`, markers miss the averaged map by 0.046 mm; a simple correction by position would leave 0.022 mm. The likely cause is that the calibration has shifted slightly since it was made; the board test (L-05) can check this.
 - [ ] Drift is lower than before optimisation on reference recordings.
 
-### T-07 ⬜ P1: Scan on a turntable with markers
+### T-07 🔨 P1: Scan on a turntable with markers
 As a user, I want to place an object on a marked plate and turn it, so that I can scan all around with the scanner fixed.
 - [ ] Works with any turntable, turned by motor or by hand.
-- [ ] Points from the plate and background are removed.
+- [x] All frames are joined into one cloud (`scanner scan`). On `recordings/m4-table-turn-01`, 1,776 frames give 536,333 points in 28 s. The laser and the markers agree on the plate's height within 0.05 mm, and 95% of plate points are within 0.2 mm of flat.
+- [x] Points from the plate and background are removed. On the empty table, 13 of 536,333 points are left. Markers are erased before finding the laser line, because they were mistaken for pieces of it and gave 7,000 false points.
+- [ ] It works with an object on the plate.
 - [ ] After a full turn, the start and end line up; the gap is reported.
 
 ### T-08 ⬜ P2: Find the rotation axis
