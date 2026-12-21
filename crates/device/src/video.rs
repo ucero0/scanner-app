@@ -21,8 +21,9 @@ use windows::core::{GUID, PWSTR};
 use crate::conflict::running_revopoint_app;
 
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
-/// About a third of a second at full speed, or 120 MB.
-const QUEUE_FRAMES: usize = 32;
+/// Two seconds at full speed, or 680 MB when full. Pauses of the disk can last
+/// most of a second.
+const QUEUE_FRAMES: usize = 176;
 const STOP_PATIENCE: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Error)]

@@ -155,7 +155,7 @@ As a developer, I want raw frames from the depth camera, so that I can process t
 
 ### V-02 🔨 P1: Keep up with full speed
 As a user, I want no lost frames, so that my scan has no gaps.
-- [ ] Sustains about 88 frames/s (about 340 MB/s) for 60 seconds. Reached 88.5 frames/s (340 MB/s) while recording to disk for 10 seconds, with none lost by us; 60 seconds is still to test. The scanner takes about 108 frames/s and skips about 18% itself. Revo Scan receives 88 to 89 too.
+- [ ] Sustains about 88 frames/s (about 340 MB/s) for 60 seconds. Reached 88.5 frames/s (340 MB/s) while recording to disk for 10 seconds, with none lost by us; 60 seconds is still to test. In a 50-second recording we lost 44 frames during one pause of about a second, probably the disk. The buffer then grew from 0.36 to 2 seconds; that is still to be tested. The scanner takes about 108 frames/s and skips about 18% itself. Revo Scan receives 88 to 89 too.
 - [x] Dropped frames are counted and shown.
 - [x] Slow processing never blocks capture: a separate thread receives frames and drops them when the queue is full.
 
@@ -254,6 +254,7 @@ As a user, I want a known object measured correctly, so that we know the method 
   First try on 2026-12-21, a cardboard box about 19 cm away (`recordings/m3-box-01`): height 90.5 to 90.6 mm against 91.1 with calipers, width 119.5 to 120.2 mm against 120.8. **Not passed:** we read 0.5 to 1.3 mm too small. It could be the box's rounded edges or a real scale error of about 0.6%; this test can't tell. The box was also nearer than 200 mm, and its top was cut off in the left image, so sizes came from its edges in a one-off script.
 - [ ] Repeat with something that has no edges to judge: distances between the dots on the calibration board, measured by the user. We measure a spacing of 20.000 mm in every position (varies by 0.002). That only shows we agree with the calibration, which assumes a spacing, so the real board must be measured: 8 spaces should be 160.0 mm.
 - [ ] Same check with 50 markers the user put on the box (`scanner markers`): we measure 10.989 mm across and 11.013 mm down, so 98.90 mm over 9 spaces and 44.05 mm over 4. Waiting for the caliper measurements.
+- [ ] Same check with the aluminium profile in `recordings/m4-object-01`: we measure about 49.3 mm long, and 19.75 mm high from the markers, or about 19.87 mm from the plate. Waiting for the caliper measurements.
 - [ ] The accuracy target is agreed here, from real data.
 
 ### L-06 🔨 P1: Export raw points
@@ -322,7 +323,8 @@ As a user, I want to place an object on a marked plate and turn it, so that I ca
 - [ ] Works with any turntable, turned by motor or by hand.
 - [x] All frames are joined into one cloud (`scanner scan`). On `recordings/m4-table-turn-01`, 1,776 frames give 536,333 points in 28 s. The laser and the markers agree on the plate's height within 0.05 mm, and 95% of plate points are within 0.2 mm of flat.
 - [x] Points from the plate and background are removed. On the empty table, 13 of 536,333 points are left. Markers are erased before finding the laser line, because they were mistaken for pieces of it and gave 7,000 false points.
-- [ ] It works with an object on the plate.
+- [x] It works with an object on the plate. `recordings/m4-object-01` shows a piece of aluminium profile, scanned while the table turned and the scanner moved by hand: 203,848 points, 98% of frames tracked.
+- [ ] Views from different sides agree. In that recording, views from above agree on the top face within about 0.1 mm, but steep side views read the plate about 0.15 mm higher than views from above do. See the smooth error in T-06.
 - [ ] After a full turn, the start and end line up; the gap is reported.
 
 ### T-08 ⬜ P2: Find the rotation axis

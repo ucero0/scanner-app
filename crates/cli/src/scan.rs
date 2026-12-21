@@ -11,7 +11,7 @@ use tracking::{MarkerMap, MarkerSettings, Plate, find_pose, locate_markers};
 
 use crate::dots::dots;
 use crate::frames::process_all;
-use crate::points::{laser_sheet, load_rectifier, print_error, process, save_points};
+use crate::points::{laser_sheet, load_rectifier, print_error, process, save_cloud};
 
 /// Points this close to the plate, in millimetres, are taken as the plate.
 const PLATE_THICKNESS: f64 = 3.0;
@@ -76,8 +76,8 @@ pub fn build_cloud(
     let cloud = join(&views, &motions, &plate);
     let surface: Vec<_> = cloud
         .iter()
+        .map(|(p, _)| *p)
         .filter(|p| plate.covers(p) && p.z.abs() < PLATE_THICKNESS)
-        .copied()
         .collect();
     println!(
         "{} laser points, {} of them on the plate",
@@ -93,14 +93,14 @@ pub fn build_cloud(
     }
     let object: Vec<_> = cloud
         .into_iter()
-        .filter(|p| settings.keep_all || (plate.covers(p) && p.z >= settings.above))
+        .filter(|(p, _)| settings.keep_all || (plate.covers(p) && p.z >= settings.above))
         .collect();
     println!("Done in {:.0} s", start.elapsed().as_secs_f64());
     if object.is_empty() {
         bail!("nothing on the plate; use --keep-all to save every point");
     }
     println!("Saving {} points", object.len());
-    save_points(Some(save), &object)
+    save_cloud(save, &object)
 }
 
 fn view(raw: &RawFrame, rectifier: &Rectifier, settings: &ScanSettings) -> Result<View> {
@@ -117,12 +117,19 @@ fn view(raw: &RawFrame, rectifier: &Rectifier, settings: &ScanSettings) -> Resul
     })
 }
 
-/// Moves every laser point to its place on the plate. Frames without a known
+/// Moves every laser point to its place on the plate, and adds the number of
+/// its frame. Frames without a known
 /// position are left out.
-fn join(views: &[View], motions: &[Option<Isometry3<f64>>], plate: &Plate) -> Vec<Point3<f64>> {
-    let placed = views.iter().zip(motions);
+fn join(
+    views: &[View],
+    motions: &[Option<Isometry3<f64>>],
+    plate: &Plate,
+) -> Vec<(Point3<f64>, u32)> {
+    let placed = (0..).zip(views.iter().zip(motions));
     placed
-        .filter_map(|(view, motion)| Some((view, plate.from_map * motion.as_ref()?)))
-        .flat_map(|(view, motion)| view.laser.iter().map(move |p| motion * p))
+        .filter_map(|(frame, (view, motion))| {
+            Some((frame, view, plate.from_map * motion.as_ref()?))
+        })
+        .flat_map(|(frame, view, motion)| view.laser.iter().map(move |p| (motion * p, frame)))
         .collect()
 }

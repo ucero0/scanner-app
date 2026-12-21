@@ -156,19 +156,28 @@ pub fn print_error(label: &str, points: &[Point3<f64>], distance: impl Fn(&Point
     );
 }
 
-pub fn save_points(path: Option<&Path>, points: &[Point3<f64>]) -> Result<()> {
+fn save_points(path: Option<&Path>, points: &[Point3<f64>]) -> Result<()> {
     let Some(path) = path else {
         return Ok(());
     };
+    let points: Vec<_> = points.iter().map(|&p| (p, 0)).collect();
+    save_cloud(path, &points)
+}
+
+/// Saves points with the number of the frame each one came from.
+pub fn save_cloud(path: &Path, points: &[(Point3<f64>, u32)]) -> Result<()> {
     let mut file = BufWriter::new(fs::File::create(path)?);
     write!(
         file,
         "ply\nformat binary_little_endian 1.0\ncomment millimetres\nelement vertex {}\n\
-         property float x\nproperty float y\nproperty float z\nend_header\n",
+         property float x\nproperty float y\nproperty float z\nproperty uint frame\nend_header\n",
         points.len()
     )?;
-    for value in points.iter().flat_map(|p| p.iter()) {
-        file.write_all(&(*value as f32).to_le_bytes())?;
+    for (point, frame) in points {
+        for value in point.iter() {
+            file.write_all(&(*value as f32).to_le_bytes())?;
+        }
+        file.write_all(&frame.to_le_bytes())?;
     }
     file.flush()?;
     println!("Saved {}", path.display());
