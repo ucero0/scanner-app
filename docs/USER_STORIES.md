@@ -26,7 +26,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | 🔒 partly |
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | ⬜ |
 | [9. App interface](#epic-9-app-interface) | U-01 to U-08 | ⬜ |
-| [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-06 | ⬜ |
+| [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | ⬜ |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | 🔒 partly |
 | [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
 
@@ -39,7 +39,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | **M3. First 3D points** | C-02 to C-03, L-01 to L-06 | Single-line scan of a known object has the right size |
 | **M4. Turntable scan** | T-01 to T-04, T-07, U-01 to U-03 | One full turn builds one aligned cloud on screen, using single-line mode |
 | **M5. Handheld scan** | X-01 to X-04, T-05, U-04 to U-05 | Moving the scanner around an object builds one aligned cloud |
-| **M6. Finished model** | C-04, T-06, T-08 to T-09, U-06 to U-08, M-01 to M-06 | A scan exports as a clean STL |
+| **M6. Finished model** | C-04, T-06, T-08 to T-09, U-06 to U-08, M-01 to M-07 | A scan exports as a clean STL |
 
 Epics 11 and 12 and T-10 come after M6, or earlier if they become important.
 
@@ -363,10 +363,19 @@ As a user, I want small gaps and marker spots filled, with a size limit I contro
 
 ### M-05 ⬜ P2: Simplify the mesh
 As a user, I want fewer triangles without losing important detail.
+- [ ] Before writing our own, we try SolidCore's mesh reduction code (`solidcore-faceted`, `mesh_reduce`) on a real scan.
+- [ ] The largest distance between the original and the simplified mesh is reported.
 
 ### M-06 ⬜ P2: Export
 As a user, I want STL, OBJ and PLY files in millimetres.
 - [ ] Exported dimensions match the app's measurements.
+
+### M-07 ⬜ P2: Send to SolidCraft
+As a user, I want to open my scan in SolidCraft with one click, so that I can turn it into a CAD model there. *Needs M-06.*
+- [ ] A mesh arrives as a mesh body and a point cloud as a point cloud, both in millimetres and at the right size.
+- [ ] We find out how to open a file in SolidCraft from our app. If there is no reliable way, the button exports the file and shows where it is.
+- [ ] Aligning, converting to CAD and comparing with a part stay in SolidCraft; our app doesn't copy those tools.
+- [ ] Without SolidCraft installed, the button explains this and normal export still works.
 
 ## Epic 11: Full-field HD and colour
 

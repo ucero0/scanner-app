@@ -91,6 +91,7 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Versions ar
 | Tracking | Marker matching, Kabsch alignment, outlier rejection | T-03 |
 | Position refinement | Bundle adjustment | T-06 |
 | Turntable axis | Circle fit to marker paths | T-08 |
+| Mesh simplification | To try first: SolidCore's mesh reduction code (Apache 2.0) | M-05 |
 | Fusion and mesh | To choose with real data: TSDF with marching cubes, or a point-based method | M-01, M-03 |
 
 There is no complete Rust equivalent of Open3D, so this is the largest part of the work.
@@ -136,7 +137,9 @@ flowchart LR
 3. **Capture never waits.** If processing is slow, frames are dropped and counted.
 4. **Development outside OneDrive.** Raw recording is about 20 GB per minute. Drive A: had 494 GB free, C: 441 GB and B: 213 GB on 2026-12-21.
 5. **Arke stays optional.** The app only exchanges messages with it, uses none of its code (AGPL licence), and works without it.
-6. **Clean code origin.** No Revopoint DLLs, no pasted decompiled code, and no CloudClean code, since it has no licence. We use protocol facts and write our own implementation.
+6. **CAD work belongs in SolidCraft.** Our app ends at a clean, correctly sized mesh or point cloud (M-07). SolidCraft stays optional too.
+7. **Reused code keeps its notices.** Anything taken from an Apache 2.0 project such as SolidCore keeps its licence and attribution files.
+8. **Clean code origin.** No Revopoint DLLs, no pasted decompiled code, and no CloudClean code, since it has no licence. We use protocol facts and write our own implementation.
 
 ## Alternatives not chosen
 
@@ -145,6 +148,7 @@ flowchart LR
 | `3DCamera.dll` | Can't produce laser points here; structures partly inferred; requires Revo Scan |
 | `nokhwa` (camera library) | Extra layer over Media Foundation, when we need exact control of raw frames |
 | CUDA | `wgpu` shares data with the 3D view and needs no extra toolkit. This PC has an NVIDIA card, so CUDA is a real fallback if speed is insufficient |
+| SolidCore as our geometry engine | It builds exact CAD shapes, while we process measured points. It doesn't cover line detection, tracking or merging, and its README calls the API experimental |
 | OpenCV inside the app | Heavy C++ dependency for the few functions we need. Acceptable fallback if marker detection proves too slow to write |
 | Tauri / web interface | Sending large live 3D data to a web view adds work, and a polished look isn't a priority |
 
