@@ -5,7 +5,7 @@
 //! parallel to the rows are missed, and those cannot give depth anyway,
 //! because the two cameras are side by side.
 
-use std::collections::VecDeque;
+use std::ops::Range;
 
 /// An 8-bit grey image, row by row.
 #[derive(Debug, Clone, Copy)]
@@ -32,7 +32,7 @@ impl<'a> GrayImage<'a> {
         self.pixels[y * self.width + x]
     }
 
-    fn rows(self) -> impl Iterator<Item = &'a [u8]> {
+    pub(crate) fn rows(self) -> impl Iterator<Item = &'a [u8]> {
         self.pixels.chunks_exact(self.width)
     }
 }
@@ -107,9 +107,13 @@ pub fn find_strokes(image: GrayImage<'_>, settings: &LineSettings) -> Vec<Stroke
 fn find_peaks(pixels: &[u8], row: usize, settings: &LineSettings) -> Vec<StrokePoint> {
     // Wider than any accepted line, so a line never counts as background.
     let window = settings.max_width.ceil() as usize * 2 + 1;
-    let height = height_above_background(pixels, window);
     let min_contrast = settings.min_contrast;
     let mut peaks = Vec::new();
+    let spans = bright_spans(pixels, min_contrast, window);
+    if spans.is_empty() {
+        return peaks;
+    }
+    let height = height_near(pixels, &spans, window);
     let mut x = 0;
     while x < height.len() {
         if height[x] < min_contrast {
@@ -134,7 +138,7 @@ const BLUR: [f64; 5] = [1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16
 fn measure_peak(
     pixels: &[u8],
     height: &[u8],
-    run: std::ops::Range<usize>,
+    run: Range<usize>,
     row: usize,
     settings: &LineSettings,
 ) -> Option<StrokePoint> {
@@ -171,35 +175,76 @@ fn measure_peak(
     })
 }
 
+/// Pixels checked together when looking for bright ones.
+const BLOCK: usize = 32;
+
+/// Parts of a row around pixels of at least `min` brightness. Everything else
+/// is too dark to hold a line, and in most rows that is all of it.
+fn bright_spans(pixels: &[u8], min: u8, window: usize) -> Vec<Range<usize>> {
+    let mut spans: Vec<Range<usize>> = Vec::new();
+    for (index, block) in pixels.chunks(BLOCK).enumerate() {
+        // Without an early exit, the compiler checks many pixels at once.
+        if block.iter().fold(0, |most, &p| most.max(p)) < min {
+            continue;
+        }
+        let start = (index * BLOCK).saturating_sub(MARGIN);
+        let end = (index * BLOCK + block.len() + MARGIN).min(pixels.len());
+        // Close spans share most of their surroundings.
+        match spans.last_mut() {
+            Some(last) if start <= last.end + window => last.end = end,
+            _ => spans.push(start..end),
+        }
+    }
+    spans
+}
+
+/// Height above the background inside the spans, and zero elsewhere.
+fn height_near(pixels: &[u8], spans: &[Range<usize>], window: usize) -> Vec<u8> {
+    let mut height = vec![0; pixels.len()];
+    for span in spans {
+        // The background looks half a window around, twice.
+        let start = span.start.saturating_sub(window);
+        let end = (span.end + window).min(pixels.len());
+        let part = height_above_background(&pixels[start..end], window);
+        height[span.clone()].copy_from_slice(&part[span.start - start..span.end - start]);
+    }
+    height
+}
+
 /// Removes everything wider than `window`, such as lit surfaces, and keeps
 /// narrow bright lines (a morphological top-hat).
 fn height_above_background(pixels: &[u8], window: usize) -> Vec<u8> {
-    let lowest = slide(pixels, window, |new, old| new <= old);
-    let background = slide(&lowest, window, |new, old| new >= old);
+    let lowest = slide(pixels, window, u8::MAX, u8::min);
+    let background = slide(&lowest, window, u8::MIN, u8::max);
     let pairs = pixels.iter().zip(background);
     pairs.map(|(&p, b)| p.saturating_sub(b)).collect()
 }
 
-/// Sliding minimum or maximum over a centred window, in linear time.
-fn slide(values: &[u8], window: usize, replaces: impl Fn(u8, u8) -> bool) -> Vec<u8> {
+/// Sliding minimum or maximum over a centred window of odd size, in linear
+/// time (van Herk's method). Every window is the end of one block and the start
+/// of the next, so two running results per pixel are enough. `neutral` stands
+/// for the space outside the image.
+fn slide(values: &[u8], window: usize, neutral: u8, pick: impl Fn(u8, u8) -> u8) -> Vec<u8> {
     let half = window / 2;
-    let mut best: VecDeque<usize> = VecDeque::new();
-    let mut out = Vec::with_capacity(values.len());
-    for i in 0..values.len() + half {
-        if let Some(&new) = values.get(i) {
-            while best.back().is_some_and(|&b| replaces(new, values[b])) {
-                best.pop_back();
-            }
-            best.push_back(i);
-        }
-        if i >= half {
-            while best.front().is_some_and(|&b| b + window <= i) {
-                best.pop_front();
-            }
-            out.push(best.front().map_or(0, |&b| values[b]));
+    let mut from_start = vec![neutral; values.len() + 2 * half];
+    from_start[half..half + values.len()].copy_from_slice(values);
+    let mut to_end = from_start.clone();
+    for block in from_start.chunks_mut(window) {
+        let mut best = neutral;
+        for value in block {
+            best = pick(best, *value);
+            *value = best;
         }
     }
-    out
+    for block in to_end.chunks_mut(window) {
+        let mut best = neutral;
+        for value in block.iter_mut().rev() {
+            best = pick(best, *value);
+            *value = best;
+        }
+    }
+    let ends = &from_start[2 * half..];
+    to_end.iter().zip(ends).map(|(&a, &b)| pick(a, b)).collect()
 }
 
 #[cfg(test)]
@@ -283,9 +328,37 @@ mod tests {
     }
 
     #[test]
+    fn skipping_dark_parts_changes_nothing() {
+        let mut state = 1u32;
+        let mut random = |below: u32| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (state >> 16) % below
+        };
+        for _ in 0..300 {
+            let length = 1 + random(400) as usize;
+            let mut row: Vec<u8> = (0..length).map(|_| random(30) as u8).collect();
+            for _ in 0..random(4) {
+                let start = random(length as u32) as usize;
+                let end = (start + 1 + random(90) as usize).min(length);
+                row[start..end].fill(random(256) as u8);
+            }
+            let whole = height_above_background(&row, 21);
+            let spans = bright_spans(&row, 40, 21);
+            let part = height_near(&row, &spans, 21);
+            for x in 0..length {
+                if spans.iter().any(|s| s.contains(&x)) {
+                    assert_eq!(part[x], whole[x]);
+                } else {
+                    assert!(whole[x] < 40);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn sliding_minimum_matches_a_direct_search() {
         let values: Vec<u8> = (0..200u32).map(|i| (i * i * 37 % 251) as u8).collect();
-        let fast = slide(&values, 9, |new, old| new <= old);
+        let fast = slide(&values, 9, u8::MAX, u8::min);
         for (i, &found) in fast.iter().enumerate() {
             let window = &values[i.saturating_sub(4)..(i + 5).min(values.len())];
             assert_eq!(Some(&found), window.iter().min());

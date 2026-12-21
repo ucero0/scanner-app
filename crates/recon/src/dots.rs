@@ -10,7 +10,7 @@ const DARK_SHARE: f64 = 0.6;
 /// A pixel is bright above this multiple of the local average brightness.
 const BRIGHT_SHARE: f64 = 1.5;
 /// Darker pixels never count as bright, whatever surrounds them.
-const MIN_BRIGHT: f64 = 50.0;
+const MIN_BRIGHT: u8 = 50;
 /// Half the size of the area used for the local average, in pixels.
 const AVERAGE_REACH: usize = 40;
 /// Accepted dot size in pixels.
@@ -70,7 +70,7 @@ pub struct Dot {
 /// Returns dots from top to bottom.
 pub fn find_dots(image: GrayImage<'_>, kind: DotKind) -> Vec<Dot> {
     let marked = marked_pixels(image, kind);
-    shapes(&marked, image.width())
+    shapes(marked, image.width())
         .iter()
         .filter(|shape| is_dot(shape))
         // A laser line across a marker saturates it and shifts its centre.
@@ -85,34 +85,76 @@ fn is_saturated(image: GrayImage<'_>, shape: &[Pixel]) -> bool {
     shape.iter().any(|&(x, y)| image.at(x, y) == u8::MAX)
 }
 
-fn marked_pixels(image: GrayImage<'_>, kind: DotKind) -> Vec<bool> {
+/// Which pixels belong to a dot, and the same as a list, row by row.
+struct Marked {
+    grid: Vec<bool>,
+    positions: Vec<usize>,
+}
+
+fn marked_pixels(image: GrayImage<'_>, kind: DotKind) -> Marked {
     let (width, height) = (image.width(), image.height());
-    // Running totals give the average of any rectangle in constant time.
-    let mut totals = vec![0u64; (width + 1) * (height + 1)];
-    for y in 0..height {
-        let mut row = 0;
-        for x in 0..width {
-            row += u64::from(image.at(x, y));
-            totals[(y + 1) * (width + 1) + x + 1] = totals[y * (width + 1) + x + 1] + row;
-        }
+    let mut marked = Marked {
+        grid: vec![false; width * height],
+        positions: Vec::new(),
+    };
+    let rows: Vec<_> = image.rows().collect();
+    // Sums over the rows around the current one, updated row by row. At most
+    // 81 rows of 255 fit in 16 bits.
+    let mut columns = vec![0u16; width];
+    for row in rows.iter().take(AVERAGE_REACH) {
+        add_row(&mut columns, row);
     }
-    let total = |x: usize, y: usize| totals[y * (width + 1) + x];
-    let mut marked = Vec::with_capacity(width * height);
-    for y in 0..height {
+    let mut totals = vec![0u32; width + 1];
+    for (y, row) in rows.iter().enumerate() {
+        if let Some(new) = rows.get(y + AVERAGE_REACH) {
+            add_row(&mut columns, new);
+        }
+        if let Some(old) = y.checked_sub(AVERAGE_REACH + 1) {
+            for (sum, &p) in columns.iter_mut().zip(rows[old]) {
+                *sum -= u16::from(p);
+            }
+        }
+        // Only this part of the row can hold a dot; often there is none.
+        let could_match = |&p: &u8| kind == DotKind::Dark || p > MIN_BRIGHT;
+        let Some(first) = row.iter().position(could_match) else {
+            continue;
+        };
+        let last = row.iter().rposition(could_match).unwrap_or(first);
+        let (start, end) = (around(first, width).0, around(last, width).1);
+        let mut total = 0;
+        for (after, &sum) in totals[start..=end]
+            .iter_mut()
+            .zip([0].iter().chain(&columns[start..end]))
+        {
+            total += u32::from(sum);
+            *after = total;
+        }
         let (top, bottom) = around(y, height);
-        for x in 0..width {
+        for x in first..=last {
+            if !could_match(&row[x]) {
+                continue;
+            }
+            let value = f64::from(row[x]);
             let (left, right) = around(x, width);
-            let sum =
-                total(right, bottom) + total(left, top) - total(left, bottom) - total(right, top);
-            let average = sum as f64 / ((right - left) * (bottom - top)) as f64;
-            let value = f64::from(image.at(x, y));
-            marked.push(match kind {
+            let count = (right - left) * (bottom - top);
+            let average = f64::from(totals[right] - totals[left]) / count as f64;
+            let is_marked = match kind {
                 DotKind::Dark => value < DARK_SHARE * average,
-                DotKind::Bright => value > (BRIGHT_SHARE * average).max(MIN_BRIGHT),
-            });
+                DotKind::Bright => value > BRIGHT_SHARE * average,
+            };
+            if is_marked {
+                marked.grid[y * width + x] = true;
+                marked.positions.push(y * width + x);
+            }
         }
     }
     marked
+}
+
+fn add_row(columns: &mut [u16], row: &[u8]) {
+    for (sum, &p) in columns.iter_mut().zip(row) {
+        *sum += u16::from(p);
+    }
 }
 
 fn around(position: usize, size: usize) -> (usize, usize) {
@@ -121,11 +163,11 @@ fn around(position: usize, size: usize) -> (usize, usize) {
 }
 
 /// Groups touching marked pixels.
-fn shapes(marked: &[bool], width: usize) -> Vec<Vec<Pixel>> {
-    let height = marked.len() / width;
-    let mut open = marked.to_vec();
+fn shapes(marked: Marked, width: usize) -> Vec<Vec<Pixel>> {
+    let mut open = marked.grid;
+    let height = open.len() / width;
     let mut shapes = Vec::new();
-    for start in 0..marked.len() {
+    for start in marked.positions {
         if !open[start] {
             continue;
         }
@@ -331,6 +373,39 @@ mod tests {
             ..found[0]
         };
         erase_dots(&mut pixels, SIZE, &[edge]);
+    }
+
+    #[test]
+    fn local_average_matches_a_direct_sum() {
+        // Larger than the averaged area, with bright and dark patches.
+        let (width, height) = (130, 110);
+        let pixels: Vec<u8> = (0..width * height)
+            .map(|i| {
+                let (x, y) = (i % width, i / width);
+                (x * 7 % 60 + y * 5 % 40 + 150 * usize::from((x / 20 + y / 25) % 4 == 0)) as u8
+            })
+            .collect();
+        let image = GrayImage::new(&pixels, width).unwrap();
+        for kind in [DotKind::Dark, DotKind::Bright] {
+            let marked = marked_pixels(image, kind);
+            assert!(!marked.positions.is_empty());
+            for y in 0..height {
+                for x in 0..width {
+                    let (left, right) = around(x, width);
+                    let (top, bottom) = around(y, height);
+                    let sum: usize = (top..bottom)
+                        .flat_map(|y| (left..right).map(move |x| usize::from(image.at(x, y))))
+                        .sum();
+                    let average = sum as f64 / ((right - left) * (bottom - top)) as f64;
+                    let value = f64::from(image.at(x, y));
+                    let expected = match kind {
+                        DotKind::Dark => value < DARK_SHARE * average,
+                        DotKind::Bright => value > (BRIGHT_SHARE * average).max(MIN_BRIGHT.into()),
+                    };
+                    assert_eq!(marked.grid[y * width + x], expected);
+                }
+            }
+        }
     }
 
     #[test]

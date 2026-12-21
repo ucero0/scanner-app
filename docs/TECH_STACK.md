@@ -158,6 +158,6 @@ flowchart LR
 
 - The exact video format Windows offers for the depth camera (V-01).
 - That Media Foundation sustains full speed without losing frames (V-02).
-- Whether the CPU is fast enough for live processing, or the GPU is needed from M4.
+- Whether live scanning needs the GPU. Measured on 2026-12-21: finding markers and the laser line takes about 11 ms per frame on one core, and about 4 ms on all 8, reading from disk included. Live needs 11 ms, so the CPU is enough for this part with single-line mode. Still open for the 3D view, fusion and many lines at once.
 - The meshing method (M-03). An existing C++ library is acceptable here.
 - Turntable control (T-10). Revopoint's uses Bluetooth; a library such as `btleplug` would be evaluated then.

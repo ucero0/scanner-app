@@ -321,7 +321,7 @@ As a user, I want the full scan optimised at the end, so that errors don't build
 ### T-07 🔨 P1: Scan on a turntable with markers
 As a user, I want to place an object on a marked plate and turn it, so that I can scan all around with the scanner fixed.
 - [ ] Works with any turntable, turned by motor or by hand.
-- [x] All frames are joined into one cloud (`scanner scan`). On `recordings/m4-table-turn-01`, 1,776 frames give 536,333 points in 28 s. The laser and the markers agree on the plate's height within 0.05 mm, and 95% of plate points are within 0.2 mm of flat.
+- [x] All frames are joined into one cloud (`scanner scan`). On `recordings/m4-table-turn-01`, 1,776 frames give 536,333 points in 7 s, from a 20-second recording. The laser and the markers agree on the plate's height within 0.05 mm, and 95% of plate points are within 0.2 mm of flat.
 - [x] Points from the plate and background are removed. On the empty table, 13 of 536,333 points are left. Markers are erased before finding the laser line, because they were mistaken for pieces of it and gave 7,000 false points.
 - [x] It works with an object on the plate. `recordings/m4-object-01` shows a piece of aluminium profile, scanned while the table turned and the scanner moved by hand: 203,848 points, 98% of frames tracked.
 - [ ] Views from different sides agree. In that recording, views from above agree on the top face within about 0.1 mm, but steep side views read the plate about 0.15 mm higher than views from above do. See the smooth error in T-06.
