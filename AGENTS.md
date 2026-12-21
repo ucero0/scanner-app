@@ -99,4 +99,5 @@ Use the strongest check that is worth its cost:
 | Measure flatness on the board images | `cargo run --release -p cli -- board <folder>` |
 | Measure the calibration board's dot spacing | `cargo run --release -p cli -- dots <folder>` |
 | Measure the markers in a recording | `cargo run --release -p cli -- markers <folder>`, with `--diameter <mm>` if they are not 6 mm |
+| Follow a turntable or the scanner by its markers | `cargo run --release -p cli -- track <folder>` |
 | Play a recording | `cargo run --release -p cli -- replay <folder>` |

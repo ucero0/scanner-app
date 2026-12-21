@@ -14,6 +14,7 @@ use tracking::MarkerSettings;
 mod dots;
 mod points;
 mod temperature;
+mod track;
 mod video;
 
 use video::CameraArgs;
@@ -121,6 +122,17 @@ enum Command {
         #[arg(long, default_value_t = 600.0)]
         far: f64,
     },
+    /// Follow the movement of a turntable or the scanner in a recording
+    Track {
+        folder: PathBuf,
+        /// Diameter of the bright part of a marker in millimetres
+        #[arg(long, default_value_t = 6.0)]
+        diameter: f64,
+        #[arg(long, default_value_t = 150.0)]
+        near: f64,
+        #[arg(long, default_value_t = 600.0)]
+        far: f64,
+    },
     /// Make 3D points from Revo Scan's flat board images and measure flatness
     Board {
         /// Folder with LaserDataL0.bin, LaserDataR0.bin and so on
@@ -187,6 +199,19 @@ fn main() -> Result<()> {
                 far,
             };
             dots::measure_markers(&folder, &settings)
+        }
+        Command::Track {
+            folder,
+            diameter,
+            near,
+            far,
+        } => {
+            let settings = MarkerSettings {
+                diameter,
+                near,
+                far,
+            };
+            track::follow(&folder, &settings)
         }
         Command::Board {
             folder,

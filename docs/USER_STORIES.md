@@ -24,7 +24,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [5. Calibration](#epic-5-calibration) | C-01 to C-04 | C-01 to C-03 done |
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | L-01 to L-04 done; L-05, L-06 in progress |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | 🔒 partly |
-| [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02, T-03 in progress |
+| [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-04 in progress |
 | [9. App interface](#epic-9-app-interface) | U-01 to U-08 | ⬜ |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | ⬜ |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | 🔒 partly |
@@ -141,7 +141,7 @@ As a user, I want to adjust brightness, so that I can scan dark and shiny object
 As a user, I want to know when the scanner is much colder or warmer than at calibration, so that I can trust precise measurements.
 - [x] `scanner temperature` reads the sensors on the real scanner with the laser off. It only asks for values.
 - [x] It shows the temperature at calibration, read from the scanner. Revo Scan stores the average of the three internal sensors, without the processor, so we compare that average.
-- [ ] Recordings save the temperature at the start. Built and tested offline; still to be checked in a real recording.
+- [x] Recordings save the temperature at the start.
 - [ ] The warning limit is based on a measurement. It is 5 °C for now, which is a guess.
 
 ## Epic 3: Video capture
@@ -300,11 +300,12 @@ As a developer, I want each marker's 3D centre and direction.
 As a user, I want the app to know how the scanner and object move relative to each other, so that all sides line up.
 - [x] Position is calculated from well-spread markers (`find_pose`). It needs four without an earlier position: three can fit a wrong place by chance.
 - [x] Wrong matches are rejected, and so are layouts that fit in more than one place, such as even rows. Tested on synthetic plates with noise, hidden markers and reflections.
-- [ ] It works on a real recording with markers placed **at random**. The even rows on the test box can't be used for this.
+- [x] It works on a real recording with markers placed **at random** (`scanner track`). On `recordings/m4-table-still-01` it tracks all 179 frames, with markers typically within 0.017 mm of the map, and follows the scanner drifting by about 4 mm and 1.5 degrees.
 - [ ] Laser and marker data taken at different moments are time-aligned.
 
-### T-04 ⬜ P1: Build the marker map
+### T-04 🔨 P1: Build the marker map
 As a user, I want new markers added as I move.
+- [x] A new marker enters the map after five sightings in the same place, so brief reflections stay out. Tested on a synthetic full turn.
 - [ ] Returning to the start position gives a measured drift.
 
 ### T-05 ⬜ P2: Recover lost tracking

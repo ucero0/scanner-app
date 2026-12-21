@@ -1,0 +1,90 @@
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use anyhow::{Result, bail};
+use device::{ReadableFile, StereoFrame};
+use nalgebra::Isometry3;
+use recon::DotKind;
+use recording::{FrameSource, Pace, SessionReader};
+use tracking::{MarkerMap, MarkerSettings, locate_markers};
+
+use crate::dots::{dots, root_mean_square};
+use crate::points::load_rectifier;
+
+/// Turns are added up in steps of at least this many degrees. Adding every
+/// frame would also add up the tiny jitter between frames.
+const TURN_STEP: f64 = 2.0;
+/// Turn between two progress lines, in degrees.
+const REPORT_EVERY: f64 = 30.0;
+
+pub fn follow(folder: &Path, settings: &MarkerSettings) -> Result<()> {
+    let mut reader = SessionReader::open(folder, Pace::OnRequest)?;
+    let file = reader.calibration_file(ReadableFile::StereoCalibration.file_name())?;
+    let rectifier = load_rectifier(&file)?;
+
+    let mut map: Option<MarkerMap> = None;
+    let mut last = Isometry3::identity();
+    let mut step_start = last.rotation;
+    let mut farthest = 0.0f64;
+    let (mut frames, mut lost) = (0, 0);
+    let (mut turned, mut reported) = (0.0, 0.0);
+    let (mut errors, mut finding, mut tracking) = (Vec::new(), Duration::ZERO, Duration::ZERO);
+    while let Some(raw) = reader.next_frame(Duration::ZERO)? {
+        let frame = StereoFrame::new(&raw)?;
+        let start = Instant::now();
+        let left = dots(frame.left(), DotKind::Bright)?;
+        let right = dots(frame.right(), DotKind::Bright)?;
+        let markers = locate_markers(&left, &right, &rectifier, settings);
+        let points: Vec<_> = markers.iter().map(|m| m.position).collect();
+        finding += start.elapsed();
+        frames += 1;
+        if map.is_none() {
+            map = MarkerMap::start(&points);
+        }
+        let start = Instant::now();
+        let pose = map.as_mut().and_then(|m| m.track(&points));
+        tracking += start.elapsed();
+        let Some(pose) = pose else {
+            lost += 1;
+            continue;
+        };
+        last = pose.motion;
+        farthest = farthest.max(last.translation.vector.norm());
+        let step = step_start.angle_to(&last.rotation).to_degrees();
+        if step >= TURN_STEP {
+            turned += step;
+            step_start = last.rotation;
+        }
+        errors.push(pose.error);
+        if turned - reported >= REPORT_EVERY {
+            reported = turned;
+            println!(
+                "{:6.2} s: turned {turned:.0} degrees",
+                raw.time.as_secs_f64()
+            );
+        }
+    }
+    let Some(map) = map.filter(|_| !errors.is_empty()) else {
+        bail!("no recognisable markers of {} mm found", settings.diameter);
+    };
+    println!("Tracked {} of {frames} frames, lost {lost}", errors.len());
+    println!("Markers in the map: {}", map.markers().len());
+    println!(
+        "Distance between seen and mapped markers: typical {:.3} mm",
+        root_mean_square(&errors)
+    );
+    turned += step_start.angle_to(&last.rotation).to_degrees();
+    println!("Sum of all turns: {turned:.1} degrees");
+    println!("Farthest the scanner was from its start, seen from the markers: {farthest:.1} mm");
+    println!(
+        "Last frame compared with the first: {:.3} degrees",
+        last.rotation.angle().to_degrees()
+    );
+    let average = |time: Duration| time.as_secs_f64() * 1e3 / f64::from(frames);
+    println!(
+        "Time per frame: {:.1} ms to find markers, {:.1} ms to track",
+        average(finding),
+        average(tracking)
+    );
+    Ok(())
+}

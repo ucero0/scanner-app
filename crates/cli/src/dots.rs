@@ -183,7 +183,7 @@ fn read(path: &Path) -> Result<Vec<u8>> {
     fs::read(path).with_context(|| format!("could not read {}", path.display()))
 }
 
-fn dots(pixels: &[u8], kind: DotKind) -> Result<Vec<Dot>> {
+pub fn dots(pixels: &[u8], kind: DotKind) -> Result<Vec<Dot>> {
     let image = GrayImage::new(pixels, STEREO_WIDTH).context("the image has the wrong size")?;
     Ok(find_dots(image, kind))
 }
@@ -237,7 +237,7 @@ fn mean(values: &[f64]) -> f64 {
     values.iter().sum::<f64>() / values.len() as f64
 }
 
-fn root_mean_square(values: &[f64]) -> f64 {
+pub fn root_mean_square(values: &[f64]) -> f64 {
     (values.iter().map(|v| v * v).sum::<f64>() / values.len() as f64).sqrt()
 }
 
