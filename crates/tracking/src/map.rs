@@ -2,14 +2,13 @@
 
 use nalgebra::Point3;
 
-use crate::pose::{Pose, find_pose};
+use crate::pose::{MIN_MARKERS, Pose, find_pose};
 
 /// Sightings nearer than this, in millimetres, are the same marker.
 const SAME_MARKER: f64 = 2.0;
 /// A new marker must be seen this often in the same place, so that a brief
 /// reflection never enters the map.
 const MIN_SIGHTINGS: u32 = 5;
-const MIN_FIRST_MARKERS: usize = 4;
 
 /// Markers in the position they had when the map was started.
 #[derive(Debug, Clone)]
@@ -36,7 +35,7 @@ fn include(average: &mut Point3<f64>, sightings: &mut u32, place: Point3<f64>) {
 impl MarkerMap {
     /// Starts a map from one view. `None` when it has too few markers.
     pub fn start(seen: &[Point3<f64>]) -> Option<Self> {
-        (seen.len() >= MIN_FIRST_MARKERS).then(|| Self {
+        (seen.len() >= MIN_MARKERS).then(|| Self {
             known: seen.to_vec(),
             sightings: vec![1; seen.len()],
             candidates: Vec::new(),

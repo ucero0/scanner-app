@@ -10,6 +10,7 @@ use anyhow::Result;
 use device::{ReadableFile, Scanner};
 use eframe::egui;
 use fusion::{CloudPoint, Extent};
+use nalgebra::Point3;
 use recording::{Pace, SessionReader};
 use scanning::{
     Control, LiveScanner, LiveSource, Outcome, ScanSettings, Update, laser_sheet, load_rectifier,
@@ -32,6 +33,8 @@ pub enum Message {
     Complete {
         points: Arc<Vec<CloudPoint>>,
         extent: Extent,
+        /// Empty for a saved scan, because the file has only points.
+        markers: Vec<Point3<f32>>,
         /// Why it ended earlier than planned.
         problem: Option<String>,
     },
@@ -65,7 +68,7 @@ impl Job {
         let (messages, _) = run(context, move |_| {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             match fusion::read_ply(&path) {
-                Ok(points) => complete(points, None),
+                Ok(points) => complete(points, Vec::new(), None),
                 Err(error) => Message::Failed(format!("Could not open {name}: {error}")),
             }
         });
@@ -83,7 +86,7 @@ impl Job {
             move |report| {
                 let settings = ScanSettings::default();
                 match scan(&source, settings, &control, report) {
-                    Ok((points, problem)) => complete(points, problem),
+                    Ok(scanned) => complete(scanned.points, scanned.markers, scanned.problem),
                     Err(error) => Message::Failed(format!("The scan failed: {error:#}")),
                 }
             }
@@ -124,15 +127,24 @@ fn run(
     (messages, thread)
 }
 
-fn complete(points: Vec<CloudPoint>, problem: Option<String>) -> Message {
+fn complete(
+    points: Vec<CloudPoint>,
+    markers: Vec<Point3<f32>>,
+    problem: Option<String>,
+) -> Message {
     Message::Complete {
-        extent: Extent::new(points.iter()),
+        extent: Extent::new(points.iter().map(|p| &p.position)),
         points: Arc::new(points),
+        markers,
         problem,
     }
 }
 
-type Scanned = (Vec<CloudPoint>, Option<String>);
+struct Scanned {
+    points: Vec<CloudPoint>,
+    markers: Vec<Point3<f32>>,
+    problem: Option<String>,
+}
 
 fn scan(
     source: &Source,
@@ -183,6 +195,9 @@ fn calculate<S: LiveSource>(
         finished,
         interrupted,
     } = run_live(&mut source, &rectifier, &settings, control, report)?;
-    let problem = interrupted.map(|error| format!("The scan ended early: {error}"));
-    Ok((finished.object(&settings), problem))
+    Ok(Scanned {
+        points: finished.object(&settings),
+        markers: finished.markers.iter().map(|m| m.cast()).collect(),
+        problem: interrupted.map(|error| format!("The scan ended early: {error}")),
+    })
 }

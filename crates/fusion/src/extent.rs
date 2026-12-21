@@ -1,7 +1,5 @@
 use nalgebra::Point3;
 
-use crate::CloudPoint;
-
 /// The part of the points that must fit in the radius.
 const MAIN_SHARE: f64 = 0.98;
 /// Stray points beyond these shares of all heights are ignored.
@@ -17,19 +15,40 @@ pub struct Extent {
 }
 
 impl Extent {
-    pub fn new<'a>(points: impl Iterator<Item = &'a CloudPoint> + Clone) -> Self {
-        let axis = |axis| points.clone().map(|p| p.position[axis]).collect::<Vec<_>>();
+    pub fn new<'a>(points: impl Iterator<Item = &'a Point3<f32>> + Clone) -> Self {
+        let axis = |axis| points.clone().map(|p| p[axis]).collect::<Vec<_>>();
         let mut heights = axis(2);
         let center = Point3::new(
             at_share(&mut axis(0), 0.5),
             at_share(&mut axis(1), 0.5),
             at_share(&mut heights, 0.5),
         );
-        let distances = points.clone().map(|p| (p.position - center).norm());
+        let distances = points.clone().map(|p| (p - center).norm());
         Self {
             center,
             radius: at_share(&mut distances.collect::<Vec<_>>(), MAIN_SHARE),
             heights: HEIGHT_SHARES.map(|share| at_share(&mut heights, share)),
+        }
+    }
+
+    /// Grows to hold another part too. The heights stay the same.
+    pub fn including(self, other: &Self) -> Self {
+        let apart = other.center - self.center;
+        let distance = apart.norm();
+        if distance + other.radius <= self.radius {
+            return self;
+        }
+        let (center, radius) = if distance + self.radius <= other.radius {
+            (other.center, other.radius)
+        } else {
+            let radius = (self.radius + distance + other.radius) / 2.0;
+            let step = apart * ((radius - self.radius) / distance);
+            (self.center + step, radius)
+        };
+        Self {
+            center,
+            radius,
+            ..self
         }
     }
 }
@@ -49,10 +68,7 @@ mod tests {
 
     #[test]
     fn a_few_stray_points_do_not_count() {
-        let point = |x: f32, y: f32, z: f32| CloudPoint {
-            position: Point3::new(x, y, z),
-            frame: 0,
-        };
+        let point = Point3::<f32>::new;
         let mut points: Vec<_> = (0..1000)
             .map(|i| point((i % 10) as f32, (i / 10 % 10) as f32, (i / 100) as f32))
             .collect();
@@ -62,5 +78,25 @@ mod tests {
         assert!((5.0..9.0).contains(&extent.radius), "{extent:?}");
         assert_eq!(extent.heights, [0.0, 9.0]);
         assert_eq!(Extent::new([].iter()).radius, 0.0);
+    }
+
+    #[test]
+    fn two_parts_fit_together() {
+        let part = |x, radius| Extent {
+            center: Point3::new(x, 0.0, 0.0),
+            radius,
+            heights: [x, x + 1.0],
+        };
+        let both = part(0.0, 1.0).including(&part(10.0, 3.0));
+        assert_eq!((both.center.x, both.radius), (6.0, 7.0));
+        assert_eq!(both.heights, [0.0, 1.0]);
+        // One inside the other, either way round.
+        for (a, b) in [
+            (part(0.0, 9.0), part(2.0, 1.0)),
+            (part(2.0, 1.0), part(0.0, 9.0)),
+        ] {
+            let both = a.including(&b);
+            assert_eq!((both.center.x, both.radius), (0.0, 9.0));
+        }
     }
 }

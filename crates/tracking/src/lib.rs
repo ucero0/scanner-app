@@ -8,4 +8,4 @@ mod pose;
 pub use locate::{Marker, MarkerSettings, locate_markers};
 pub use map::MarkerMap;
 pub use plate::Plate;
-pub use pose::{Pose, find_pose};
+pub use pose::{MIN_MARKERS, Pose, find_pose};

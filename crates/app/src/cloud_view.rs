@@ -8,8 +8,11 @@ use nalgebra::Matrix4;
 use thiserror::Error;
 
 const MIN_DOT_PIXELS: f32 = 1.5;
+const MIN_MARKER_PIXELS: f32 = 6.0;
 /// x, y and z.
 const POINT_BYTES: u64 = 3 * size_of::<f32>() as u64;
+/// Position and colour.
+const MARKER_BYTES: u64 = size_of::<MarkerDot>() as u64;
 /// Room for the first points of a growing cloud.
 const FIRST_CAPACITY: u64 = 1 << 18;
 
@@ -38,6 +41,15 @@ impl Cloud {
     pub fn is_empty(&self) -> bool {
         self.count == 0
     }
+}
+
+/// A marker as the graphics card needs it.
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+pub struct MarkerDot {
+    pub position: [f32; 3],
+    /// Red, green and blue from 0 to 1.
+    pub color: [f32; 3],
 }
 
 impl Uploader {
@@ -107,7 +119,8 @@ struct View {
     heights: [f32; 2],
     dot_size: f32,
     min_dot_size: f32,
-    padding: [f32; 2],
+    marker_size: f32,
+    min_marker_size: f32,
 }
 
 // The graphics card refuses other sizes when the window opens.
@@ -115,9 +128,24 @@ const _: () = assert!(size_of::<View>().is_multiple_of(16));
 
 /// Everything that stays on the graphics card between pictures.
 struct Renderer {
-    pipeline: wgpu::RenderPipeline,
+    points: Layer,
+    markers: Layer,
     view: wgpu::Buffer,
+}
+
+/// Draws one kind of dot.
+struct Layer {
+    pipeline: wgpu::RenderPipeline,
     view_group: wgpu::BindGroup,
+}
+
+impl Layer {
+    fn draw(&self, pass: &mut wgpu::RenderPass<'static>, dots: &wgpu::Buffer, count: u32) {
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.view_group, &[]);
+        pass.set_vertex_buffer(0, dots.slice(..));
+        pass.draw(0..4, 0..count);
+    }
 }
 
 impl Renderer {
@@ -133,59 +161,79 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("points"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("place_dot"),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: POINT_BYTES,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3],
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
+        let layer = |name, dot| {
+            let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(name),
+                layout: None,
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(name),
+                    buffers: &[Some(dot)],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleStrip,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: depth_format,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("paint_dot"),
+                    targets: &[Some(color_format.into())],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                multiview_mask: None,
+                cache: None,
+            });
+            let view_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("view"),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: view.as_entire_binding(),
+                }],
+            });
+            Layer {
+                pipeline,
+                view_group,
+            }
+        };
+        let points = layer(
+            "place_dot",
+            wgpu::VertexBufferLayout {
+                array_stride: POINT_BYTES,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3],
             },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                ..Default::default()
+        );
+        let markers = layer(
+            "place_marker",
+            wgpu::VertexBufferLayout {
+                array_stride: MARKER_BYTES,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
             },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: depth_format,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("paint_dot"),
-                targets: &[Some(color_format.into())],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-        let view_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("view"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: view.as_entire_binding(),
-            }],
-        });
+        );
         Self {
-            pipeline,
+            points,
+            markers,
             view,
-            view_group,
         }
     }
 }
 
-/// One picture of a cloud.
+/// One picture of a cloud and its markers.
 pub struct Picture {
     pub cloud: Cloud,
+    /// Few enough to send again for every picture.
+    pub markers: Vec<MarkerDot>,
     pub matrix: Matrix4<f32>,
     /// Width and height in pixels.
     pub size: [f32; 2],
@@ -193,12 +241,16 @@ pub struct Picture {
     pub heights: [f32; 2],
     /// Pixels covered by a dot at a distance of 1 mm.
     pub dot_size: f32,
+    pub marker_size: f32,
 }
+
+/// The markers of the picture being drawn.
+struct MarkerBuffer(wgpu::Buffer);
 
 impl CallbackTrait for Picture {
     fn prepare(
         &self,
-        _: &wgpu::Device,
+        device: &wgpu::Device,
         queue: &wgpu::Queue,
         _: &ScreenDescriptor,
         _: &mut wgpu::CommandEncoder,
@@ -213,9 +265,20 @@ impl CallbackTrait for Picture {
             heights: self.heights,
             dot_size: self.dot_size,
             min_dot_size: MIN_DOT_PIXELS,
-            padding: [0.0; 2],
+            marker_size: self.marker_size,
+            min_marker_size: MIN_MARKER_PIXELS,
         };
         queue.write_buffer(&renderer.view, 0, bytemuck::bytes_of(&view));
+        if !self.markers.is_empty() {
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("markers"),
+                size: self.markers.len() as u64 * MARKER_BYTES,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&buffer, 0, bytemuck::cast_slice(&self.markers));
+            resources.insert(MarkerBuffer(buffer));
+        }
         Vec::new()
     }
 
@@ -228,9 +291,13 @@ impl CallbackTrait for Picture {
         let Some(renderer) = resources.get::<Renderer>() else {
             return;
         };
-        pass.set_pipeline(&renderer.pipeline);
-        pass.set_bind_group(0, &renderer.view_group, &[]);
-        pass.set_vertex_buffer(0, self.cloud.buffer.slice(..));
-        pass.draw(0..4, 0..self.cloud.count as u32);
+        let count = self.cloud.count as u32;
+        renderer.points.draw(pass, &self.cloud.buffer, count);
+        if !self.markers.is_empty()
+            && let Some(MarkerBuffer(buffer)) = resources.get()
+        {
+            let count = self.markers.len() as u32;
+            renderer.markers.draw(pass, buffer, count);
+        }
     }
 }

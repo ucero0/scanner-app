@@ -5,7 +5,7 @@ use device::{RawFrame, STEREO_WIDTH, StereoFrame};
 use fusion::CloudPoint;
 use nalgebra::{Isometry3, Point3};
 use recon::{DotKind, ProfileSettings, erase_dots};
-use tracking::{MarkerMap, MarkerSettings, Plate, find_pose, locate_markers};
+use tracking::{MarkerMap, MarkerSettings, Plate, Pose, find_pose, locate_markers};
 
 use crate::ScanError;
 use crate::images::{dots, laser_profile};
@@ -77,15 +77,15 @@ pub struct Scan {
 }
 
 impl Scan {
-    /// Adds the next frame. Returns how it moves to the marker map, or `None`
-    /// when tracking is lost.
-    pub fn add(&mut self, view: View) -> Option<Isometry3<f64>> {
+    /// Adds the next frame. Returns its place in the marker map, or `None` when
+    /// tracking is lost.
+    pub fn add(&mut self, view: View) -> Option<Pose> {
         if self.map.is_none() {
             self.map = MarkerMap::start(&view.markers);
         }
         let pose = self.map.as_mut().and_then(|m| m.track(&view.markers));
         self.views.push(view);
-        Some(pose?.motion)
+        pose
     }
 
     pub fn views(&self) -> &[View] {
@@ -114,6 +114,7 @@ impl Scan {
         let plate = Plate::new(map.markers(), &scanner).ok_or(ScanError::NoPlate)?;
         Ok(Finished {
             points: join(&self.views, &motions, &plate),
+            markers: map.markers().iter().map(|m| plate.from_map * m).collect(),
             tracked: motions.iter().flatten().count(),
             plate,
         })
@@ -123,6 +124,8 @@ impl Scan {
 pub struct Finished {
     /// Every laser point, moved to the plate, with the number of its frame.
     pub points: Vec<(Point3<f64>, u32)>,
+    /// Every marker found, moved to the plate.
+    pub markers: Vec<Point3<f64>>,
     pub plate: Plate,
     /// How many frames have a known position.
     pub tracked: usize,

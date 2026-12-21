@@ -1,4 +1,4 @@
-// Draws every point as a small round dot that always faces the viewer.
+// Draws points and markers as round dots that always face the viewer.
 
 struct View {
     matrix: mat4x4<f32>,
@@ -10,6 +10,9 @@ struct View {
     dot_size: f32,
     // Smallest dot in pixels, so that distant points stay visible.
     min_dot_size: f32,
+    // The same two for markers.
+    marker_size: f32,
+    min_marker_size: f32,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -33,20 +36,34 @@ fn height_color(height: f32) -> vec3<f32> {
     return mix(middle, orange, clamp(place - 2.0, 0.0, 1.0));
 }
 
+fn dot_at(index: u32, position: vec3<f32>, size: f32, min_size: f32, color: vec3<f32>) -> Dot {
+    let corner = vec2<f32>(f32(index & 1u), f32(index >> 1u)) * 2.0 - 1.0;
+    let center = view.matrix * vec4<f32>(position, 1.0);
+    // After projection, w is the distance from the camera.
+    let pixels = max(size / center.w, min_size);
+    var result: Dot;
+    result.position = center + vec4<f32>(corner * pixels / view.size * center.w, 0.0, 0.0);
+    result.corner = corner;
+    result.color = color;
+    return result;
+}
+
 @vertex
 fn place_dot(
     @builtin(vertex_index) index: u32,
     @location(0) position: vec3<f32>,
 ) -> Dot {
-    let corner = vec2<f32>(f32(index & 1u), f32(index >> 1u)) * 2.0 - 1.0;
-    let center = view.matrix * vec4<f32>(position, 1.0);
-    // After projection, w is the distance from the camera.
-    let pixels = max(view.dot_size / center.w, view.min_dot_size);
-    var point: Dot;
-    point.position = center + vec4<f32>(corner * pixels / view.size * center.w, 0.0, 0.0);
-    point.corner = corner;
-    point.color = height_color(position.z);
-    return point;
+    let color = height_color(position.z);
+    return dot_at(index, position, view.dot_size, view.min_dot_size, color);
+}
+
+@vertex
+fn place_marker(
+    @builtin(vertex_index) index: u32,
+    @location(0) position: vec3<f32>,
+    @location(1) color: vec3<f32>,
+) -> Dot {
+    return dot_at(index, position, view.marker_size, view.min_marker_size, color);
 }
 
 @fragment

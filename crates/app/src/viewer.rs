@@ -7,18 +7,23 @@ use eframe::egui::{self, Color32, PointerButton, RichText, Sense, Ui};
 use eframe::egui_wgpu::{self, RenderState, depth_format_from_bits};
 use fusion::{CloudPoint, Extent};
 use nalgebra::{Point3, Vector2};
-use scanning::Progress;
+use scanning::{MIN_MARKERS, MapMarker, Progress};
 
 use crate::DEPTH_BITS;
 use crate::buttons::{Button, Remote};
 use crate::camera::{Camera, Side};
-use crate::cloud_view::{Cloud, Picture, TooManyPoints, Uploader};
+use crate::cloud_view::{Cloud, MarkerDot, Picture, TooManyPoints, Uploader};
 use crate::controller::{BRIGHTEST, Controller, Phase, Reaction, save_folder};
 use crate::library::{self, Entry, Kind};
 use crate::loading::{Message, Source};
 
 const BACKGROUND: Color32 = Color32::from_rgb(24, 26, 31);
 const WARNING: Color32 = Color32::from_rgb(255, 170, 80);
+/// Markers that the scanner sees now, and all others.
+const IN_VIEW: Color32 = Color32::from_rgb(235, 45, 50);
+const OUT_OF_VIEW: Color32 = Color32::from_rgb(150, 155, 165);
+/// Diameter in millimetres.
+const MARKER_SIZE: f32 = 6.0;
 /// Millimetres.
 const DOT_SIZES: std::ops::RangeInclusive<f32> = 0.05..=2.0;
 /// Close to the space between laser points at a normal distance.
@@ -40,6 +45,7 @@ pub struct Viewer {
     /// Keeps a growing cloud in view, until the user moves the camera.
     follows: bool,
     dot_size: f32,
+    shows_markers: bool,
     uploader: Uploader,
     graphics_card: String,
 }
@@ -47,6 +53,22 @@ pub struct Viewer {
 struct Shown {
     cloud: Cloud,
     extent: Extent,
+    markers: Vec<MapMarker>,
+}
+
+impl Shown {
+    /// The part of space to show.
+    fn area(&self, with_markers: bool) -> Extent {
+        if !with_markers || self.markers.is_empty() {
+            return self.extent;
+        }
+        let markers = Extent::new(self.markers.iter().map(|m| &m.position));
+        if self.cloud.is_empty() {
+            markers
+        } else {
+            self.extent.including(&markers)
+        }
+    }
 }
 
 impl Viewer {
@@ -74,6 +96,7 @@ impl Viewer {
             camera: Camera::around(Point3::origin(), 50.0),
             follows: true,
             dot_size: DOT_SIZE,
+            shows_markers: true,
             uploader: Uploader::new(render, depth_format),
             graphics_card: render.adapter.get_info().name,
         };
@@ -172,9 +195,21 @@ impl Viewer {
             let result = match message {
                 Message::Growing(update) => {
                     self.progress = Some(update.progress);
-                    self.show(&update.points, update.extent, update.is_new_cloud)
+                    let is_new = update.is_new_cloud;
+                    self.show(&update.points, update.extent, update.markers, is_new)
                 }
-                Message::Complete { points, extent, .. } => self.complete(&points, extent),
+                Message::Complete {
+                    points,
+                    extent,
+                    markers,
+                    ..
+                } => {
+                    let markers = markers.into_iter().map(|position| MapMarker {
+                        position,
+                        is_in_view: false,
+                    });
+                    self.complete(&points, extent, markers.collect())
+                }
                 Message::Failed(_) => Ok(()),
             };
             if let Err(error) = result {
@@ -188,31 +223,42 @@ impl Viewer {
         &mut self,
         points: &[CloudPoint],
         extent: Extent,
+        markers: Vec<MapMarker>,
         is_new_cloud: bool,
     ) -> Result<(), TooManyPoints> {
         match &mut self.shown {
             Some(shown) if !is_new_cloud => {
                 self.uploader.append(&mut shown.cloud, points)?;
                 shown.extent = extent;
+                shown.markers = markers;
             }
             _ => {
                 let cloud = self.uploader.upload(points)?;
-                self.shown = Some(Shown { cloud, extent });
+                self.shown = Some(Shown {
+                    cloud,
+                    extent,
+                    markers,
+                });
             }
         }
-        if self.follows && extent.radius > 0.0 {
-            self.camera.show(extent.center, extent.radius);
+        if self.follows {
+            self.show_all();
         }
         Ok(())
     }
 
     /// The finished cloud may be placed a little differently than its preview.
     /// If the user chose a view, it moves along.
-    fn complete(&mut self, points: &[CloudPoint], extent: Extent) -> Result<(), TooManyPoints> {
+    fn complete(
+        &mut self,
+        points: &[CloudPoint],
+        extent: Extent,
+        markers: Vec<MapMarker>,
+    ) -> Result<(), TooManyPoints> {
         if let Some(shown) = &self.shown {
             self.camera.follow(extent.center - shown.extent.center);
         }
-        self.show(points, extent, true)
+        self.show(points, extent, markers, true)
     }
 
     fn side_panel(&mut self, ui: &mut Ui) {
@@ -269,6 +315,10 @@ impl Viewer {
                 .logarithmic(true)
                 .suffix(" mm"),
         );
+        let switch = ui.checkbox(&mut self.shows_markers, "Show markers");
+        if switch.changed() && self.follows {
+            self.show_all();
+        }
         self.scanner_buttons(ui);
 
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
@@ -356,7 +406,10 @@ impl Viewer {
     fn show_all(&mut self) {
         self.follows = true;
         if let Some(shown) = &self.shown {
-            self.camera.show(shown.extent.center, shown.extent.radius);
+            let area = shown.area(self.shows_markers);
+            if area.radius > 0.0 {
+                self.camera.show(area.center, area.radius);
+            }
         }
     }
 
@@ -369,7 +422,11 @@ impl Viewer {
         if mouse.double_clicked() {
             self.show_all();
         }
-        if let Some(shown) = self.shown.as_ref().filter(|s| !s.cloud.is_empty()) {
+        if let Some(shown) = self
+            .shown
+            .as_ref()
+            .filter(|s| !s.cloud.is_empty() || (self.shows_markers && !s.markers.is_empty()))
+        {
             self.draw(ui, area, shown);
         } else {
             let font = egui::FontId::proportional(18.0);
@@ -395,11 +452,16 @@ impl Viewer {
 
     fn draw(&self, ui: &Ui, area: egui::Rect, shown: &Shown) {
         let size = area.size() * ui.ctx().pixels_per_point();
+        let magnification = self.camera.magnification() * size.y;
+        let is_scanning = self.controller.phase() == Phase::Scanning;
+        let markers = shown.markers.iter().filter(|_| self.shows_markers);
         let picture = Picture {
+            markers: markers.map(|m| marker_dot(m, is_scanning)).collect(),
+            marker_size: MARKER_SIZE * magnification,
             matrix: self.camera.matrix(size.x / size.y),
             size: size.into(),
             heights: shown.extent.heights,
-            dot_size: self.dot_size * self.camera.magnification() * size.y,
+            dot_size: self.dot_size * magnification,
             cloud: shown.cloud.clone(),
         };
         let callback = egui_wgpu::Callback::new_paint_callback(area, picture);
@@ -413,6 +475,8 @@ impl Viewer {
             lines.push((format!("{count} points"), Color32::LIGHT_GRAY));
         }
         if let Some(progress) = &self.progress {
+            let found = self.shown.as_ref().map_or(0, |s| s.markers.len());
+            lines.extend(marker_lines(progress, found, self.controller.phase()));
             lines.extend(progress_lines(progress, self.controller.phase()));
         }
         let mut place = area.left_top() + egui::vec2(12.0, 10.0);
@@ -483,6 +547,27 @@ fn state_text(phase: Phase) -> &'static str {
     }
 }
 
+/// While paused or finished, the scanner sees nothing.
+fn marker_dot(marker: &MapMarker, is_scanning: bool) -> MarkerDot {
+    let is_red = marker.is_in_view && is_scanning;
+    let color = if is_red { IN_VIEW } else { OUT_OF_VIEW };
+    let [red, green, blue, _] = color.to_normalized_gamma_f32();
+    MarkerDot {
+        position: marker.position.into(),
+        color: [red, green, blue],
+    }
+}
+
+fn marker_lines(progress: &Progress, found: usize, phase: Phase) -> Vec<(String, Color32)> {
+    let mut lines = Vec::new();
+    if phase == Phase::Scanning {
+        let in_view = progress.markers_in_view;
+        lines.push((format!("Markers in view now: {in_view}"), IN_VIEW));
+    }
+    lines.push((format!("Markers found in total: {found}"), OUT_OF_VIEW));
+    lines
+}
+
 fn progress_lines(progress: &Progress, phase: Phase) -> Vec<(String, Color32)> {
     let (tracked, frames) = (with_spaces(progress.tracked), with_spaces(progress.frames));
     let text = format!("Position known in {tracked} of {frames} frames");
@@ -492,7 +577,12 @@ fn progress_lines(progress: &Progress, phase: Phase) -> Vec<(String, Color32)> {
         lines.push((format!("{dropped} frames skipped: too slow"), WARNING));
     }
     if phase == Phase::Scanning && progress.is_lost {
-        lines.push(("Not enough markers in view".to_owned(), WARNING));
+        let text = if progress.markers_in_view < MIN_MARKERS {
+            format!("Not enough markers in view: at least {MIN_MARKERS} are needed")
+        } else {
+            "These markers don't match the ones found before".to_owned()
+        };
+        lines.push((text, WARNING));
     }
     lines
 }
@@ -615,6 +705,21 @@ mod tests {
         let still = size(vec![over()]);
         assert!(size(vec![over(), scroll(3.0)]) > still);
         assert!(size(vec![over(), scroll(-3.0)]) < still);
+    }
+
+    #[test]
+    fn only_markers_seen_during_a_scan_are_red() {
+        let color = |is_in_view, is_scanning| {
+            let position = Point3::origin();
+            let marker = MapMarker {
+                position,
+                is_in_view,
+            };
+            marker_dot(&marker, is_scanning).color
+        };
+        let gray = color(false, true);
+        assert_ne!(color(true, true), gray);
+        assert_eq!(color(true, false), gray, "a pause turns the camera off");
     }
 
     #[test]

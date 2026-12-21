@@ -14,7 +14,7 @@ use rayon::prelude::*;
 use crate::ScanError;
 use crate::cloud::{Finished, Scan, ScanSettings, View};
 use crate::control::{Control, State};
-use crate::preview::{Change, Preview};
+use crate::preview::{Change, MapMarker, Preview};
 use crate::source::LiveSource;
 
 /// Frames waiting for calculation: about a third of a second, or 120 MB.
@@ -34,6 +34,9 @@ pub struct Progress {
     pub dropped: usize,
     /// Whether the newest frame could not be placed.
     pub is_lost: bool,
+    /// Markers that both cameras see in the newest frame. This can include
+    /// ones that aren't in the map yet.
+    pub markers_in_view: usize,
 }
 
 /// News for the 3D view.
@@ -44,6 +47,8 @@ pub struct Update {
     pub points: Vec<CloudPoint>,
     /// Size of the whole cloud so far.
     pub extent: Extent,
+    /// Every marker found so far.
+    pub markers: Vec<MapMarker>,
     pub progress: Progress,
 }
 
@@ -139,6 +144,7 @@ fn calculate(
     let mut scan = Scan::default();
     let mut preview = Preview::default();
     let mut progress = Progress::default();
+    let mut newest_pose = None;
     let mut interrupted = None;
     while interrupted.is_none()
         && let Ok(first) = frames.recv()
@@ -162,13 +168,15 @@ fn calculate(
 
         let mut start = Some(preview.shown().len());
         for view in views? {
-            let motion = scan.add(view);
-            progress.is_lost = motion.is_none();
-            if let (Some(motion), Some(view)) = (motion, scan.views().last()) {
+            progress.markers_in_view = view.markers.len();
+            newest_pose = scan.add(view);
+            progress.is_lost = newest_pose.is_none();
+            if let (Some(pose), Some(view)) = (&newest_pose, scan.views().last()) {
                 progress.tracked += 1;
                 let frame = progress.frames as u32;
                 let markers = scan.markers();
-                if preview.add(&view.laser, frame, &motion, markers, settings) == Change::Everything
+                if preview.add(&view.laser, frame, &pose.motion, markers, settings)
+                    == Change::Everything
                 {
                     start = None;
                 }
@@ -181,7 +189,8 @@ fn calculate(
         let update = Update {
             is_new_cloud: start.is_none(),
             points: shown[start.unwrap_or(0)..].to_vec(),
-            extent: Extent::new(sample),
+            extent: Extent::new(sample.map(|p| &p.position)),
+            markers: preview.place_markers(scan.markers(), newest_pose.as_ref()),
             progress,
         };
         if !report(update) {

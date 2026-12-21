@@ -7,7 +7,7 @@ use nalgebra::{Isometry3, Matrix3, Point3, Rotation3, Translation3, UnitQuaterni
 /// How far a marker may be from its place in the map, in millimetres.
 const TOLERANCE: f64 = 0.5;
 /// Three markers can fit a wrong place by chance; a fourth confirms it.
-const MIN_MARKERS: usize = 4;
+pub const MIN_MARKERS: usize = 4;
 /// Triangles smaller than this, in millimetres, give an unsteady position.
 const MIN_HEIGHT: f64 = 8.0;
 /// How many triangles of seen markers to try.

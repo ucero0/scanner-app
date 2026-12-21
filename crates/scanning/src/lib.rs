@@ -20,7 +20,9 @@ pub use cloud::{Finished, Scan, ScanSettings, View};
 pub use control::Control;
 pub use images::{board_profiles, dots, laser_profile, laser_sheet, load_rectifier};
 pub use live::{Outcome, Progress, Update, run_live};
+pub use preview::MapMarker;
 pub use source::{LaserCamera, LiveScanner, LiveSource};
+pub use tracking::MIN_MARKERS;
 
 #[derive(Debug, Error)]
 pub enum ScanError {

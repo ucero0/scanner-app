@@ -2,7 +2,7 @@
 
 use fusion::CloudPoint;
 use nalgebra::{Isometry3, Point3};
-use tracking::Plate;
+use tracking::{Plate, Pose};
 
 use crate::ScanSettings;
 
@@ -18,6 +18,14 @@ pub enum Change {
     /// Points were added at the end, starting here.
     From(usize),
     Everything,
+}
+
+/// A marker found so far, placed like the cloud.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MapMarker {
+    pub position: Point3<f32>,
+    /// Whether the newest frame shows it.
+    pub is_in_view: bool,
 }
 
 #[derive(Default)]
@@ -68,6 +76,21 @@ impl Preview {
         self.shown.clear();
         self.show_from(0, settings);
         Change::Everything
+    }
+
+    /// `newest` is the place of the newest frame, if it is known.
+    pub fn place_markers(&self, map: &[Point3<f64>], newest: Option<&Pose>) -> Vec<MapMarker> {
+        let mut markers: Vec<_> = map
+            .iter()
+            .map(|marker| MapMarker {
+                position: (self.to_picture * marker).cast(),
+                is_in_view: false,
+            })
+            .collect();
+        for &(_, index) in newest.iter().flat_map(|pose| &pose.pairs) {
+            markers[index].is_in_view = true;
+        }
+        markers
     }
 
     fn show_from(&mut self, first: usize, settings: &ScanSettings) {
@@ -140,8 +163,18 @@ mod tests {
         let (mut drawn, mut redraws) = (Vec::new(), 0);
         for (frame, view) in (0..).zip(views()) {
             let laser = view.laser.clone();
-            let motion = scan.add(view).expect("every frame shows enough markers");
-            let change = preview.add(&laser, frame, &motion, scan.markers(), &settings);
+            let seen = view.markers.len();
+            let pose = scan.add(view).expect("every frame shows enough markers");
+            let change = preview.add(&laser, frame, &pose.motion, scan.markers(), &settings);
+            let markers = preview.place_markers(scan.markers(), Some(&pose));
+            assert_eq!(markers.len(), scan.markers().len());
+            let in_view = markers.iter().filter(|m| m.is_in_view);
+            assert_eq!(in_view.count(), pose.pairs.len());
+            assert!(pose.pairs.len() <= seen);
+            // Lying on the plate shows that they moved along with the cloud.
+            assert!(markers.iter().all(|m| m.position.z.abs() < 0.01));
+            let lost = preview.place_markers(scan.markers(), None);
+            assert!(lost.iter().all(|m| !m.is_in_view));
             let start = match change {
                 Change::From(start) => start,
                 Change::Everything => {
@@ -154,7 +187,10 @@ mod tests {
             assert_eq!(drawn, preview.shown(), "the picture misses something");
         }
         assert!(redraws < 30, "{redraws} full redraws");
-        let finished = scan.finish().unwrap().object(&settings);
+        let finished = scan.finish().unwrap();
+        assert_eq!(finished.markers.len(), 30);
+        assert!(finished.markers.iter().all(|m| m.z.abs() < 0.01));
+        let finished = finished.object(&settings);
         assert_eq!(finished.len(), 140 * 20, "without points under the plate");
         assert_eq!(drawn.len(), finished.len());
         // The pictures may be placed differently, but have the same shape.
