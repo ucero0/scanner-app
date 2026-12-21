@@ -1,0 +1,31 @@
+# Algorithms
+
+The optics, tracking and surface methods we write ourselves. Libraries are in [TECH_STACK.md](TECH_STACK.md); story IDs refer to [USER_STORIES.md](USER_STORIES.md).
+
+There is no complete Rust equivalent of Open3D, so this is the largest part of the work.
+
+## Optics: from images to points
+
+| Part | Method | Story | Status |
+|---|---|---|---|
+| Rectification | Undistort single points, then turn both cameras to a common plane, as OpenCV's `stereoRectify` does | C-02 | In use |
+| Triangulation | Depth = focal length × baseline / disparity | C-03 | In use |
+| Laser line centre | Midpoint between the half-brightness edges on each image row | L-01 | In use |
+| Line matching | Same rectified row, and optionally the laser plane; unclear matches are dropped | L-03 | In use for a single line |
+| Line identification | Laser planes | X-02 | Planned |
+| Marker detection | Groups of bright pixels that fill an ellipse, with a contrast-weighted centre | T-01 | In use |
+
+## Kinematics: position and movement
+
+| Part | Method | Story | Status |
+|---|---|---|---|
+| Tracking | Marker matching, Kabsch alignment, outlier rejection | T-03 | In use |
+| Position refinement | Bundle adjustment | T-06 | Planned |
+| Turntable axis | Circle fit to marker paths | T-08 | Planned |
+
+## Surfaces: from points to a model
+
+| Part | Method | Story | Status |
+|---|---|---|---|
+| Fusion and mesh | To choose with real data: TSDF with marching cubes, or a point-based method | M-01, M-03 | Not chosen |
+| Mesh simplification | To try first: SolidCore's mesh reduction code (Apache 2.0) | M-05 | Planned |

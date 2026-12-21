@@ -1,6 +1,6 @@
 # Technology stack
 
-Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Versions are the latest stable releases on crates.io that day. Built and tested so far: the `device` commands, `calibration` and `cli` parts needed for M1, plus video capture and `recording` for M2. The rest is still a plan.
+Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). The methods we write ourselves are in [ALGORITHMS.md](ALGORITHMS.md). Versions are the latest stable releases on crates.io that day. Built and tested so far: the `device` commands, `calibration` and `cli` parts needed for M1, plus video capture and `recording` for M2. The rest is still a plan.
 
 ## Decisions
 
@@ -82,21 +82,6 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Versions ar
 | Randomised tests | `proptest` | 1.12.0 |
 | Formal verification of safety-critical parts (planned, S-04) | `kani-verifier`, in Ubuntu under WSL | 0.68.0 |
 | Speed measurement | `criterion` | 0.8.2 |
-
-## What we write ourselves
-
-| Part | Method | Story |
-|---|---|---|
-| Laser line centre | Steger ridge detection | L-01 |
-| Line matching and identification | Stereo rows plus laser planes | L-03, X-02 |
-| Marker detection | Edges and ellipse fitting | T-01 |
-| Tracking | Marker matching, Kabsch alignment, outlier rejection | T-03 |
-| Position refinement | Bundle adjustment | T-06 |
-| Turntable axis | Circle fit to marker paths | T-08 |
-| Mesh simplification | To try first: SolidCore's mesh reduction code (Apache 2.0) | M-05 |
-| Fusion and mesh | To choose with real data: TSDF with marching cubes, or a point-based method | M-01, M-03 |
-
-There is no complete Rust equivalent of Open3D, so this is the largest part of the work.
 
 **Python with OpenCV and Open3D** may be used as a development tool to compare results. It won't be part of the app.
 

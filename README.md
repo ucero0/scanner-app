@@ -8,6 +8,7 @@ A 3D scanning app in Rust for the Revopoint MetroY Ultra. It talks directly to t
 |---|---|
 | [docs/USER_STORIES.md](docs/USER_STORIES.md) | What we're building, in what order, and what is done |
 | [docs/TECH_STACK.md](docs/TECH_STACK.md) | Technologies, project layout and technical rules |
+| [docs/ALGORITHMS.md](docs/ALGORITHMS.md) | Optics, tracking and surface methods we write ourselves |
 | `research/` | Notes and evidence about the scanner and its SDK. On this PC only, not in Git |
 | [AGENTS.md](AGENTS.md) | Instructions for AI agents, including scanner safety |
 
