@@ -8,7 +8,9 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 
 **Decided:** the app supports **both turntable and handheld** scanning (2026-12-21). Turntable comes first, because it can work with single-line mode alone and doesn't need the undecoded `metroExtra.bin`.
 
-**Assumptions, not yet confirmed:** standalone Windows app, reflective markers for tracking, one user on one PC.
+**Also decided:** the app is for **personal use on this PC**, so installer and sharing work is low priority.
+
+**Assumptions, not yet confirmed:** standalone Windows app, reflective markers for tracking, one scanner.
 
 ## Overview
 
@@ -23,7 +25,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | ⬜ |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | 🔒 partly |
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | ⬜ |
-| [9. App interface](#epic-9-app-interface) | U-01 to U-07 | ⬜ |
+| [9. App interface](#epic-9-app-interface) | U-01 to U-08 | ⬜ |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-06 | ⬜ |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | 🔒 partly |
 | [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
@@ -37,9 +39,9 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | **M3. First 3D points** | C-02 to C-03, L-01 to L-06 | Single-line scan of a known object has the right size |
 | **M4. Turntable scan** | T-01 to T-04, T-07, U-01 to U-03 | One full turn builds one aligned cloud on screen, using single-line mode |
 | **M5. Handheld scan** | X-01 to X-04, T-05, U-04 to U-05 | Moving the scanner around an object builds one aligned cloud |
-| **M6. Finished model** | C-04, T-06, T-08 to T-09, U-06 to U-07, M-01 to M-06, Q-01 to Q-03 | A scan exports as a clean STL |
+| **M6. Finished model** | C-04, T-06, T-08 to T-09, U-06 to U-08, M-01 to M-06 | A scan exports as a clean STL |
 
-Epic 11 and T-10 come after M6, or earlier if they become important.
+Epics 11 and 12 and T-10 come after M6, or earlier if they become important.
 
 ---
 
@@ -316,9 +318,22 @@ As a user, I want a clear signal when tracking is lost.
 ### U-06 ⬜ P2: Save and open projects
 As a user, I want to continue my work later.
 - [ ] A crash loses at most the last few seconds of scanning.
+- [ ] A project screen lists saved scans with name, date and preview image, and opens one with a click.
+- [ ] The list appears without waiting for previews, and loading never freezes the window.
+- [ ] Projects and recordings can be dropped onto the window from Arke or File Explorer.
+- [ ] The Windows file window is only a backup, never needed for everyday use.
 
 ### U-07 ⬜ P2: Edit points
 As a user, I want to select and delete unwanted points, with undo.
+
+### U-08 ⬜ P2: Choose files with Arke
+As a user, I want to pick files in Arke, because the Windows file window is too slow.
+- [ ] "Browse in Arke" opens Arke at the right folder.
+- [ ] Back in our app, the file selected in Arke is shown and loads after I confirm it.
+- [ ] A search shows matching scans from the whole PC. It explains what to do if Arke is closed or its PC search is off.
+- [ ] A slow or missing reply never freezes our app.
+- [ ] Without Arke, everything else still works and the Windows file window is offered.
+- [ ] Tested with the installed version (0.14.1 when this was written).
 
 ## Epic 10: Fusion and mesh
 
@@ -357,14 +372,16 @@ As a user, I want colour from the RGB camera on my model.
 
 ## Epic 12: Release
 
-### Q-01 ⬜ P2: Installer
+### Q-01 ⬜ P3: Installer
 As a user, I want to install the app without developer tools.
 
-### Q-02 ⬜ P2: Problem report
+### Q-02 ⬜ P3: Problem report
 As a user, I want to export logs, so that problems can be diagnosed.
 - [ ] The scanner serial number is removed unless I choose to include it.
 
-### Q-03 ⬜ P2: Licence check
+### Q-03 ⬜ P3: Licence check
+*Only needed if the app is ever shared.*
+
 As a developer, I want the licences of all libraries checked before sharing the app.
 - [ ] The Revo Scan licence terms have been read.
 
@@ -375,7 +392,6 @@ As a developer, I want the licences of all libraries checked before sharing the 
 | Question | Affects | How we answer it |
 |---|---|---|
 | Which turntable do you have, if any? | T-10 | Tell us the model; markers work with any |
-| Will this be shared or sold, or only used by you? | Epic 12 | Your decision |
 | What accuracy do you need? | L-05, C-04 | Your decision, after the first real data |
 | What video format does Windows offer? | V-01 | Test on the scanner |
 | What does each direction value mean? | V-03, X-02, T-01 | Record real frames |

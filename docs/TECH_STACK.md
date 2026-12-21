@@ -11,6 +11,8 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Versions ar
 | Platform | **Windows 11, 64-bit** | Your current PC. Only the video capture code depends on Windows |
 | First scan mode | **Single-line laser** | No ambiguity about which line is which |
 | Ways to scan | **Turntable and handheld** | Same marker tracking for both. Turntable first, because single-line mode is enough for it |
+| Audience | **Personal use, on this PC** (2026-12-21) | Practical choices win over a commercial look or wide hardware support |
+| Interface | **`egui`** | Simplest way to show live 3D |
 | Revopoint DLLs | **Not used** | Possible exception: Full-field HD (story H-01) |
 
 ## Core tools
@@ -49,7 +51,9 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Versions ar
 |---|---|---|---|
 | Window and controls | `eframe` / `egui` | 0.38.1 | Simple and suited to live data |
 | 3D view | `wgpu` | **30.x** | Shares the GPU with processing |
-| File dialogs | `rfd` | 0.18.0 | Native Windows dialogs |
+| Opening files | Our own project screen | – | Main way to open scans (U-06) |
+| Picking files elsewhere | Arke's integration API, version 1 | Arke 0.14.1 | Optional (U-08). JSON through `arke.exe --api`: `open`, `state`, `search`. [Documentation](https://github.com/Koimsurai/Arke/blob/HEAD/docs/integration.md) |
+| Backup file dialog | `rfd` | 0.18.0 | Windows' own window, which is slow. Used only when Arke isn't available |
 
 > **Version warning:** the newest `wgpu` is 31.0.1, but `eframe` 0.38.1 requires `wgpu` 30. Use 30 everywhere, otherwise the interface and our GPU code can't share data.
 
@@ -58,7 +62,7 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Versions ar
 | Need | Library | Version | Notes |
 |---|---|---|---|
 | Settings | `serde` + `toml` | 1.0.230 / 1.2.3 | Readable text files |
-| Project database | `rusqlite` | 0.44.0 | Frames, poses and markers; protects against crashes |
+| Project database | `rusqlite` | 0.44.0 | Positions, markers, settings and 3D points; protects against crashes. **Raw video goes in plain files, not here** |
 | Compressing recordings | `lz4_flex` | 0.14.2 | Optional; measure speed and benefit first |
 | PNG images | `image` | 0.25.10 | Debug images |
 | PLY | `ply-rs-bw` | 4.0.1 | |
@@ -131,7 +135,8 @@ flowchart LR
 2. **CPU first, GPU second.** Get a correct, tested version, then speed it up and compare the results.
 3. **Capture never waits.** If processing is slow, frames are dropped and counted.
 4. **Development outside OneDrive.** Raw recording is about 20 GB per minute. Drive A: had 494 GB free, C: 441 GB and B: 213 GB on 2026-12-21.
-5. **Clean code origin.** No Revopoint DLLs, no pasted decompiled code, and no CloudClean code, since it has no licence. We use protocol facts and write our own implementation.
+5. **Arke stays optional.** The app only exchanges messages with it, uses none of its code (AGPL licence), and works without it.
+6. **Clean code origin.** No Revopoint DLLs, no pasted decompiled code, and no CloudClean code, since it has no licence. We use protocol facts and write our own implementation.
 
 ## Alternatives not chosen
 
@@ -139,14 +144,14 @@ flowchart LR
 |---|---|
 | `3DCamera.dll` | Can't produce laser points here; structures partly inferred; requires Revo Scan |
 | `nokhwa` (camera library) | Extra layer over Media Foundation, when we need exact control of raw frames |
-| CUDA | Works only on NVIDIA; `wgpu` works on most GPUs. Reconsider if speed is insufficient |
-| OpenCV inside the app | Heavy C++ dependency for the few functions we need |
-| Tauri / web interface | Sending large live 3D data to a web view adds work |
+| CUDA | `wgpu` shares data with the 3D view and needs no extra toolkit. This PC has an NVIDIA card, so CUDA is a real fallback if speed is insufficient |
+| OpenCV inside the app | Heavy C++ dependency for the few functions we need. Acceptable fallback if marker detection proves too slow to write |
+| Tauri / web interface | Sending large live 3D data to a web view adds work, and a polished look isn't a priority |
 
 ## Still to confirm
 
 - The exact video format Windows offers for the depth camera (V-01).
 - That Media Foundation sustains full speed without losing frames (V-02).
 - Whether the CPU is fast enough for live processing, or the GPU is needed from M4.
-- The meshing method (M-03).
+- The meshing method (M-03). An existing C++ library is acceptable here.
 - Turntable control (T-10). Revopoint's uses Bluetooth; a library such as `btleplug` would be evaluated then.
