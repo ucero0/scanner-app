@@ -1,6 +1,6 @@
 //! The markers found so far (story T-04).
 
-use nalgebra::{Point3, Vector3};
+use nalgebra::Point3;
 
 use crate::pose::{Pose, find_pose};
 
@@ -14,20 +14,23 @@ const MIN_FIRST_MARKERS: usize = 4;
 /// Markers in the position they had when the map was started.
 #[derive(Debug, Clone)]
 pub struct MarkerMap {
+    /// Average position of every marker.
     known: Vec<Point3<f64>>,
+    /// How often each known marker was seen.
+    sightings: Vec<u32>,
     candidates: Vec<Candidate>,
 }
 
 #[derive(Debug, Clone)]
 struct Candidate {
-    sum: Vector3<f64>,
+    average: Point3<f64>,
     sightings: u32,
 }
 
-impl Candidate {
-    fn average(&self) -> Point3<f64> {
-        Point3::from(self.sum / f64::from(self.sightings))
-    }
+/// Adds one sighting to an average.
+fn include(average: &mut Point3<f64>, sightings: &mut u32, place: Point3<f64>) {
+    *sightings += 1;
+    *average += (place - *average) / f64::from(*sightings);
 }
 
 impl MarkerMap {
@@ -35,6 +38,7 @@ impl MarkerMap {
     pub fn start(seen: &[Point3<f64>]) -> Option<Self> {
         (seen.len() >= MIN_FIRST_MARKERS).then(|| Self {
             known: seen.to_vec(),
+            sightings: vec![1; seen.len()],
             candidates: Vec::new(),
         })
     }
@@ -43,10 +47,15 @@ impl MarkerMap {
         &self.known
     }
 
-    /// Finds where a view fits and learns the markers that are new in it.
+    /// Finds where a view fits, improves the markers it shows and learns the
+    /// ones that are new.
     /// `None` means tracking is lost; the map then stays unchanged.
     pub fn track(&mut self, seen: &[Point3<f64>]) -> Option<Pose> {
         let pose = find_pose(seen, &self.known)?;
+        for &(s, marker) in &pose.pairs {
+            let place = pose.motion * seen[s];
+            include(&mut self.known[marker], &mut self.sightings[marker], place);
+        }
         for point in seen {
             let place = pose.motion * point;
             if self.known.iter().all(|m| (m - place).norm() > SAME_MARKER) {
@@ -57,27 +66,27 @@ impl MarkerMap {
     }
 
     fn note(&mut self, place: Point3<f64>) {
-        let is_same = |c: &Candidate| (c.average() - place).norm() < SAME_MARKER;
+        let is_same = |c: &Candidate| (c.average - place).norm() < SAME_MARKER;
         let Some(index) = self.candidates.iter().position(is_same) else {
             self.candidates.push(Candidate {
-                sum: place.coords,
+                average: place,
                 sightings: 1,
             });
             return;
         };
         let candidate = &mut self.candidates[index];
-        candidate.sum += place.coords;
-        candidate.sightings += 1;
+        include(&mut candidate.average, &mut candidate.sightings, place);
         if candidate.sightings >= MIN_SIGHTINGS {
-            self.known
-                .push(self.candidates.swap_remove(index).average());
+            let marker = self.candidates.swap_remove(index);
+            self.known.push(marker.average);
+            self.sightings.push(marker.sightings);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use nalgebra::Isometry3;
+    use nalgebra::{Isometry3, Vector3};
 
     use super::*;
 
@@ -109,6 +118,22 @@ mod tests {
             assert!((pose.motion.rotation.angle().to_degrees() - expected).abs() < 0.01);
         }
         assert_eq!(map.markers().len(), plate.len());
+    }
+
+    #[test]
+    fn repeated_sightings_correct_a_bad_first_one() {
+        let plate = ring();
+        let mut first = plate.clone();
+        first[3].z += 0.3;
+        let mut map = MarkerMap::start(&first).unwrap();
+        for _ in 0..100 {
+            map.track(&plate).unwrap();
+        }
+        // Compared by distances, because the whole map may shift a little.
+        for (marker, truth) in map.markers().iter().zip(&plate) {
+            let found = (marker - map.markers()[3]).norm();
+            assert!((found - (truth - plate[3]).norm()).abs() < 0.01);
+        }
     }
 
     #[test]

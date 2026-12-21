@@ -132,6 +132,9 @@ enum Command {
         near: f64,
         #[arg(long, default_value_t = 600.0)]
         far: f64,
+        /// Save every marker position as a CSV table
+        #[arg(long, value_name = "FILE")]
+        save: Option<PathBuf>,
     },
     /// Make 3D points from Revo Scan's flat board images and measure flatness
     Board {
@@ -205,13 +208,14 @@ fn main() -> Result<()> {
             diameter,
             near,
             far,
+            save,
         } => {
             let settings = MarkerSettings {
                 diameter,
                 near,
                 far,
             };
-            track::follow(&folder, &settings)
+            track::follow(&folder, &settings, save.as_deref())
         }
         Command::Board {
             folder,

@@ -300,12 +300,12 @@ As a developer, I want each marker's 3D centre and direction.
 As a user, I want the app to know how the scanner and object move relative to each other, so that all sides line up.
 - [x] Position is calculated from well-spread markers (`find_pose`). It needs four without an earlier position: three can fit a wrong place by chance.
 - [x] Wrong matches are rejected, and so are layouts that fit in more than one place, such as even rows. Tested on synthetic plates with noise, hidden markers and reflections.
-- [x] It works on a real recording with markers placed **at random** (`scanner track`). On `recordings/m4-table-still-01` it tracks all 179 frames, with markers typically within 0.017 mm of the map, and follows the scanner drifting by about 4 mm and 1.5 degrees.
+- [x] It works on a real recording with markers placed **at random** (`scanner track`). On `recordings/m4-table-still-01` it tracks all 179 frames, with markers typically within 0.017 mm of the map, and follows the scanner drifting by about 4 mm and 1.5 degrees. On `recordings/m4-table-turn-01` it tracks all 1,776 frames over 173 degrees of table turn.
 - [ ] Laser and marker data taken at different moments are time-aligned.
 
 ### T-04 🔨 P1: Build the marker map
 As a user, I want new markers added as I move.
-- [x] A new marker enters the map after five sightings in the same place, so brief reflections stay out. Tested on a synthetic full turn.
+- [x] A new marker enters the map after five sightings in the same place, so brief reflections stay out. Tested on a synthetic full turn. Every later sighting improves its average position.
 - [ ] Returning to the start position gives a measured drift.
 
 ### T-05 ⬜ P2: Recover lost tracking
@@ -314,6 +314,7 @@ As a user, I want scanning to resume when I return to a known area.
 
 ### T-06 ⬜ P2: Refine all positions
 As a user, I want the full scan optimised at the end, so that errors don't build up.
+- [ ] Find the cause of a smooth error that depends on where a marker is in view. On `recordings/m4-table-turn-01`, markers miss the averaged map by 0.046 mm; a simple correction by position would leave 0.022 mm. The likely cause is that the calibration has shifted slightly since it was made; the board test (L-05) can check this.
 - [ ] Drift is lower than before optimisation on reference recordings.
 
 ### T-07 ⬜ P1: Scan on a turntable with markers

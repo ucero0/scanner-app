@@ -1,7 +1,9 @@
+use std::fmt::Write;
+use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use device::{ReadableFile, StereoFrame};
 use nalgebra::Isometry3;
 use recon::DotKind;
@@ -14,10 +16,14 @@ use crate::points::load_rectifier;
 /// Turns are added up in steps of at least this many degrees. Adding every
 /// frame would also add up the tiny jitter between frames.
 const TURN_STEP: f64 = 2.0;
+/// One row per marker seen in a tracked frame. Positions are in millimetres,
+/// first as the scanner sees them, then in the map.
+const TABLE_HEADER: &str = "frame,time,marker,seen_x,seen_y,seen_z,map_x,map_y,map_z\n";
 /// Turn between two progress lines, in degrees.
 const REPORT_EVERY: f64 = 30.0;
 
-pub fn follow(folder: &Path, settings: &MarkerSettings) -> Result<()> {
+pub fn follow(folder: &Path, settings: &MarkerSettings, save: Option<&Path>) -> Result<()> {
+    let mut table = String::from(TABLE_HEADER);
     let mut reader = SessionReader::open(folder, Pace::OnRequest)?;
     let file = reader.calibration_file(ReadableFile::StereoCalibration.file_name())?;
     let rectifier = load_rectifier(&file)?;
@@ -56,6 +62,21 @@ pub fn follow(folder: &Path, settings: &MarkerSettings) -> Result<()> {
             step_start = last.rotation;
         }
         errors.push(pose.error);
+        for &(seen, marker) in &pose.pairs {
+            let (s, m) = (points[seen], pose.motion * points[seen]);
+            writeln!(
+                table,
+                "{},{:.4},{marker},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4}",
+                frames - 1,
+                raw.time.as_secs_f64(),
+                s.x,
+                s.y,
+                s.z,
+                m.x,
+                m.y,
+                m.z
+            )?;
+        }
         if turned - reported >= REPORT_EVERY {
             reported = turned;
             println!(
@@ -67,6 +88,9 @@ pub fn follow(folder: &Path, settings: &MarkerSettings) -> Result<()> {
     let Some(map) = map.filter(|_| !errors.is_empty()) else {
         bail!("no recognisable markers of {} mm found", settings.diameter);
     };
+    if let Some(path) = save {
+        fs::write(path, table).with_context(|| format!("could not write {}", path.display()))?;
+    }
     println!("Tracked {} of {frames} frames, lost {lost}", errors.len());
     println!("Markers in the map: {}", map.markers().len());
     println!(
