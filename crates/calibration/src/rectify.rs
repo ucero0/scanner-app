@@ -128,7 +128,7 @@ fn rectifying_rotations(
 }
 
 /// Applies lens distortion to a point on the plane one unit from the camera.
-fn distort(camera: &Camera, p: Vector2<f64>) -> Vector2<f64> {
+pub(crate) fn distort(camera: &Camera, p: Vector2<f64>) -> Vector2<f64> {
     let [k1, k2, p1, p2, k3] = camera.distortion;
     let r2 = p.norm_squared();
     let radial = 1.0 + r2 * (k1 + r2 * (k2 + r2 * k3));

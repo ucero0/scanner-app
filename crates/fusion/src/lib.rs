@@ -4,4 +4,4 @@ mod extent;
 mod ply;
 
 pub use extent::Extent;
-pub use ply::{CloudPoint, PlyError, read_ply, write_ply};
+pub use ply::{CloudPoint, ColoredPoint, PlyError, read_ply, write_colored_ply, write_ply};

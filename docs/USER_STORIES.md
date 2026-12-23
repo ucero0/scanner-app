@@ -27,7 +27,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-05, T-07, T-10 in progress |
 | [9. App interface](#epic-9-app-interface) | U-01 to U-09 | U-01 to U-06, U-09 in progress |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | ⬜ |
-| [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | H-01, H-02 in progress |
+| [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | H-01 to H-03 in progress |
 | [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
 
 ## Milestones
@@ -583,11 +583,15 @@ As a developer, I want depth in millimetres from format `0x109`. *Needs H-01.*
 - [ ] Accuracy is compared with the laser modes on an object of known size. So far only the repeat noise is known, from 5 frames: about 0.01 mm on the white bust and 0.15 mm on the black plate, where 94% is filled.
 - [ ] We know whether the depth has real 1600x1200 detail. Revo Scan also sends `0x702 800 600`; Without that command, no 2x2 blocks are repeated, so it is not simply an enlarged image. Neighbouring pixels share noise, so the scanner smooths over a few pixels.
 
-### H-03 ⬜ P3: Add colour
+### H-03 🔨 P3: Add colour
 As a user, I want colour from the RGB camera on my model.
 
-Revo Scan 6.4.5 offers colour only in its turntable mode (tried on 2026-12-23).
-- [ ] Every point gets a colour, saved in the PLY file.
+Revo Scan 6.4.5 offers colour only in its turntable mode (tried on 2026-12-23). Our app doesn't need the table for it. Details: [SCAN_MODES.md](SCAN_MODES.md), section 8.
+- [x] The app reads the colour camera's calibration: `Prgb.bin`, `Distort.bin` and `LC_RT.bin`, approved by the user on 2026-12-23. The layout is confirmed: markers placed by depth were 0.6 pixels from the same markers in the photo (middle value of 25).
+- [x] The photo has natural colours: the light goes off for it, without any new command.
+- [x] One HD view is saved as a PLY file with a colour for each point (`scanner depth-frame --color`). Points that the colour camera can't see are left out: about 1,200 of 716,000.
+- [ ] The same for a full turn of the table, with all views joined.
+- [ ] The app's window shows the colours.
 - [ ] The model gets an image texture. *Needs a mesh, M-03.*
 
 ## Epic 12: Release

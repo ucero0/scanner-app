@@ -8,7 +8,8 @@ use device::{ReadableFile, Scanner};
 fn reads_the_same_files_repeatedly() {
     let scanner = Scanner::connect().unwrap();
     assert_eq!(scanner.serial().len(), 17);
-    for file in ReadableFile::CALIBRATION {
+    let color = ReadableFile::COLOR_CALIBRATION;
+    for file in ReadableFile::CALIBRATION.into_iter().chain(color) {
         let first = scanner.read_file(file).unwrap();
         assert!(!first.is_empty());
         for _ in 0..5 {

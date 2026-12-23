@@ -17,6 +17,14 @@ pub struct CloudPoint {
     pub distance: f32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColoredPoint {
+    /// In millimetres.
+    pub position: Point3<f32>,
+    /// Red, green and blue.
+    pub color: [u8; 3],
+}
+
 #[derive(Debug, Error)]
 pub enum PlyError {
     #[error(transparent)]
@@ -44,6 +52,25 @@ pub fn write_ply(path: &Path, points: &[CloudPoint]) -> Result<(), PlyError> {
         }
         file.write_all(&point.frame.to_le_bytes())?;
         file.write_all(&point.distance.to_le_bytes())?;
+    }
+    Ok(file.flush()?)
+}
+
+/// The usual layout for coloured points, which other programs show in colour.
+pub fn write_colored_ply(path: &Path, points: &[ColoredPoint]) -> Result<(), PlyError> {
+    let mut file = BufWriter::new(File::create(path)?);
+    write!(
+        file,
+        "ply\nformat binary_little_endian 1.0\ncomment millimetres\nelement vertex {}\n\
+         property float x\nproperty float y\nproperty float z\nproperty uchar red\n\
+         property uchar green\nproperty uchar blue\nend_header\n",
+        points.len()
+    )?;
+    for point in points {
+        for value in point.position.iter() {
+            file.write_all(&value.to_le_bytes())?;
+        }
+        file.write_all(&point.color)?;
     }
     Ok(file.flush()?)
 }
@@ -186,6 +213,24 @@ mod tests {
         assert_eq!(read_ply(&path).unwrap(), points());
         write_ply(&path, &[]).unwrap();
         assert_eq!(read_ply(&path).unwrap(), []);
+    }
+
+    #[test]
+    fn colored_points_keep_their_place_and_color() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("color.ply");
+        let point = |i: u8| ColoredPoint {
+            position: Point3::new(f32::from(i), 2.0, 3.0),
+            color: [i, 20, 30],
+        };
+        write_colored_ply(&path, &[point(1), point(2)]).unwrap();
+        let positions: Vec<_> = read_ply(&path)
+            .unwrap()
+            .iter()
+            .map(|p| p.position.x)
+            .collect();
+        assert_eq!(positions, [1.0, 2.0]);
+        assert!(fs::read(&path).unwrap().ends_with(&[2, 20, 30]));
     }
 
     #[test]

@@ -1,11 +1,13 @@
 //! Loads the scanner's stereo calibration and turns pixels into 3D points
 //! (stories C-01 to C-03 and X-01).
 
+mod color;
 mod laser_lines;
 mod opencv_yaml;
 mod rectify;
 mod stereo;
 
+pub use color::ColorCalibration;
 pub use laser_lines::{LaserLine, LaserLines};
 pub use rectify::Rectifier;
 pub use stereo::{Camera, StereoCalibration};

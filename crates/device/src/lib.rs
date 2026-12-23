@@ -4,6 +4,7 @@
 //! exposes approved files ([`ReadableFile`]) and approved settings
 //! ([`Setting`]). It must never accept free-form paths or shell text.
 
+mod color_frame;
 mod conflict;
 mod depth_frame;
 mod laser;
@@ -15,6 +16,7 @@ mod stereo_frame;
 mod temperature;
 mod video;
 
+pub use color_frame::ColorFrame;
 pub use depth_frame::{DepthFrame, DepthSize, InfraredImage};
 pub use laser::{CommandError, FullFieldBrightness, LaserMode, LaserSetup, Surface};
 pub use reader::ReadError;
@@ -33,17 +35,34 @@ pub enum ReadableFile {
     LaserCalibration,
     /// Temperature during calibration, as JSON.
     CalibrationTemperature,
+    /// Focal length and centre of the colour camera. The user approved this
+    /// file and the next two on 2026-12-23.
+    ColorCamera,
+    /// Lens distortion of the colour camera.
+    ColorDistortion,
+    /// Position of the colour camera, seen from the left infrared camera.
+    ColorPosition,
 }
 
 impl ReadableFile {
     /// The files every recording needs.
     pub const CALIBRATION: [Self; 2] = [Self::StereoCalibration, Self::LaserCalibration];
 
+    /// The files needed to give points a colour.
+    pub const COLOR_CALIBRATION: [Self; 3] = [
+        Self::ColorCamera,
+        Self::ColorDistortion,
+        Self::ColorPosition,
+    ];
+
     pub fn file_name(self) -> &'static str {
         match self {
             Self::StereoCalibration => "camparam.yaml",
             Self::LaserCalibration => "metroExtra.bin",
             Self::CalibrationTemperature => "calibTemperature.json",
+            Self::ColorCamera => "Prgb.bin",
+            Self::ColorDistortion => "Distort.bin",
+            Self::ColorPosition => "LC_RT.bin",
         }
     }
 
@@ -52,6 +71,9 @@ impl ReadableFile {
             Self::StereoCalibration => "/data/camparam/camparam.yaml",
             Self::LaserCalibration => "/data/camparam/metroExtra.bin",
             Self::CalibrationTemperature => "/data/camparam/calibTemperature.json",
+            Self::ColorCamera => "/data/camparam/Prgb.bin",
+            Self::ColorDistortion => "/data/camparam/Distort.bin",
+            Self::ColorPosition => "/data/camparam/LC_RT.bin",
         }
     }
 }

@@ -436,7 +436,7 @@ Turn a step, stop, take one or more HD frames, repeat until 360 degrees. Turning
 
 "Auto Turntable" always uses HD at 1600x1200, exposure 6000, with triggered shots (5c). Its settings: step 5 to 30 degrees, 35 to 90 seconds per turn, direction, and up to five turns, each with its own tilt from -30 to 30 degrees.
 
-Before opening the video it writes 0 to `/dev/zx_misc`, which its log calls the "hard sync" switch. The other modes write 1. Our app doesn't need that switch for reliable shots at 1600x1200 ✅. It may matter for taking colour at the same moment ❓.
+Before opening the video it writes 0 to `/dev/zx_misc`, which its log calls the "hard sync" switch. The other modes write 1. Our app doesn't need that switch for reliable shots at 1600x1200 ✅. Nor does it need it for colour (section 8) ✅.
 
 Each step took about 4.5 seconds in a test of six steps on 2026-12-23:
 
@@ -458,16 +458,39 @@ These only ask for values and never turn on the light. ✅
 | `scanner temperature` | Processor and internal sensors, and `/data/camparam/calibTemperature.json` | A warning if the scanner is more than 5 °C from its calibration temperature. That limit is a guess |
 | `scanner turntable info` | Version, turn angle and tilt | Checking the table. Nothing moves |
 
-These three files are the only ones our app may read.
+| `scanner depth-frame --color` (this command **does** turn on the light) | `Prgb.bin`, `Distort.bin` and `LC_RT.bin` in `/data/camparam/` | Focal length, centre, distortion and position of the colour camera |
+
+These six files are the only ones our app may read.
 
 ## 8. Colour camera
 
-Not used by our app yet (story H-03). 📄
+`scanner depth-frame <folder> --color` takes a shot and a photo and saves the points with their colours (story H-03) ✅. Tested on 2026-12-23 with the table still. The turntable scan and the app's window don't use colour yet.
 
-- **Video:** Windows offers `NV12` and `MJPG`, both 1600x1200 at 10 frames per second.
-- **When:** in Revo Scan 6.4.5 only with "Auto Turntable" ✅. There, "Color Scanning" turns it on, with automatic exposure and white balance. The video is opened at 1600x1200 and 10 frames per second even before that. The Color button did nothing with laser lines (Marker) or HD with Feature tracking.
-- **To colour points**, we also need the colour camera's own calibration and its position relative to the left infrared camera. Both are on the scanner (`Prgb.bin`, `Distort.bin`, `LC_RT.bin`), but reading them must be approved first.
-- **Steps:** move each 3D point into the colour camera's view, find its pixel, and take the colour. An image texture also needs a mesh (story M-03).
+- **Video:** Windows offers `NV12` and `MJPG`, both 1600x1200 at 10 frames per second. We use `NV12`: a full-size brightness image, then one colour for each 2x2 block. Code: [color_frame.rs](../crates/device/src/color_frame.rs).
+- **It follows the depth camera** ✅: with the scanner's normal settings, one photo comes with each 1600x1200 depth frame, also with each triggered shot. No photo came with the colour camera alone, or with 800x600 depth.
+- **The HD light spoils photos** ✅: they show its blue stripes. So we switch the light off for the photo. The light sometimes comes on by itself when the video opens, so the photo is never taken before the light has been switched off by command.
+- **In Revo Scan 6.4.5** colour works only with "Auto Turntable" ✅. There, "Color Scanning" turns it on, with automatic exposure and white balance. The Color button did nothing with laser lines (Marker) or HD with Feature tracking. Our app doesn't need the turntable for it.
+
+### Workflow
+
+1. Read the calibration of the infrared cameras and the colour camera.
+2. Open the depth video at 1600x1200, wait for a frame, then open the colour video.
+3. Turn on the HD light and take the shot (5a).
+4. `0xb04 0`: light off. Then `0x484 1`: this shot has no depth, but its photo has natural colours.
+5. For another view, `0xb04 1` brings the light and the depth back ✅.
+
+No other command is needed. Revo Scan also sends `SetCmd s 0x104` and uses `/dev/zx_misc` (section 6).
+
+### How a point gets its colour
+
+1. Turn the depth pixel into a 3D point, seen from the straightened left infrared camera.
+2. Move it to the colour camera: `R * point + T`, both from `LC_RT.bin` (12 numbers of 4 bytes: 9 for the rotation, 3 for the position in mm).
+3. Find its pixel with the focal length and centre (`Prgb.bin`: width and height in 2 bytes each, then 9 numbers) and the distortion (`Distort.bin`: 5 numbers).
+4. Take the colour of that pixel. The colour camera sits 28 mm from the left one, so it can't see every point. A point more than 3 mm behind another at the same place is left out.
+
+On the marker plate, 24 of 25 markers placed this way were within 1.4 pixels of the same markers in the photo, half of them within 0.6. The other one is partly hidden by the bust. Code: [color.rs](../crates/calibration/src/color.rs), [coloring.rs](../crates/scanning/src/coloring.rs).
+
+An image texture, sharper than one colour per point, also needs a mesh (story M-03).
 
 ## 9. Commands we don't send
 
@@ -489,7 +512,6 @@ Commands for firmware, recovery, network, region code and writing files are forb
 
 | Question | How to find out |
 |---|---|
-| Is "hard sync" needed to match colour with depth? | Study `/dev/zx_misc` first: it is not a register |
 | Are Revo Scan's values for shiny metal better than ours? | Compare both on a shiny object |
 | Why did the scanner once send no video and then leave USB for a moment? Seen on 2026-12-23, about 4 minutes after closing Revo Scan. It came back by itself | Watch whether it happens again after using Revo Scan |
 | Can the table turn slowly during HD? | Compare a slow turn with a still table |

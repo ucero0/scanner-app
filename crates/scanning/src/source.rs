@@ -137,6 +137,12 @@ impl LaserCamera {
         Ok(laser.map_or(Ok(()), LaserMode::take_shot)?)
     }
 
+    /// Switches only the light. The other settings stay as they are.
+    pub fn set_light(&mut self, is_on: bool) -> Result<(), ScanError> {
+        let laser = self.laser.as_mut();
+        Ok(laser.map_or(Ok(()), |laser| laser.set_power(is_on))?)
+    }
+
     /// Frames that arrived during set-up have mixed settings.
     fn skip_waiting_frames(&self) {
         while self.stream.next_frame(Duration::ZERO).is_ok() {}
@@ -176,8 +182,7 @@ impl LaserCamera {
 
 impl Laser for LaserCamera {
     fn switch(&mut self, is_on: bool) -> Result<(), ScanError> {
-        let laser = self.laser.as_mut();
-        Ok(laser.map_or(Ok(()), |laser| laser.set_power(is_on))?)
+        self.set_light(is_on)
     }
 
     fn next_frame(&mut self, timeout: Duration) -> Result<RawFrame, VideoError> {

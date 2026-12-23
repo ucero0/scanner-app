@@ -6,9 +6,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use device::{DepthFrame, DepthSize, FullFieldBrightness, InfraredImage, RawFrame, VideoError};
+use calibration::{ColorCalibration, StereoCalibration};
+use device::{
+    ColorFrame, DepthFrame, DepthSize, FullFieldBrightness, InfraredImage, RawFrame, ReadableFile,
+    Scanner, VideoError,
+};
+use fusion::write_colored_ply;
 use image::{ExtendedColorType, save_buffer};
-use scanning::LaserCamera;
+use scanning::{ColorCamera, LaserCamera, color_points};
 
 use crate::video::{check_laser_allowed, watch_for_interrupt};
 
@@ -27,6 +32,7 @@ pub fn save_frames(
     count: u32,
     size: DepthSize,
     brightness: FullFieldBrightness,
+    with_color: bool,
     allow_laser: bool,
 ) -> Result<()> {
     check_laser_allowed(allow_laser)?;
@@ -35,15 +41,23 @@ pub fn save_frames(
     fs::create_dir(folder)
         .with_context(|| format!("could not create a new folder {}", folder.display()))?;
     let interrupted = watch_for_interrupt()?;
+    let calibration = with_color.then(CalibrationFiles::read).transpose()?;
     let mut camera = LaserCamera::open_depth(size)
         .context("could not open Full-field HD video; `scanner formats` lists what is offered")?;
     println!("Waiting for a frame. The first one can take 15 seconds.");
     let start = Instant::now();
     wait_for_frame(|t| camera.next_frame(t), FRAME_TIMEOUT, &interrupted)?;
     println!("Video runs after {:.1} s", start.elapsed().as_secs_f64());
+    let color = match calibration {
+        Some(calibration) => Some(Color {
+            calibration,
+            camera: ColorCamera::open().context("could not open the colour camera")?,
+        }),
+        None => None,
+    };
     camera.light_full_field(size, brightness)?;
     let mut frames = Vec::new();
-    let result = (0..count).try_for_each(|_| {
+    let result: Result<()> = (0..count).try_for_each(|_| {
         let raw = match size {
             DepthSize::Small => {
                 wait_for_frame(|t| camera.next_frame(t), FRAME_TIMEOUT, &interrupted)?
@@ -61,13 +75,102 @@ pub fn save_frames(
         frames.push(raw);
         Ok(())
     });
+    let photo = match (&result, &color) {
+        (Ok(()), Some(color)) => {
+            Some(take_photo(&mut camera, &color.camera, &interrupted)).transpose()
+        }
+        _ => Ok(None),
+    };
     // Laser off before the slower work of saving.
     drop(camera);
     for raw in &frames {
         save(folder, raw, size)?;
     }
     println!("Saved {} frame(s) to {}", frames.len(), folder.display());
-    result
+    result?;
+    if let (Some(color), Some(photo), Some(raw)) = (&color, photo?, frames.last()) {
+        save_colored(folder, raw, &photo, &color.calibration)?;
+    }
+    Ok(())
+}
+
+/// What is needed to give the points a colour.
+struct Color {
+    calibration: CalibrationFiles,
+    camera: ColorCamera,
+}
+
+struct CalibrationFiles {
+    stereo: StereoCalibration,
+    color: ColorCalibration,
+}
+
+impl CalibrationFiles {
+    fn read() -> Result<Self> {
+        let scanner = Scanner::connect()?;
+        let stereo = scanner.read_file(ReadableFile::StereoCalibration)?;
+        let text = str::from_utf8(&stereo).context("the calibration is not text")?;
+        let stereo = StereoCalibration::from_yaml(text)?;
+        stereo.check_serial(scanner.serial())?;
+        let color = ColorCalibration::from_files(
+            &scanner.read_file(ReadableFile::ColorCamera)?,
+            &scanner.read_file(ReadableFile::ColorDistortion)?,
+            &scanner.read_file(ReadableFile::ColorPosition)?,
+        )?;
+        Ok(Self { stereo, color })
+    }
+}
+
+/// Takes a photo without the blue light, whose stripes would cover the colours.
+/// The scanner only takes one together with a shot, whose depth is not used.
+fn take_photo(
+    camera: &mut LaserCamera,
+    color: &ColorCamera,
+    interrupted: &AtomicBool,
+) -> Result<RawFrame> {
+    camera.set_light(false)?;
+    repeat_unanswered(|| {
+        color.skip_waiting_photos();
+        camera.take_shot()?;
+        wait_for_frame(|t| color.next_photo(t), SHOT_TIMEOUT, interrupted)
+    })
+}
+
+fn save_colored(
+    folder: &Path,
+    raw: &RawFrame,
+    photo: &RawFrame,
+    calibration: &CalibrationFiles,
+) -> Result<()> {
+    let pixels = ColorFrame::new(photo)?.to_rgb();
+    let path = folder.join("photo.png");
+    let (width, height) = (ColorFrame::WIDTH as u32, ColorFrame::HEIGHT as u32);
+    save_buffer(
+        &path,
+        pixels.as_flattened(),
+        width,
+        height,
+        ExtendedColorType::Rgb8,
+    )
+    .with_context(|| format!("could not write {}", path.display()))?;
+
+    let size = DepthSize::Full;
+    let depth = DepthFrame::new(raw, size)?.depth();
+    let depth = depth
+        .iter()
+        .map(|&d| (d > 0).then(|| f64::from(d) * DepthFrame::STEP_MM));
+    let projection = &calibration.stereo.rectified_left;
+    let colored = color_points(depth, size.width(), projection, &calibration.color, &pixels);
+    let path = folder.join("colored.ply");
+    write_colored_ply(&path, &colored.points)
+        .with_context(|| format!("could not write {}", path.display()))?;
+    println!(
+        "Saved {} coloured points to {}; the photo does not show {} others",
+        colored.points.len(),
+        path.display(),
+        colored.hidden
+    );
+    Ok(())
 }
 
 /// Asks again when a shot gives no frame, as Revo Scan does (story H-01).

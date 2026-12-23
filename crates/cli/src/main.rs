@@ -77,6 +77,9 @@ enum Command {
         /// "Exposure" in Revo Scan
         #[arg(long, default_value = "1", value_parser = parse_brightness)]
         brightness: FullFieldBrightness,
+        /// Also take a photo and save the last frame as coloured points
+        #[arg(long, conflicts_with = "small")]
+        color: bool,
         /// Confirm that the laser may light up. Point it away from eyes first
         #[arg(long)]
         allow_laser: bool,
@@ -228,6 +231,7 @@ fn main() -> Result<()> {
             count,
             small,
             brightness,
+            color,
             allow_laser,
         } => {
             let size = if small {
@@ -235,7 +239,7 @@ fn main() -> Result<()> {
             } else {
                 DepthSize::Full
             };
-            full_field::save_frames(&folder, count, size, brightness, allow_laser)
+            full_field::save_frames(&folder, count, size, brightness, color, allow_laser)
         }
         Command::Speed { seconds, camera } => video::speed(seconds, &camera),
         Command::Record {
@@ -356,10 +360,13 @@ fn read_calibration(compare: Option<&Path>, save: Option<&Path>) -> Result<()> {
     );
 
     let laser = scanner.read_file(ReadableFile::LaserCalibration)?;
-    let files = [
+    let mut files = vec![
         (ReadableFile::StereoCalibration, stereo),
         (ReadableFile::LaserCalibration, laser),
     ];
+    for file in ReadableFile::COLOR_CALIBRATION {
+        files.push((file, scanner.read_file(file)?));
+    }
     for (file, data) in &files {
         println!("Read {} ({} bytes)", file.file_name(), data.len());
     }
