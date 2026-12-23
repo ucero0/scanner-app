@@ -18,7 +18,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 |---|---|---|
 | [0. Research](#epic-0-research) | R-01 to R-12 | ✅ Done |
 | [1. Project setup](#epic-1-project-setup) | S-01 to S-04 | S-01 to S-03 done |
-| [2. Scanner connection](#epic-2-scanner-connection-and-commands) | D-01 to D-08 | D-02 to D-04 done; D-01, D-05, D-08 in progress |
+| [2. Scanner connection](#epic-2-scanner-connection-and-commands) | D-01 to D-08 | D-02 to D-04 done; D-01, D-05 to D-08 in progress |
 | [3. Video capture](#epic-3-video-capture) | V-01 to V-05 | V-01 done; V-02 to V-04 in progress |
 | [4. Recording and replay](#epic-4-recording-and-replay) | P-01 to P-03 | P-01, P-02 done |
 | [5. Calibration](#epic-5-calibration) | C-01 to C-04 | C-01 to C-03 done |
@@ -127,13 +127,32 @@ As a user, I want to turn the laser on and off, so that I can scan.
 - [ ] The laser turns off on stop, on normal exit, after a handled error and on Ctrl+C. The commands (`0xb04 0` → `0xb01 0` → `0xb05 0`, as logged) work: the user saw the laser go off after a normal recording on 2026-12-21. Errors and Ctrl+C are tested offline only.
 - [x] Pause switches the laser off and keeps the camera open, so that Continue takes 0.15 seconds instead of 5.7. The user saw the laser go off on 2026-12-23, in three pauses with cross lines; the pictures confirmed it within 0.23 seconds. The app checks in the pictures that no long line is left. If it can't tell, or a line appears later, it closes the camera as before. Revo Scan also keeps the camera open, and its code shows no command that turns the laser off.
 - [x] Pause switches the blue light off too, with `0xb01`. The user saw both lights go off on 2026-12-23. Continue then takes 0.3 seconds.
-- [ ] Tracking continues after such a pause, with the blue light as bright as before. The test scan saw too few markers from the start, so it could not show this.
+- [x] Tracking continues after such a pause. In `scans/scan-5.ply` (2026-12-23, single line, one Continue), points from before and after the pause are typically 0.025 mm apart, the same as within a stretch without a pause (0.030 mm).
+- [x] The same with cross lines, in `scans/scan-6.ply` (2026-12-23): typically 0.026 mm apart. Both parts overlap little there, so only 781 points could be compared.
 - [ ] We test and document what the laser does if the app crashes.
 
-### D-06 ⬜ P1: Recover from disconnection
+### D-06 🔨 P1: Recover from disconnection
 As a user, I want the app to survive an unplugged cable or scanner reset, so that I don't lose my work.
 - [ ] The app detects a lost scanner or stalled video and reports it.
-- [ ] After reconnection it replays the full start-up sequence.
+- [x] After reconnection it replays the full start-up sequence. On 2026-12-23 the user pulled the cable during a pause. Resume, 34 seconds after the loss, opened the camera at the first try, and the scan went on for 90 seconds.
+- [ ] The scan so far can be continued or saved. Continuing works on the scanner: in `scans/scan-6.ply`, points from before and after the cable was pulled are typically 0.035 mm apart, the same as within a stretch without a break (0.037 mm). Saving while the scanner is still gone is tested offline only.
+
+How it works since 2026-12-23: when the video stops, no image comes for 2 seconds, an image arrives incomplete or a USB command fails, the app closes the camera and pauses the scan with a message. Points and markers stay in memory. Resume always starts the camera and the whole laser sequence again, not sooner than 3 seconds after the camera closed. If that fails, the scan stays paused and Resume can be pressed again. Stop, then Save, keeps what is there. A damaged recording still ends the scan and keeps its points.
+
+**Tested offline, with stand-ins for the scanner:**
+- Loss during a scan, during a pause and during Resume. Each one pauses the scan and is reported, and the source is closed.
+- After the scanner is back, nothing starts until Resume is pressed.
+- A scan continued with the scanner in another place lines up with its first part, and the saved file is right.
+- A scan can be saved after a loss during a scan or a pause, without continuing.
+
+**Not tested on the scanner:**
+- A cable pulled while scanning, not during a pause. During a pause, Windows reports 0xC00D3EA2 ("device is no longer present") for the camera and error 1167 for the commands.
+- How soon a loss is reported, and what happens when the USB controller resets.
+- How long the scanner needs to be ready after it is plugged in again. If Resume comes too early, it should fail and can be pressed again.
+- Whether the laser goes off if the video stalls while the cable stays in. The app sends the off commands and closes the camera, but without pictures it can't check. Its message says to unplug the scanner if the laser is still on.
+- What happens if Windows never answers while the camera opens or closes. The app sets no time limit for opening, so Stop would then wait and the scan could not be saved.
+
+If the app has already closed the camera during a pause, it notices a pulled cable only at Resume.
 
 ### D-07 🔨 P1: Choose the object type
 As a user, I want to say whether an object is normal, dark or shiny, so that dark areas don't stay empty.

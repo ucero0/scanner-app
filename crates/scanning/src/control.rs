@@ -40,6 +40,10 @@ impl Control {
         self.change(|state| (state == State::Paused).then_some(State::Running));
     }
 
+    pub fn is_paused(&self) -> bool {
+        self.state() == State::Paused
+    }
+
     pub fn stop(&self) {
         self.change(|state| (state != State::Cancelled).then_some(State::Stopped));
     }

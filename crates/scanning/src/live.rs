@@ -65,10 +65,19 @@ pub struct Update {
     pub progress: Progress,
 }
 
+/// What a running scan reports.
+pub enum News {
+    Update(Box<Update>),
+    /// The scanner is gone or its video stopped (story D-06). The source is
+    /// closed and the scan paused, with everything it has so far. Only
+    /// `Control::resume` starts the source again.
+    Lost(ScanError),
+}
+
 /// The result of a scan.
 pub struct Outcome {
     pub finished: Finished,
-    /// Why the source ended early, for example a pulled cable.
+    /// Why the source ended early, for example a damaged recording.
     pub interrupted: Option<ScanError>,
 }
 
@@ -79,7 +88,7 @@ pub fn run_live(
     rectifier: &Rectifier,
     settings: &ScanSettings,
     control: &Control,
-    mut report: impl FnMut(Update) -> bool,
+    mut report: impl FnMut(News) -> bool,
 ) -> Result<Outcome, ScanError> {
     let (sender, frames) = bounded(QUEUE_FRAMES);
     let meter = Mutex::new(Meter::default());
@@ -94,7 +103,13 @@ pub fn run_live(
     })
 }
 
-type Queued = Result<RawFrame, ScanError>;
+enum Queued {
+    Frame(RawFrame),
+    /// More frames can follow.
+    Lost(ScanError),
+    /// Always the last one.
+    Failed(ScanError),
+}
 
 fn read(
     source: &mut impl LiveSource,
@@ -108,7 +123,7 @@ fn read(
     control.set_source_on(false);
     if let Err(error) = result {
         // If nobody listens any more, the scan was cancelled.
-        _ = queue.send(Err(error));
+        _ = queue.send(Queued::Failed(error));
     }
 }
 
@@ -119,39 +134,72 @@ fn read_frames(
     control: &Control,
 ) -> Result<(), ScanError> {
     loop {
-        match control.state() {
-            State::Running => {}
-            State::Paused => {
-                source.pause();
-                control.set_source_on(false);
-                while control.wait_while_paused(PAUSE_CHECK) == State::Paused {
-                    if !source.is_still_off() {
-                        control.set_source_on(true);
-                        source.close();
-                        control.set_source_on(false);
-                    }
-                }
-                if control.state() == State::Running {
-                    control.set_source_on(true);
-                    source.resume()?;
-                    lock(meter).restart();
-                }
-                continue;
-            }
+        let result = match control.state() {
+            State::Running => read_frame(source, queue, meter, control),
+            State::Paused => sit_out_pause(source, meter, control).map(|()| true),
             State::Stopped | State::Cancelled => return Ok(()),
+        };
+        match result {
+            Ok(true) => {}
+            Ok(false) => return Ok(()),
+            Err(error) if error.is_scanner_loss() => {
+                tracing::warn!(%error, "the scanner was lost");
+                source.close();
+                control.set_source_on(false);
+                // The laser must not come on again by itself, so the user has
+                // to continue.
+                control.pause();
+                if queue.send(Queued::Lost(error)).is_err() {
+                    return Ok(());
+                }
+            }
+            Err(error) => return Err(error),
         }
-        source.set_brightness(control.brightness())?;
-        let Some(frame) = source.next_frame(FRAME_TIMEOUT)? else {
-            return Ok(());
-        };
-        let (time, number) = (Instant::now(), frame.number);
-        let is_used = match queue.try_send(Ok(frame)) {
-            Ok(()) => true,
-            Err(TrySendError::Full(_)) => false,
-            Err(TrySendError::Disconnected(_)) => return Ok(()),
-        };
-        lock(meter).add(time, number, is_used);
     }
+}
+
+/// Returns `false` when there is nothing more to read.
+fn read_frame(
+    source: &mut impl LiveSource,
+    queue: &Sender<Queued>,
+    meter: &Mutex<Meter>,
+    control: &Control,
+) -> Result<bool, ScanError> {
+    source.set_brightness(control.brightness())?;
+    let Some(frame) = source.next_frame(FRAME_TIMEOUT)? else {
+        return Ok(false);
+    };
+    let (time, number) = (Instant::now(), frame.number);
+    let is_used = match queue.try_send(Queued::Frame(frame)) {
+        Ok(()) => true,
+        Err(TrySendError::Full(_)) => false,
+        Err(TrySendError::Disconnected(_)) => return Ok(false),
+    };
+    lock(meter).add(time, number, is_used);
+    Ok(true)
+}
+
+/// Keeps the laser off until the user continues or ends the scan.
+fn sit_out_pause(
+    source: &mut impl LiveSource,
+    meter: &Mutex<Meter>,
+    control: &Control,
+) -> Result<(), ScanError> {
+    source.pause()?;
+    control.set_source_on(false);
+    while control.wait_while_paused(PAUSE_CHECK) == State::Paused {
+        if !source.is_still_off()? {
+            control.set_source_on(true);
+            source.close();
+            control.set_source_on(false);
+        }
+    }
+    if control.state() == State::Running {
+        control.set_source_on(true);
+        source.resume()?;
+        lock(meter).restart();
+    }
+    Ok(())
 }
 
 fn lock(meter: &Mutex<Meter>) -> MutexGuard<'_, Meter> {
@@ -165,7 +213,7 @@ fn calculate(
     rectifier: &Rectifier,
     settings: &ScanSettings,
     control: &Control,
-    report: &mut impl FnMut(Update) -> bool,
+    report: &mut impl FnMut(News) -> bool,
 ) -> Result<Outcome, ScanError> {
     let mut scan = Scan::default();
     let mut preview = Preview::default();
@@ -181,11 +229,13 @@ fn calculate(
         }
         let batch = std::iter::once(first).chain(frames.try_iter().take(BATCH - 1));
         let mut raws = Vec::with_capacity(BATCH);
-        for frame in batch {
-            match frame {
-                Ok(raw) => raws.push(raw),
-                // Always the last one. Frames before it still count.
-                Err(error) => interrupted = Some(error),
+        let mut lost = None;
+        // Frames before a problem still count.
+        for queued in batch {
+            match queued {
+                Queued::Frame(raw) => raws.push(raw),
+                Queued::Lost(error) => lost = Some(error),
+                Queued::Failed(error) => interrupted = Some(error),
             }
         }
         let seen: Result<Vec<_>, ScanError> = raws
@@ -238,7 +288,8 @@ fn calculate(
             images,
             progress,
         };
-        if !report(update) {
+        let news = [News::Update(Box::new(update))].into_iter();
+        if !news.chain(lost.map(News::Lost)).all(&mut *report) {
             return Err(ScanError::Cancelled);
         }
     }
@@ -259,8 +310,9 @@ fn calculate(
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
-    use device::{STEREO_HEIGHT, STEREO_WIDTH};
+    use device::{CommandError, ConnectError, ReadError, STEREO_HEIGHT, STEREO_WIDTH, VideoError};
     use recording::{FrameSource, RecordingError};
 
     use super::*;
@@ -274,6 +326,9 @@ mod tests {
         is_paused: bool,
         /// Whether the laser comes on again by itself during a pause.
         relights: bool,
+        /// Shared with the test, which pulls the cable.
+        is_unplugged: Arc<AtomicBool>,
+        is_open: bool,
         events: Arc<Mutex<Vec<String>>>,
     }
 
@@ -281,11 +336,19 @@ mod tests {
         fn note(&self, event: impl Into<String>) {
             self.events.lock().unwrap().push(event.into());
         }
+
+        fn is_unplugged(&self) -> bool {
+            self.is_unplugged.load(Ordering::SeqCst)
+        }
     }
 
     impl FrameSource for Dark {
         fn next_frame(&mut self, _: Duration) -> Result<Option<RawFrame>, RecordingError> {
             assert!(!self.is_paused, "read during a pause");
+            self.is_open = true;
+            if self.is_unplugged() {
+                return Err(VideoError::Stalled(FRAME_TIMEOUT).into());
+            }
             if self.left == 0 && self.fails {
                 return Err(RecordingError::Damaged("test"));
             }
@@ -303,23 +366,32 @@ mod tests {
     }
 
     impl LiveSource for Dark {
-        fn pause(&mut self) {
+        fn pause(&mut self) -> Result<(), ScanError> {
             self.is_paused = true;
             self.note("pause");
+            Ok(())
         }
 
-        fn is_still_off(&mut self) -> bool {
-            !std::mem::take(&mut self.relights)
+        fn is_still_off(&mut self) -> Result<bool, ScanError> {
+            if self.is_open && self.is_unplugged() {
+                return Err(VideoError::Ended.into());
+            }
+            Ok(!std::mem::take(&mut self.relights))
         }
 
         fn close(&mut self) {
             self.is_paused = true;
+            self.is_open = false;
             self.note("close");
         }
 
         fn resume(&mut self) -> Result<(), ScanError> {
+            if self.is_unplugged() {
+                self.note("failed resume");
+                return Err(ConnectError::NotConnected.into());
+            }
             self.is_paused = false;
-            self.note("resume");
+            self.note(if self.is_open { "resume" } else { "restart" });
             Ok(())
         }
 
@@ -335,7 +407,7 @@ mod tests {
     fn run(
         mut source: Dark,
         control: &Control,
-        report: impl FnMut(Update) -> bool,
+        report: impl FnMut(News) -> bool,
     ) -> Result<Outcome, ScanError> {
         let text = include_bytes!("../../calibration/testdata/example-camparam.yaml");
         let rectifier = load_rectifier(text).unwrap();
@@ -354,7 +426,10 @@ mod tests {
     fn every_frame_is_used_or_counted_as_dropped() {
         let (mut last, mut images) = (Progress::default(), 0);
         let start = Instant::now();
-        let result = run(dark(150), &Control::new(255), |update| {
+        let result = run(dark(150), &Control::new(255), |news| {
+            let News::Update(update) = news else {
+                panic!("nothing was lost");
+            };
             last = update.progress;
             assert!(images > 0 || update.images.is_some(), "the first has one");
             images += u128::from(update.images.is_some());
@@ -402,6 +477,109 @@ mod tests {
         let result = run(source, &Control::new(255), |_| true);
         assert!(matches!(result, Err(ScanError::Recording(_))));
         assert_eq!(*events.lock().unwrap(), ["brightness 255", "close"]);
+    }
+
+    /// Waits for the next loss, and checks that everything is off then.
+    fn next_loss(losses: &Receiver<ScanError>, control: &Control) -> ScanError {
+        let error = losses.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(control.is_paused() && !control.is_source_on());
+        error
+    }
+
+    /// Runs `user` beside a scan, and returns what happened to the source.
+    fn events_with_user(
+        source: Dark,
+        control: &Control,
+        user: impl FnOnce(&AtomicBool, &Receiver<ScanError>) + Send,
+    ) -> Vec<String> {
+        let (events, is_unplugged) = (source.events.clone(), source.is_unplugged.clone());
+        let (sender, losses) = bounded(10);
+        thread::scope(|scope| {
+            scope.spawn(move || {
+                user(&is_unplugged, &losses);
+                control.stop();
+            });
+            let result = run(source, control, |news| {
+                if let News::Lost(error) = news {
+                    sender.send(error).unwrap();
+                }
+                true
+            });
+            // It reached the end, instead of failing because of the loss.
+            assert!(matches!(result, Err(ScanError::NoMarkers)));
+        });
+        events.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn lost_video_pauses_the_scan_until_the_user_continues() {
+        let control = Control::new(255);
+        let events = events_with_user(dark(usize::MAX), &control, |is_unplugged, losses| {
+            thread::sleep(Duration::from_millis(50));
+            is_unplugged.store(true, Ordering::SeqCst);
+            let error = next_loss(losses, &control);
+            assert!(error.to_string().contains("no video"), "{error}");
+
+            // Still unplugged: the scan survives this too.
+            control.resume();
+            let error = next_loss(losses, &control);
+            assert!(error.to_string().contains("USB cable"), "{error}");
+
+            // Plugged in again, but nothing may start by itself.
+            is_unplugged.store(false, Ordering::SeqCst);
+            thread::sleep(4 * PAUSE_CHECK);
+            assert!(control.is_paused() && !control.is_source_on());
+            control.resume();
+            thread::sleep(Duration::from_millis(100));
+            assert!(control.is_source_on() && losses.is_empty());
+        });
+        let expected = [
+            "brightness 255",
+            "close",
+            "pause",
+            "failed resume",
+            "close",
+            "pause",
+            "restart",
+            "close",
+        ];
+        assert_eq!(events, expected);
+    }
+
+    #[test]
+    fn a_loss_during_a_pause_is_reported_once() {
+        let control = Control::new(255);
+        let events = events_with_user(dark(usize::MAX), &control, |is_unplugged, losses| {
+            thread::sleep(Duration::from_millis(50));
+            control.pause();
+            thread::sleep(2 * PAUSE_CHECK);
+            is_unplugged.store(true, Ordering::SeqCst);
+            next_loss(losses, &control);
+            thread::sleep(4 * PAUSE_CHECK);
+            assert!(losses.is_empty());
+        });
+        let expected = ["brightness 255", "pause", "close", "pause", "close"];
+        assert_eq!(events, expected);
+    }
+
+    #[test]
+    fn only_problems_with_the_scanner_can_be_continued() {
+        for error in [
+            VideoError::Ended.into(),
+            RecordingError::Video(VideoError::Incomplete).into(),
+            ConnectError::NotConnected.into(),
+            CommandError::Link(ReadError::Usb("test".into())).into(),
+        ] {
+            let error: ScanError = error;
+            assert!(error.is_scanner_loss(), "{error}");
+        }
+        for error in [
+            RecordingError::Damaged("test").into(),
+            ScanError::NoMarkers,
+            ScanError::Cancelled,
+        ] {
+            assert!(!error.is_scanner_loss(), "{error}");
+        }
     }
 
     #[test]

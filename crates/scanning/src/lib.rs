@@ -26,7 +26,7 @@ pub use cloud::{Finished, Scan, ScanSettings, View};
 pub use control::Control;
 pub use images::{board_profiles, dots, laser_profile, laser_sheet, load_rectifier};
 pub use lines::Lines;
-pub use live::{Outcome, Progress, Update, run_live};
+pub use live::{News, Outcome, Progress, Update, run_live};
 pub use meter::FrameRate;
 pub use preview::MapMarker;
 pub use recon::{Dot, Stroke};
@@ -65,4 +65,20 @@ pub enum ScanError {
     NoPlate,
     #[error("the scan was cancelled")]
     Cancelled,
+}
+
+impl ScanError {
+    /// Whether the scanner or its video failed (story D-06). The scan can then
+    /// go on once the scanner is back. Never true for a recording's own errors.
+    pub(crate) fn is_scanner_loss(&self) -> bool {
+        matches!(
+            self,
+            Self::Video(_)
+                | Self::Recording(RecordingError::Video(_))
+                | Self::Connect(_)
+                | Self::Command(CommandError::Link(_))
+                | Self::Read(_)
+                | Self::Frame(_)
+        )
+    }
 }

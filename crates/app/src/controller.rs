@@ -201,6 +201,8 @@ impl Controller {
         if let (Phase::Paused, Some(control)) = (self.phase, self.control()) {
             control.resume();
             self.phase = Phase::Scanning;
+            // It may still tell about a lost scanner.
+            self.forget_question();
         }
     }
 
@@ -314,6 +316,14 @@ impl Controller {
         };
         match &message {
             Message::Growing(_) => return Some(message),
+            Message::Lost(problem) => {
+                // Not when the user ended the scan or continued meanwhile.
+                if self.control().is_some_and(scanning::Control::is_paused) {
+                    self.phase = Phase::Paused;
+                    self.notice = Some(lost_text(problem));
+                }
+                return Some(message);
+            }
             Message::Complete {
                 points, problem, ..
             } => {
@@ -368,6 +378,15 @@ impl Controller {
     }
 }
 
+/// The app can't see whether the laser went off when the scanner doesn't answer.
+fn lost_text(problem: &str) -> String {
+    format!(
+        "Scan paused ({problem}). Everything scanned so far is kept. If the laser is still on, \
+         unplug the scanner. To go on, check the cable and press Resume: the laser turns on \
+         again. To keep only this, press Stop, then Save."
+    )
+}
+
 /// What the window has to do after a button on the scanner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reaction {
@@ -396,13 +415,16 @@ pub fn save_folder() -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
 
     use device::{RawFrame, STEREO_HEIGHT, STEREO_WIDTH};
     use nalgebra::Point3;
     use recording::SessionWriter;
+    use scanning::Progress;
 
     use super::*;
+    use crate::fake_scanner::{CALIBRATION, Desk, FakeScanner, LINE_LENGTH, OBJECT_HEIGHT};
 
     const FRAMES: u64 = 40;
 
@@ -568,6 +590,115 @@ mod tests {
         assert!(!controller.can_save());
         controller.unsaved = unsaved(false);
         assert!(controller.may_close(), "a recording can be played again");
+    }
+
+    /// Scans with a stand-in for the scanner.
+    fn fake_scan() -> (Controller, Arc<Desk>) {
+        let desk = Arc::new(Desk::default());
+        let mut controller = controller(Source::Scanner);
+        let scanner = FakeScanner::new(desk.clone());
+        controller.job = Some(Job::scan_with(
+            scanner,
+            CALIBRATION,
+            egui::Context::default(),
+        ));
+        controller.phase = Phase::Scanning;
+        (controller, desk)
+    }
+
+    /// Reads messages until `is_done`, and returns the newest progress.
+    fn read_until(
+        controller: &mut Controller,
+        is_done: impl Fn(&Controller, &Progress) -> bool,
+    ) -> Progress {
+        let start = Instant::now();
+        let mut progress = Progress::default();
+        while !is_done(controller, &progress) {
+            assert!(start.elapsed() < Duration::from_secs(60), "{progress:?}");
+            match controller.next_message() {
+                Some(Message::Growing(update)) => progress = update.progress,
+                Some(Message::Failed(problem)) => panic!("{problem}"),
+                _ => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+        progress
+    }
+
+    /// Stops and saves, then checks that the file shows one sharp line.
+    fn save_and_check(mut controller: Controller) -> usize {
+        controller.stop();
+        read_until(&mut controller, |c, _| c.phase() == Phase::Ready);
+        assert!(controller.can_save() && !controller.is_laser_on());
+        let folder = tempfile::tempdir().unwrap();
+        let points = fusion::read_ply(&controller.save(folder.path()).unwrap()).unwrap();
+        let places: Vec<Point3<f64>> = points.iter().map(|p| p.position.cast()).collect();
+        // The cloud can be turned any way on the plate, so its ends show how
+        // the line runs. A wrong place after a move would widen it.
+        let farthest = |from: Point3<f64>| {
+            let distance = |p: &&Point3<f64>| (*p - from).norm();
+            *places
+                .iter()
+                .max_by(|a, b| distance(a).total_cmp(&distance(b)))
+                .unwrap()
+        };
+        let start = farthest(places[0]);
+        let line = farthest(start) - start;
+        assert!((line.norm() - LINE_LENGTH).abs() < 1.0, "{line}");
+        for place in &places {
+            let beside = line.normalize().cross(&(place - start)).norm();
+            assert!(beside < 0.3, "{beside} mm beside the line");
+            assert!((place.z - OBJECT_HEIGHT).abs() < 0.5, "{place}");
+        }
+        points.len()
+    }
+
+    #[test]
+    fn a_scan_goes_on_in_the_same_place_after_a_loss() {
+        let (mut controller, desk) = fake_scan();
+        let before = read_until(&mut controller, |_, p| p.tracked >= 10);
+        desk.is_unplugged.store(true, Ordering::SeqCst);
+        read_until(&mut controller, |c, _| c.phase() == Phase::Paused);
+        assert!(controller.notice().unwrap().contains("the video stopped"));
+        assert!(!controller.is_laser_on());
+
+        // Too early: the scan must survive this as well.
+        controller.press(Button::Play);
+        assert_eq!(controller.phase(), Phase::Scanning);
+        assert_eq!(controller.notice(), None);
+        read_until(&mut controller, |c, _| c.phase() == Phase::Paused);
+        assert!(controller.notice().unwrap().contains("USB cable"));
+
+        // The scanner is back, and stands somewhere else. The laser waits.
+        desk.is_moved.store(true, Ordering::SeqCst);
+        desk.is_unplugged.store(false, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(controller.next_message().is_none());
+        assert_eq!(controller.phase(), Phase::Paused);
+        assert_eq!(desk.restarts.load(Ordering::SeqCst), 0);
+
+        controller.press(Button::Play);
+        let more = before.tracked + 30;
+        let after = read_until(&mut controller, |_, p| p.tracked >= more);
+        assert_eq!(after.tracked, after.frames, "every frame was placed");
+        assert_eq!(desk.restarts.load(Ordering::SeqCst), 1);
+        assert!(save_and_check(controller) > 0);
+    }
+
+    #[test]
+    fn a_scan_can_be_saved_after_a_loss_without_going_on() {
+        for is_paused_first in [false, true] {
+            let (mut controller, desk) = fake_scan();
+            read_until(&mut controller, |_, p| p.tracked >= 10);
+            if is_paused_first {
+                controller.pause();
+                read_until(&mut controller, |c, _| !c.is_laser_on());
+            }
+            desk.is_unplugged.store(true, Ordering::SeqCst);
+            read_until(&mut controller, |c, _| c.notice().is_some());
+            assert_eq!(controller.phase(), Phase::Paused);
+            assert!(save_and_check(controller) > 0);
+            assert_eq!(desk.restarts.load(Ordering::SeqCst), 0);
+        }
     }
 
     #[test]

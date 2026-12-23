@@ -49,14 +49,14 @@ impl Drop for Closed {
     }
 }
 
-/// A source that can be paused.
+/// A source that can be paused. After an error it must be closed.
 pub trait LiveSource: FrameSource + Send {
     /// Turns the laser off.
-    fn pause(&mut self);
+    fn pause(&mut self) -> Result<(), ScanError>;
     /// Called again and again during a pause. Returns `false` when the laser
     /// may be on, and then the source must be closed.
-    fn is_still_off(&mut self) -> bool;
-    /// Also works after a close.
+    fn is_still_off(&mut self) -> Result<bool, ScanError>;
+    /// **Turns the laser on.** After a close it starts everything again.
     fn resume(&mut self) -> Result<(), ScanError>;
     fn set_brightness(&mut self, level: u32) -> Result<(), ScanError>;
     /// Turns everything off. Called at the end of every scan.
@@ -64,12 +64,13 @@ pub trait LiveSource: FrameSource + Send {
 }
 
 impl LiveSource for SessionReader {
-    fn pause(&mut self) {
+    fn pause(&mut self) -> Result<(), ScanError> {
         self.restart_clock();
+        Ok(())
     }
 
-    fn is_still_off(&mut self) -> bool {
-        true
+    fn is_still_off(&mut self) -> Result<bool, ScanError> {
+        Ok(true)
     }
 
     fn resume(&mut self) -> Result<(), ScanError> {
@@ -102,10 +103,12 @@ impl LaserCamera {
             .into_iter()
             .find(StereoFrame::is_format)
             .ok_or(VideoError::UnsupportedFormat)?;
+        // Made first, so that the scanner also rests after a failed start.
+        let closed = Closed;
         let mut camera = Self {
             laser: None,
             stream: VideoStream::start(VideoCamera::Stereo, &format)?,
-            _closed: Closed,
+            _closed: closed,
         };
         camera.stream.next_frame(FIRST_FRAME_TIMEOUT)?;
         tracing::info!("the first frame arrived");
@@ -168,34 +171,40 @@ impl LiveScanner {
 impl FrameSource for LiveScanner {
     fn next_frame(&mut self, timeout: Duration) -> Result<Option<RawFrame>, RecordingError> {
         let camera = self.camera.as_ref().ok_or(VideoError::Ended)?;
-        Ok(Some(camera.next_frame(timeout)?))
+        Ok(Some(whole(camera.next_frame(timeout)?)?))
+    }
+}
+
+/// A failing connection can cut an image short. That must not reach the
+/// calculations, because an error there ends the scan.
+fn whole(frame: RawFrame) -> Result<RawFrame, VideoError> {
+    match StereoFrame::new(&frame) {
+        Ok(_) => Ok(frame),
+        Err(error) => {
+            tracing::warn!(%error, "incomplete image");
+            Err(VideoError::Incomplete)
+        }
     }
 }
 
 impl LiveSource for LiveScanner {
-    fn pause(&mut self) {
+    fn pause(&mut self) -> Result<(), ScanError> {
         let Some(camera) = &mut self.camera else {
-            return;
+            return Ok(());
         };
-        let is_off = laser_check::switch_off(camera).unwrap_or_else(|error| {
-            tracing::warn!(%error, "could not see whether the laser is off");
-            false
-        });
         // The laser comes first, because the lamp is harmless.
-        if !is_off || camera.set_lamp(false).is_err() {
+        if laser_check::switch_off(camera)? {
+            camera.set_lamp(false)
+        } else {
             self.close();
+            Ok(())
         }
     }
 
-    fn is_still_off(&mut self) -> bool {
+    fn is_still_off(&mut self) -> Result<bool, ScanError> {
         // Without a camera there is no laser.
-        let Some(camera) = &mut self.camera else {
-            return true;
-        };
-        laser_check::is_still_off(camera).unwrap_or_else(|error| {
-            tracing::warn!(%error, "no more pictures during the pause");
-            false
-        })
+        let camera = self.camera.as_mut();
+        camera.map_or(Ok(true), laser_check::is_still_off)
     }
 
     fn resume(&mut self) -> Result<(), ScanError> {
@@ -230,7 +239,23 @@ impl LiveSource for LiveScanner {
 
 #[cfg(test)]
 mod tests {
+    use device::{STEREO_HEIGHT, STEREO_WIDTH};
+
     use super::*;
+
+    #[test]
+    fn an_incomplete_image_counts_as_a_video_failure() {
+        let complete = 2 * STEREO_WIDTH * STEREO_HEIGHT;
+        let frame = |bytes| RawFrame {
+            number: 0,
+            time: Duration::ZERO,
+            data: vec![0; bytes],
+        };
+        assert!(whole(frame(complete)).is_ok());
+        for bytes in [0, complete - 1] {
+            assert!(matches!(whole(frame(bytes)), Err(VideoError::Incomplete)));
+        }
+    }
 
     #[test]
     fn the_scanner_rests_only_after_the_camera_closed() {

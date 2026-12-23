@@ -5,6 +5,8 @@ mod camera;
 mod camera_panel;
 mod cloud_view;
 mod controller;
+#[cfg(test)]
+mod fake_scanner;
 mod library;
 mod loading;
 mod log_file;

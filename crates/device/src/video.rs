@@ -38,6 +38,8 @@ pub enum VideoError {
     Stalled(Duration),
     #[error("the video stopped; was the scanner disconnected?")]
     Ended,
+    #[error("an image arrived incomplete; check the USB cable")]
+    Incomplete,
     #[error("Windows camera error: {0}")]
     Windows(#[from] windows::core::Error),
 }

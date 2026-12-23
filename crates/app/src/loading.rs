@@ -13,7 +13,7 @@ use fusion::{CloudPoint, Extent};
 use nalgebra::Point3;
 use recording::{Pace, SessionReader};
 use scanning::{
-    CameraImages, Control, Lines, LiveScanner, LiveSource, Outcome, ScanSettings, Update,
+    CameraImages, Control, Lines, LiveScanner, LiveSource, News, Outcome, ScanSettings, Update,
     laser_sheet, let_scanner_rest, load_rectifier, run_live,
 };
 
@@ -29,6 +29,8 @@ pub enum Source {
 pub enum Message {
     /// A scan in progress. Its images are in `Job::take_images`.
     Growing(Box<Update>),
+    /// The scanner is gone or its video stopped. The scan waits, paused.
+    Lost(String),
     /// The complete cloud.
     Complete {
         points: Arc<Vec<CloudPoint>>,
@@ -85,20 +87,44 @@ impl Job {
 
     /// **Turns the laser on** when the source is the scanner.
     pub fn scan(source: Source, laser: LaserSetup, context: egui::Context) -> Self {
-        let control = Arc::new(Control::new(laser.brightness));
+        Self::run_scan(laser.brightness, context, move |control, report| {
+            tracing::info!(?source, ?laser, "scan started");
+            scan(&source, laser, ScanSettings::default(), control, report)
+        })
+    }
+
+    /// Scans with a stand-in for the scanner.
+    #[cfg(test)]
+    pub fn scan_with(
+        source: impl LiveSource + 'static,
+        calibration: &'static [u8],
+        context: egui::Context,
+    ) -> Self {
+        Self::run_scan(255, context, move |control, report| {
+            let settings = ScanSettings::default();
+            calculate(|| Ok(source), calibration, None, settings, control, report)
+        })
+    }
+
+    fn run_scan(
+        brightness: u32,
+        context: egui::Context,
+        work: impl FnOnce(&Control, Report) -> Result<Scanned> + Send + 'static,
+    ) -> Self {
+        let control = Arc::new(Control::new(brightness));
         let images = LatestImages::default();
         let (messages, thread) = run(context, {
             let (control, images) = (control.clone(), images.clone());
             move |report| {
-                let settings = ScanSettings::default();
-                let report = &mut |mut update: Update| {
-                    if let Some(newest) = update.images.take() {
+                let report = &mut |mut news: News| {
+                    if let News::Update(update) = &mut news
+                        && let Some(newest) = update.images.take()
+                    {
                         *images.lock().unwrap_or_else(PoisonError::into_inner) = Some(newest);
                     }
-                    report(update)
+                    report(news)
                 };
-                tracing::info!(?source, ?laser, "scan started");
-                match scan(&source, laser, settings, &control, report) {
+                match work(&control, report) {
                     Ok(scanned) => {
                         let (points, problem) = (scanned.points.len(), &scanned.problem);
                         tracing::info!(points, ?problem, "scan finished");
@@ -134,7 +160,7 @@ impl Job {
 }
 
 /// Passes on updates; `false` when nobody listens any more.
-type Report<'a> = &'a mut dyn FnMut(Update) -> bool;
+type Report<'a> = &'a mut dyn FnMut(News) -> bool;
 
 fn run(
     context: egui::Context,
@@ -142,8 +168,12 @@ fn run(
 ) -> (Receiver<Message>, JoinHandle<()>) {
     let (sender, messages): (Sender<Message>, _) = channel();
     let thread = thread::spawn(move || {
-        let last = work(&mut |update| {
-            let is_wanted = sender.send(Message::Growing(Box::new(update))).is_ok();
+        let last = work(&mut |news| {
+            let message = match news {
+                News::Update(update) => Message::Growing(update),
+                News::Lost(error) => Message::Lost(error.to_string()),
+            };
+            let is_wanted = sender.send(message).is_ok();
             context.request_repaint();
             is_wanted
         });

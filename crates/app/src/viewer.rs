@@ -225,7 +225,7 @@ impl Viewer {
                     });
                     self.complete(&points, extent, markers.collect())
                 }
-                Message::Failed(_) => Ok(()),
+                Message::Lost(_) | Message::Failed(_) => Ok(()),
             };
             if let Err(error) = result {
                 self.controller.stop();
