@@ -29,7 +29,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | M-01, M-02 in progress |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | H-01 to H-03 in progress |
 | [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
-| [13. Several positions](#epic-13-several-positions) | A-01 to A-09 | A-01, A-02 and A-04 to A-06 and A-08 done, A-03 and A-07 in progress |
+| [13. Several positions](#epic-13-several-positions) | A-01 to A-10 | A-01, A-02 and A-04 to A-06 and A-08 done, A-03, A-07 and A-10 in progress |
 
 ## Milestones
 
@@ -417,10 +417,11 @@ As a user, I want the app to turn the table and stop after a full turn. The turn
 - [x] The app finds it, connects, and reads its version and position. Tested on the real one on 2026-12-23, from the command line and in the window; connecting takes 4 to 8 s.
 - [x] A table that is already turning when the app connects is noticed, and can be stopped. It happened in the first test: the table was turning by itself, 42 s per turn. The real one stopped at once and reported its angle.
 - [x] Turning and tilting work on the real one from the command line (2026-12-23, empty plate). Turns of 10° and −10° at 60 s per turn took 1.7 s each and ended within 0.01° of their targets, by the table's own report. A tilt to 5° ended at 4.7°, and level at 0.7°.
-- [ ] Start, stop, speed and angle work from the buttons in the window. They use the same code, but have only been tried for connecting.
+- [x] Start, stop, speed and angle work from the buttons in the window. The user tested them on the real table on 2026-12-23, and saw Stop turntable stop it at once.
+- [x] The direction is known: positive angles turn the table clockwise, seen from above. Watched by the user on 2026-12-23.
 - [x] The checkbox "Use turntable" next to the scan buttons decides whether Start, Pause, Resume and Stop count for the table too. It is off by default. Ticking it connects the table without moving it (tried with the real table on 2026-12-23).
 - [x] A scan with the scanner turns the table once and then stops. The table waits until the scanner knows its position, stops during a pause and then does the rest of the turn. *Tried twice on the real ones on 2026-12-23, each time with one pause; every frame was tracked. In the first scan 1.5 degrees were missing at the pause, because the table rolls on for 0.25 s after the laser goes off. Now it goes back a little before the rest: in the second scan no step without a frame was larger than 0.15 degrees.*
-- [ ] The table stops when the app closes. Tested with a simulated turntable only.
+- [x] The table stops when the app closes. Tested by the user on the real table on 2026-12-23; afterwards it stood still.
 
 The app never uses the turntable's continuous mode, because the table would go on turning if the connection broke.
 
@@ -550,7 +551,7 @@ As a user, I want STL, OBJ and PLY files in millimetres.
 As a user, I want to open my scan in SolidCraft with one click, so that I can turn it into a CAD model there. *Needs M-06.*
 - [ ] A mesh arrives as a mesh body and a point cloud as a point cloud, both in millimetres and at the right size.
 - [ ] We find out how to open a file in SolidCraft from our app. If there is no reliable way, the button exports the file and shows where it is.
-- [ ] Aligning, converting to CAD and comparing with a part stay in SolidCraft; our app doesn't copy those tools.
+- [ ] Aligning by hand, converting to CAD and comparing with a part stay in SolidCraft; our app doesn't copy those tools. *Only the automatic origin is ours (A-10).*
 - [ ] Without SolidCraft installed, the button explains this and normal export still works.
 
 ## Epic 11: Full-field HD and colour
@@ -696,13 +697,23 @@ As a user, I want to add, hide, align and colour scans in the window.
 As a user, I want objects without a clear shape aligned by markers stuck on them.
 - [ ] The aluminium profile aligns correctly.
 
+### A-10 🔨 P2: Origin from the part itself
+As a user, I want the merged part to stand straight on zero, so that its origin doesn't depend on how the first scan lay on the plate.
+- [x] The axes come from the flat faces and walls, the largest flat face is down, the long side is along x, and zero is under the middle or on the axis of a round part. *Tested with made-up blocks, rods and a vase in four poses.*
+- [x] The underside may be missing: a block scanned without it is not turned over.
+- [x] Small stray pieces beside the part don't move zero. *They did at first, by up to 26 mm, in two scans of the aluminium profile.*
+- [x] The scans keep their places, and scans added later use the same origin. It can be undone (`scanner project origin --reset`).
+- [x] It works on real scans. *Copies of the bust project (4 scans, 0.7 s) and of two scans of the profile (0.3 s), 2026-12-23. The base that each part stands on is flat within 0.05 degrees and 0.01 mm from zero. The other faces of both profiles are square to the axes within 0.17 degrees, and their middle is within 0.1 mm of zero.*
+- [x] A part without clear faces or round shape is reported as a guess.
+- [ ] A button in the window.
+- [ ] It is tried with more real parts, including a round one.
+
 ---
 
 ## Open questions
 
 | Question | Affects | How we answer it |
 |---|---|---|
-| Which way does the turntable turn for positive angles, seen from above? | T-08, T-10 | Turn it by a small angle and look |
 | What accuracy do you need? | L-05, C-04 | Your decision, after the first real data |
 | What video format does Windows offer? | V-01 | Test on the scanner |
 | What does each direction value mean? | V-03, X-02, T-01 | Record real frames |

@@ -64,7 +64,8 @@ impl TiltSpeed {
     }
 }
 
-/// How far to turn from here, in degrees.
+/// How far to turn from here, in degrees. Positive is clockwise, seen from above
+/// (watched on the real table on 2026-12-23).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TurnAngle(f64);
 

@@ -9,7 +9,7 @@ use crate::AlignError;
 use crate::nearest::Nearest;
 
 /// Distance between the points used for fitting, in millimetres.
-const SPACING: f64 = 0.25;
+pub(crate) const SPACING: f64 = 0.25;
 /// Fewer points are not a surface.
 const MIN_POINTS: usize = 500;
 

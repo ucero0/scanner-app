@@ -217,12 +217,17 @@ impl TurntablePanel {
         });
         let (mut turn, mut goes_back) = (None, false);
         ui.horizontal_wrapped(|ui| {
-            for (name, degrees) in [
-                ("Turn +", self.angle),
-                ("Turn −", -self.angle),
-                ("Full Turn", FULL_TURN),
+            let (clockwise, back) = (
+                "Clockwise, seen from above",
+                "Counter-clockwise, seen from above",
+            );
+            for (name, degrees, help) in [
+                ("Turn +", self.angle, clockwise),
+                ("Turn −", -self.angle, back),
+                ("Full Turn", FULL_TURN, clockwise),
             ] {
-                if ui_kit::button(ui, name, Button::Normal).clicked() {
+                let button = ui_kit::button(ui, name, Button::Normal);
+                if button.on_hover_text(help).clicked() {
                     turn = Some(degrees);
                 }
             }
