@@ -13,7 +13,8 @@ use thiserror::Error;
 
 use crate::protocol::register_command;
 use crate::reader::{Link, ReadError};
-use crate::{LaserPattern, RegisterWrite, Scanner, Setting, SettingError};
+use crate::settings::{PAUSE_DEPTH, RESUME_DEPTH, TAKE_SHOT};
+use crate::{DepthSize, LaserPattern, RegisterWrite, Scanner, Setting, SettingError};
 
 /// Revo Scan leaves about this much time between commands.
 const PAUSE: Duration = Duration::from_millis(150);
@@ -146,9 +147,15 @@ impl LaserMode {
     /// first, as Revo Scan does.
     pub fn start_full_field(
         scanner: Scanner,
+        size: DepthSize,
         brightness: FullFieldBrightness,
     ) -> Result<Self, CommandError> {
-        Guard::start(scanner, full_field_sequence(brightness), PAUSE).map(Self)
+        Guard::start(scanner, full_field_sequence(size, brightness), PAUSE).map(Self)
+    }
+
+    /// Asks for one 1600x1200 Full-field HD frame.
+    pub fn take_shot(&mut self) -> Result<(), CommandError> {
+        self.0.apply(Setting::TakeShot)
     }
 
     /// From 1 to 255. Changes the running laser.
@@ -214,8 +221,13 @@ impl<L: Link> Guard<L> {
 
 impl<L: Link> Drop for Guard<L> {
     fn drop(&mut self) {
+        // Shots leave the video paused, and the scanner must not stay so.
+        let is_video = |w: &&RegisterWrite| DEPTH_VIDEO.contains(&w.register());
+        let last = self.sent.iter().rfind(is_video);
+        let is_paused = last.is_some_and(|w| w.register() != RESUME_DEPTH);
+        let resume = is_paused.then_some(Setting::ResumeDepth);
         // Each command is tried even if the one before it failed.
-        for setting in OFF_SEQUENCE {
+        for setting in OFF_SEQUENCE.into_iter().chain(resume) {
             if let Err(error) = self.apply(setting) {
                 tracing::error!(%error, ?setting, "could not turn the laser off");
             }
@@ -249,23 +261,31 @@ fn on_sequence(setup: LaserSetup) -> [Setting; 14] {
     ]
 }
 
-/// The part of Revo Scan's 800x600 Full-field HD start that uses approved
+/// The part of Revo Scan's Full-field HD start that uses approved
 /// registers. It also sends `0x904`, `0x702`, `0xa05`, `0x705` and `0xa04`.
-/// 1600x1200 still loses its depth after some frames (story H-01).
-fn full_field_sequence(brightness: FullFieldBrightness) -> impl Iterator<Item = Setting> {
+/// At 1600x1200 a first shot takes the place of resuming the video, and the
+/// exposure is twice as long.
+fn full_field_sequence(
+    size: DepthSize,
+    brightness: FullFieldBrightness,
+) -> impl Iterator<Item = Setting> {
+    let (go_on, exposure) = match size {
+        DepthSize::Full => (Setting::TakeShot, 6_000),
+        DepthSize::Small => (Setting::ResumeDepth, 3_000),
+    };
     let start = [
         Setting::DepthRange {
             near: 200,
             far: 600,
         },
         Setting::PauseDepth,
-        Setting::ResumeDepth,
+        go_on,
         Setting::SwitchB01(false),
         Setting::Projector(false),
         Setting::SwitchB01(true),
         Setting::Timing {
             frame_time: 7_000,
-            exposure: 3_000,
+            exposure,
         },
     ];
     let end = [
@@ -277,6 +297,9 @@ fn full_field_sequence(brightness: FullFieldBrightness) -> impl Iterator<Item = 
     ];
     start.into_iter().chain(brightness.settings()).chain(end)
 }
+
+/// Everything that pauses or continues the depth video.
+const DEPTH_VIDEO: [u16; 3] = [PAUSE_DEPTH, TAKE_SHOT, RESUME_DEPTH];
 
 const OFF_SEQUENCE: [Setting; 3] = [
     Setting::LaserPower(false),
@@ -349,22 +372,37 @@ mod tests {
 
     #[test]
     fn full_field_starts_and_turns_off_after_any_failure() {
-        const FULL_FIELD: &str = "0x707 200 600|0x483|0x481 1|0xb01 0|0xb05 0|0xb01 1|\
-                                  0x910 7000|0x911 3000|0x488 0|0x903 16|0xb07 14|\
-                                  0x707 200 400|0xb04 1";
+        const VIDEO: &str = "0x707 200 600|0x483|0x481 1|0xb01 0|0xb05 0|0xb01 1|\
+                             0x910 7000|0x911 3000|0x488 0|0x903 16|0xb07 14|\
+                             0x707 200 400|0xb04 1";
+        let shots = VIDEO.replace("0x481 1", "0x484 1");
+        let shots = shots.replace("0x911 3000", "0x911 6000");
         let brightness = FullFieldBrightness::new(1).unwrap();
-        let on: Vec<_> = FULL_FIELD.split('|').collect();
-        for fail_at in (0..on.len()).map(Some).chain([None]) {
-            let commands = Rc::new(RefCell::new(Vec::new()));
-            let link = FakeLink {
-                commands: commands.clone(),
-                fail_at,
-            };
-            let sequence = full_field_sequence(brightness);
-            let started = Guard::start(link, sequence, Duration::ZERO).is_ok();
-            assert_eq!(started, fail_at.is_none());
-            let sent = on[..fail_at.map_or(on.len(), |i| i + 1)].join("|");
-            assert_eq!(commands.borrow().join("|"), format!("{sent}|{OFF}"));
+        for (size, on) in [(DepthSize::Small, VIDEO), (DepthSize::Full, &shots)] {
+            let on: Vec<_> = on.split('|').collect();
+            for fail_at in (0..on.len()).map(Some).chain([None]) {
+                let commands = Rc::new(RefCell::new(Vec::new()));
+                let link = FakeLink {
+                    commands: commands.clone(),
+                    fail_at,
+                };
+                let sequence = full_field_sequence(size, brightness);
+                let started = Guard::start(link, sequence, Duration::ZERO).is_ok();
+                assert_eq!(started, fail_at.is_none());
+                let sent = on[..fail_at.map_or(on.len(), |i| i + 1)].join("|");
+                // The second command pauses. Only video resumes right after it.
+                let done = fail_at.unwrap_or(on.len());
+                let is_paused = match size {
+                    DepthSize::Small => done == 2,
+                    DepthSize::Full => done >= 2,
+                };
+                let off = if is_paused {
+                    &format!("{OFF}|0x481 1")
+                } else {
+                    OFF
+                };
+                assert_eq!(commands.borrow().join("|"), format!("{sent}|{off}"));
+            }
         }
     }
 

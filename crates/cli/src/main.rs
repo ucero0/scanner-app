@@ -70,7 +70,7 @@ enum Command {
         /// Number of frames to save
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=20))]
         count: u32,
-        /// Use 800x600 instead of 1600x1200, as Revo Scan does for video
+        /// Use continuous 800x600 video instead of single 1600x1200 shots
         #[arg(long)]
         small: bool,
         /// Low for light objects, high for dark ones: 1 to 10, the same as

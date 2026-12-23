@@ -15,6 +15,10 @@ use crate::video::{check_laser_allowed, watch_for_interrupt};
 /// Revo Scan often waits 13 to 15 seconds for the first frame, and gives up
 /// after 20.
 const FRAME_TIMEOUT: Duration = Duration::from_secs(20);
+/// A shot takes about 0.7 seconds. Some get no answer, and Revo Scan asks again
+/// after 1 to 2 seconds.
+const SHOT_TIMEOUT: Duration = Duration::from_secs(2);
+const SHOT_TRIES: u32 = 5;
 /// How soon Ctrl+C is noticed.
 const POLL: Duration = Duration::from_millis(250);
 
@@ -37,10 +41,18 @@ pub fn save_frames(
     let start = Instant::now();
     wait_for_frame(|t| camera.next_frame(t), FRAME_TIMEOUT, &interrupted)?;
     println!("Video runs after {:.1} s", start.elapsed().as_secs_f64());
-    camera.light_full_field(brightness)?;
+    camera.light_full_field(size, brightness)?;
     let mut frames = Vec::new();
     let result = (0..count).try_for_each(|_| {
-        let raw = wait_for_frame(|t| camera.next_frame(t), FRAME_TIMEOUT, &interrupted)?;
+        let raw = match size {
+            DepthSize::Small => {
+                wait_for_frame(|t| camera.next_frame(t), FRAME_TIMEOUT, &interrupted)?
+            }
+            DepthSize::Full => repeat_unanswered(|| {
+                camera.take_shot()?;
+                wait_for_frame(|t| camera.next_frame(t), SHOT_TIMEOUT, &interrupted)
+            })?,
+        };
         println!(
             "Frame {} after {:.1} s",
             raw.number,
@@ -56,6 +68,21 @@ pub fn save_frames(
     }
     println!("Saved {} frame(s) to {}", frames.len(), folder.display());
     result
+}
+
+/// Asks again when a shot gives no frame, as Revo Scan does (story H-01).
+fn repeat_unanswered(mut shoot: impl FnMut() -> Result<RawFrame>) -> Result<RawFrame> {
+    for _ in 0..SHOT_TRIES {
+        match shoot() {
+            Err(error) if is_stalled(&error) => println!("A shot got no answer"),
+            result => return result,
+        }
+    }
+    bail!("the scanner did not answer {SHOT_TRIES} shots; start again")
+}
+
+fn is_stalled(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref(), Some(VideoError::Stalled(_)))
 }
 
 fn wait_for_frame(
@@ -237,6 +264,33 @@ mod tests {
         assert!(matches!(error.downcast_ref(), Some(VideoError::Stalled(t)) if *t == limit));
         let error = wait_for_frame(|_| Err(VideoError::Ended), limit, &go_on).unwrap_err();
         assert!(matches!(error.downcast_ref(), Some(VideoError::Ended)));
+    }
+
+    #[test]
+    fn repeats_only_unanswered_shots() {
+        let mut calls = 0;
+        let result = repeat_unanswered(|| {
+            calls += 1;
+            if calls < SHOT_TRIES {
+                bail!(VideoError::Stalled(SHOT_TIMEOUT));
+            }
+            Ok(raw(vec![]))
+        });
+        assert!(result.is_ok());
+
+        for (error, tries) in [
+            (VideoError::Stalled(SHOT_TIMEOUT), SHOT_TRIES),
+            (VideoError::Ended, 1),
+        ] {
+            let mut error = Some(error);
+            let mut calls = 0;
+            let result = repeat_unanswered(|| {
+                calls += 1;
+                bail!(error.take().unwrap_or(VideoError::Stalled(SHOT_TIMEOUT)));
+            });
+            assert!(result.is_err());
+            assert_eq!(calls, tries);
+        }
     }
 
     #[test]

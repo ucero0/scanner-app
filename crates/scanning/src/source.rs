@@ -115,13 +115,26 @@ impl LaserCamera {
     }
 
     /// **Turns the light on** for Full-field HD. Call it after the first frame.
-    pub fn light_full_field(&mut self, brightness: FullFieldBrightness) -> Result<(), ScanError> {
+    pub fn light_full_field(
+        &mut self,
+        size: DepthSize,
+        brightness: FullFieldBrightness,
+    ) -> Result<(), ScanError> {
         self.laser = Some(LaserMode::start_full_field(
             Scanner::connect()?,
+            size,
             brightness,
         )?);
         self.skip_waiting_frames();
         Ok(())
+    }
+
+    /// Asks for one 1600x1200 frame. Call it after
+    /// [`light_full_field`](Self::light_full_field).
+    pub fn take_shot(&mut self) -> Result<(), ScanError> {
+        self.skip_waiting_frames();
+        let laser = self.laser.as_mut();
+        Ok(laser.map_or(Ok(()), LaserMode::take_shot)?)
     }
 
     /// Frames that arrived during set-up have mixed settings.

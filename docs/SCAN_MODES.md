@@ -19,8 +19,8 @@ How sure we are is marked like this:
 | Single line | 1 laser line | Our app | 2 infrared images | about 88 | ✅ Works |
 | Cross lines | 2 sets of 17 crossing lines, one set per frame | Our app | 2 infrared images | about 88 | ✅ Works |
 | Parallel lines | 15 lines | Our app | 2 infrared images | about 88 | ✅ Works |
-| Full-field HD, continuous | A series of stripe patterns | The scanner | Depth image and 4 infrared images | about 8 at 800x600, as in Revo Scan. About 4 at 1600x1200 | ✅ Depth every time at 800x600. At 1600x1200 it stops after some frames |
-| Full-field HD, single shots | The same | The scanner | The same | about 1 shot per second in Revo Scan | 📄 Not built |
+| Full-field HD, continuous | A series of stripe patterns | The scanner | Depth image and 4 infrared images | about 8 at 800x600, as in Revo Scan | ✅ Depth every time |
+| Full-field HD, triggered shots | The same | The scanner | The same, at 1600x1200 | about 1.4: one shot every 0.7 seconds | ✅ Depth in every shot |
 
 The main difference:
 
@@ -99,6 +99,7 @@ This is the full approved list, from [settings.rs](../crates/device/src/settings
 | `0x707` | two values, 200 to 600 | Nearest and farthest distance in millimetres | 📄 |
 | `0x483` | no value | Pause the depth video, HD only | 📄 Accepted by the scanner, effect not seen by itself |
 | `0x481` | 1 | Continue the depth video, HD only | 📄 The same |
+| `0x484` | 1 | Take one HD shot while the depth video is paused | ✅ One frame per command |
 | `0x488` | 0, 1 | In HD, 1 gives a brighter picture than 0 at the same gain. Our laser modes always send 0; Revo Scan sends 1 there when the gain is above 1x | ✅ Effect in HD |
 
 ## 4. Laser modes: single, cross and parallel
@@ -260,7 +261,7 @@ flowchart TD
 | 5 | `0xb05 0` | Projector off |
 | 6 | `0xb01 1` | Blue light on |
 | 7 | `0x910 7000` | Frame time |
-| 8 | `0x911 3000` | Exposure, always the same |
+| 8 | `0x911 3000` | Exposure, the same for every brightness step |
 | 9 | `0x488` **step** | Brightness, see below |
 | 10 | `0x903` **step** | Gain, see below |
 | 11 | `0xb07` **step** | Marker light, see below |
@@ -271,7 +272,14 @@ After `0x483` and `0x481 1` the app waits 0.75 seconds instead of 0.15.
 
 Stop: `0xb04 0` → `0xb01 0` → `0xb05 0`, as in the laser modes.
 
-**What works:** at 800x600 every start gives depth, after the first frame. At 1600x1200 depth comes only after a fresh start of the video, and in one run it stopped after 11 frames. Revo Scan triggers each shot at that size, which is probably why.
+**800x600 is continuous video.** Every start gives depth, after the first frame.
+
+**1600x1200 uses triggered shots** ✅, because continuous video at this size stopped giving depth after some frames. The start is the same except for two steps:
+
+- Step 3 is `0x484 1` (take a shot) in place of `0x481 1`, so the video stays paused.
+- Step 8 is `0x911 6000`, as in Revo Scan.
+
+Then the app sends `0x484 1` for each frame, and one frame comes back about 0.7 seconds later. If none comes within 2 seconds, it asks again, up to 5 times. At the end it sends `0x481 1` after the stop commands, so the scanner isn't left paused. Revo Scan sends more before each shot (5c), but it isn't needed.
 
 **Brightness** (`--brightness`, 1 to 10) is the same as "Exposure" in Revo Scan. That button does not change the exposure `0x911`. It changes three other settings ✅:
 
@@ -428,7 +436,7 @@ Turn a step, stop, take one or more HD frames, repeat until 360 degrees. Turning
 
 "Auto Turntable" always uses HD at 1600x1200, exposure 6000, with triggered shots (5c). Its settings: step 5 to 30 degrees, 35 to 90 seconds per turn, direction, and up to five turns, each with its own tilt from -30 to 30 degrees.
 
-Before opening the video it writes 0 to `/dev/zx_misc`, which its log calls the "hard sync" switch. The other modes write 1. **That switch may be why 1600x1200 works there and not reliably in our app** ❓.
+Before opening the video it writes 0 to `/dev/zx_misc`, which its log calls the "hard sync" switch. The other modes write 1. Our app doesn't need that switch for reliable shots at 1600x1200 ✅. It may matter for taking colour at the same moment ❓.
 
 Each step took about 4.5 seconds in a test of six steps on 2026-12-23:
 
@@ -467,7 +475,6 @@ Revo Scan sends these in HD. They are listed to explain its workflow, **not as p
 
 | Command | Purpose | How we know |
 |---|---|---|
-| `0x484 1` | Take one shot | SDK function `softTrigger` |
 | `SetCmd s 0x104 0` or `1` | 1 just before each trigger, 0 after the shot. Maybe trigger mode or colour video ❓ | Its place in the log |
 | `0` or `1` to `/dev/zx_misc` | "Hard sync": 0 with the turntable, 1 otherwise | Revo Scan's log |
 | `0x702 800 600` | Resolution inside the scanner | SDK function `setStreamResolution` |
@@ -482,7 +489,7 @@ Commands for firmware, recovery, network, region code and writing files are forb
 
 | Question | How to find out |
 |---|---|
-| Does a trigger make 1600x1200 reliable, and is "hard sync" needed too? | Approve `0x484 1` first and test. `/dev/zx_misc` is not a register, so study it before asking |
+| Is "hard sync" needed to match colour with depth? | Study `/dev/zx_misc` first: it is not a register |
 | Are Revo Scan's values for shiny metal better than ours? | Compare both on a shiny object |
 | Why did the scanner once send no video and then leave USB for a moment? Seen on 2026-12-23, about 4 minutes after closing Revo Scan. It came back by itself | Watch whether it happens again after using Revo Scan |
 | Can the table turn slowly during HD? | Compare a slow turn with a still table |

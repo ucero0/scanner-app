@@ -103,7 +103,7 @@ Use the strongest check that is worth its cost:
 | Show the scanner's temperature (laser stays off) | `cargo run -p cli -- temperature` |
 | List video formats (laser stays off) | `cargo run -p cli -- formats` |
 | Measure, save images or record (**laser on**) | `cargo run --release -p cli -- speed`, `grab` or `record`, with `--allow-laser` |
-| Save Full-field HD frames with depth (**light on**, story H-01) | `cargo run --release -p cli -- depth-frame <new folder> --small --allow-laser` (without `--small`, 1600x1200 often has no depth) |
+| Save Full-field HD frames with depth (**light on**, story H-01) | `cargo run --release -p cli -- depth-frame <new folder> --allow-laser`, with `--brightness` 1 to 10 (high for dark objects), `--count`, or `--small` for 800x600 video |
 | Make 3D points from a recording | `cargo run --release -p cli -- points <folder> --board <board images> --save scans/x.ply` |
 | Measure flatness on the board images | `cargo run --release -p cli -- board <folder>` |
 | Measure the calibration board's dot spacing | `cargo run --release -p cli -- dots <folder>` |

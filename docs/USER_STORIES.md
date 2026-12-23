@@ -537,7 +537,17 @@ As a user, I want to open my scan in SolidCraft with one click, so that I can tu
 As a user, I want dense depth without laser lines, with and without the turntable.
 - [x] One frame arrives over USB without sending any setting (`scanner depth-frame`). On 2026-12-23 the first came after 14.4 seconds, then about two per second. All three had infrared images but **no depth**. The images show no light pattern, which is the likely reason.
 - [x] The direct USB start-up sequence gives depth every time, at 800x600 (`scanner depth-frame --small`). On 2026-12-23 all 9 small starts at exposure 1500 or more gave depth, about 8 frames per second, once the first frame was skipped. The sequence is in [SCAN_MODES.md](SCAN_MODES.md), section 5a. The user approved `0x483` (pause) and `0x481 1` (resume) that day. We did not test the small size without them, so we don't know whether they are needed.
-- [ ] The same at 1600x1200. Depth comes only for a short time after a fresh start of the video, which takes 14 seconds and happened after a change of size. In `h1-sync-full-6` it lasted 11 frames and then stopped by itself. The three fresh starts with the new commands gave depth (`h1-sync-full-2`, `-6` and `-8`); the five others gave almost none. Pause and resume don't cure this. Revo Scan triggers each shot at this size (`0x484 1`, not approved), which is probably the reason.
+- [x] The same at 1600x1200, with a trigger for each shot (`0x484 1`, approved by the user on 2026-12-23). That day five fresh starts of 20 shots each gave depth in all 100 shots, about 0.7 seconds apart (`h1-shot-retry`, `-b1`, `-b4`, `-b7`, `-b10`). A few triggers get no answer: 3 in those runs, and one before the app asked again by itself, which ended that run (`h1-shot-b2`). Continuous video at this size lost its depth: only 3 of 8 starts gave any, and in one it stopped after 11 frames. Share of pixels with depth, last 8 shots of each start:
+
+  | Step | White bust | Black plate, front part |
+  |---|---|---|
+  | 1 | 93% | 2% |
+  | 2 | 93% | 2% |
+  | 4 | 94% | 44% |
+  | 7 | 94% | 87% |
+  | 10 | 93% | 96% |
+
+  So a high step gives a white and a black object in one shot, which 800x600 did not: there, the bust got holes at step 10. Repeated shots differ by 0.01 to 0.02 mm on the bust and about 0.1 mm on the plate.
 - [ ] The first frame after the light goes on is left out. It has mixed settings and often no depth.
 - [ ] The light is seen to go off at the end. The usual off commands were sent; the user has not confirmed it for this mode.
 - [x] The brightness suits the object (`--brightness`, 1 to 10). These are the steps of "Exposure" in Revo Scan, which changes gain, `0xb07` and `0x488`, and leaves the real exposure at 3000. We pressed its buttons on 2026-12-23 and read each command in its log. Our start never sent the gain, so an old value stayed in the scanner. That is the likely reason why the white bust stayed mostly empty in our earlier tests; Revo Scan shows the same striped holes at step 10. Measured with our app at 800x600 (`h1-bright-*`), share of pixels with depth:
@@ -551,7 +561,7 @@ As a user, I want dense depth without laser lines, with and without the turntabl
   | 10 | 60% | 38% |
 
   Away from its edges, the bust is 99 to 100% filled at steps 1 to 4, and repeated frames differ by about 0.02 mm. The earlier tests with `--exposure` (`h1-small-exp-*`, `h1-still-*`) had an unknown gain, so they can't be compared.
-- [ ] If continuous frames are not good enough, single shots can be triggered. This needs new approved registers, so ask the user first.
+- [x] Single shots can be triggered. See 1600x1200 above.
 - [ ] Several shots are joined by markers, with the scanner or object moved between them.
 - [ ] The turntable turns a step, stops and waits for the shot, for one full turn.
 - [ ] Later: shots are joined without markers, by their shape and the turntable's angle (T-08). Decided on 2026-12-23: markers come first.
