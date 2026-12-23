@@ -22,10 +22,16 @@ There is no complete Rust equivalent of Open3D, so this is the largest part of t
 | Tracking | Marker matching, Kabsch alignment, outlier rejection | T-03 | In use |
 | Position refinement | Bundle adjustment | T-06 | Planned |
 | Turntable axis | Circle fit to marker paths | T-08 | Planned |
+| Rough place of a moved object | 1,500 starting rotations, each slid into place with a few spots; the 12 best are fitted in detail | A-02 | In use |
+| Exact place | Iterative closest points: distance along the average direction of both surfaces, far pairs count less, three detail levels | A-01 | In use |
+| Place from three clicks | The two triangles are laid on each other, then fitted exactly from there and from 6 slightly turned starts. The clicks must stay within 5 mm of each other | A-08 | In use |
+| All positions together | One system of equations for all pairs of positions that share surface, repeated until nothing moves; the first position stays | A-06 | In use |
+| Certainty | Refused when a second place has over 80% of the best one's shared surface, or when less than 3% of the surface resists the easiest movement | A-03 | In use |
 
 ## Surfaces: from points to a model
 
 | Part | Method | Story | Status |
 |---|---|---|---|
-| Fusion and mesh | To choose with real data: TSDF with marching cubes, or a point-based method | M-01, M-03 | Not chosen |
+| Merging scans | Point-based: points are averaged in cubes, then each new point moves to the surface of its neighbours. Neighbours that face another way hardly count, which keeps edges sharp; scans with less noise count more | M-01, M-02, A-07 | In use |
+| Mesh | To choose with real data, such as marching cubes | M-03 | Not chosen |
 | Mesh simplification | To try first: SolidCore's mesh reduction code (Apache 2.0) | M-05 | Planned |

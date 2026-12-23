@@ -106,7 +106,8 @@ impl Camera {
         self.zoom(steps as f32 * BUTTON_SCROLL);
     }
 
-    fn direction(&self) -> Vector3<f32> {
+    /// From the object to the viewer, of length one.
+    pub fn direction(&self) -> Vector3<f32> {
         let level = self.pitch.cos();
         Vector3::new(
             level * self.yaw.cos(),

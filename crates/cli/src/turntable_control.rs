@@ -110,7 +110,7 @@ fn info() -> Result<()> {
     Ok(())
 }
 
-fn connect(is_wanted: &dyn Fn() -> bool) -> Result<Turntable<BluetoothLink>> {
+pub fn connect(is_wanted: &dyn Fn() -> bool) -> Result<Turntable<BluetoothLink>> {
     println!("Looking for the turntable...");
     let table = Turntable::new(BluetoothLink::connect(is_wanted)?)?;
     println!("Connected, version {}", table.firmware());

@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+alignment.workspace = true
 anyhow.workspace = true
 calibration.workspace = true
 clap.workspace = true
@@ -17,6 +18,7 @@ device.workspace = true
 fusion.workspace = true
 image.workspace = true
 nalgebra.workspace = true
+project.workspace = true
 rayon.workspace = true
 recon.workspace = true
 recording.workspace = true
@@ -25,6 +27,9 @@ tracking.workspace = true
 turntable.workspace = true
 serde_json = "1.0.157"
 tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [[bin]]
 name = "scanner"

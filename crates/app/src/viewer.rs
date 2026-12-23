@@ -14,16 +14,17 @@ use crate::DEPTH_BITS;
 use crate::buttons::{Button, Remote};
 use crate::camera::{Camera, Side};
 use crate::camera_panel::CameraPanel;
-use crate::cloud_view::{Cloud, MarkerDot, Picture, TooManyPoints, Uploader};
-use crate::controller::{BRIGHTEST, Controller, Phase, Reaction, save_folder};
+use crate::cloud_view::{Cloud, Dot, MarkerDot, Paint, Picture, Place, TooManyPoints, Uploader};
+use crate::controller::{BRIGHTEST, Controller, Phase, Reaction};
 use crate::distance_gauge;
 use crate::library::{self, Entry, Kind};
 use crate::loading::{Message, Source};
+use crate::project_panel::ProjectPanel;
 use crate::tracking_warning;
 use crate::turntable_panel::TurntablePanel;
 
-const BACKGROUND: Color32 = Color32::from_rgb(24, 26, 31);
-const WARNING: Color32 = Color32::from_rgb(255, 170, 80);
+pub const BACKGROUND: Color32 = Color32::from_rgb(24, 26, 31);
+pub const WARNING: Color32 = Color32::from_rgb(255, 170, 80);
 /// Markers that the scanner sees now, and all others.
 const IN_VIEW: Color32 = Color32::from_rgb(60, 225, 75);
 const OUT_OF_VIEW: Color32 = Color32::from_rgb(150, 155, 165);
@@ -43,6 +44,7 @@ pub struct Viewer {
     path: Option<PathBuf>,
     controller: Controller,
     turntable: TurntablePanel,
+    project: ProjectPanel,
     /// For the simulated buttons, and later for the scanner's own.
     remote: Remote,
     presses: Receiver<Button>,
@@ -57,6 +59,8 @@ pub struct Viewer {
     camera_panel: CameraPanel,
     shows_cameras: bool,
     tab: Tab,
+    /// The 3D view shows the project instead of the scan.
+    shows_project: bool,
     uploader: Uploader,
     graphics_card: String,
 }
@@ -65,6 +69,7 @@ pub struct Viewer {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Scans,
+    Project,
     Turntable,
     Settings,
 }
@@ -110,6 +115,7 @@ impl Viewer {
             path: None,
             controller: Controller::new(context.egui_ctx.clone()),
             turntable: TurntablePanel::new(context.egui_ctx.clone()),
+            project: ProjectPanel::new(context.egui_ctx.clone()),
             remote,
             presses,
             shown: None,
@@ -121,6 +127,7 @@ impl Viewer {
             camera_panel: CameraPanel::default(),
             shows_cameras: true,
             tab: Tab::Scans,
+            shows_project: false,
             uploader: Uploader::new(render, depth_format),
             graphics_card: render.adapter.get_info().name,
         };
@@ -135,9 +142,11 @@ impl Viewer {
     }
 
     fn refresh(&mut self) {
+        let mut projects = Vec::new();
         for (kind, entries) in [
             (Kind::Scan, &mut self.scans),
             (Kind::Recording, &mut self.recordings),
+            (Kind::Project, &mut projects),
         ] {
             let Some(folder) = library::find_folder(kind) else {
                 continue;
@@ -151,6 +160,7 @@ impl Viewer {
                 }
             }
         }
+        self.project.set_projects(projects);
     }
 
     /// Opens a saved scan, or starts scanning from a recording.
@@ -166,8 +176,12 @@ impl Viewer {
                 self.choose(Source::Recording(path));
                 self.start();
             }
+            Some(Kind::Project) => {
+                self.tab = Tab::Project;
+                self.project.open(path);
+            }
             None => {
-                let problem = "That is neither a PLY file nor a recording";
+                let problem = "That is neither a PLY file nor a recording or a project";
                 self.controller.notify(problem.to_owned());
             }
         }
@@ -186,14 +200,20 @@ impl Viewer {
     }
 
     fn show_new_scan(&mut self) {
+        // Whoever starts a scan wants to see it, not the project.
+        if self.tab == Tab::Project {
+            self.tab = Tab::Scans;
+        }
+        self.shows_project = false;
         self.clear();
         self.turntable.scan_started(self.controller.source());
     }
 
     fn save(&mut self) {
-        match self.controller.save(&save_folder()) {
+        match self.controller.save(&library::home(Kind::Scan)) {
             Ok(path) => {
                 self.refresh();
+                self.project.suggest(path.clone());
                 self.path = Some(path);
             }
             Err(error) => self.controller.notify(format!("Could not save: {error:#}")),
@@ -263,14 +283,15 @@ impl Viewer {
         markers: Vec<MapMarker>,
         is_new_cloud: bool,
     ) -> Result<(), TooManyPoints> {
+        let points: Vec<_> = points.iter().map(Dot::from).collect();
         match &mut self.shown {
             Some(shown) if !is_new_cloud => {
-                self.uploader.append(&mut shown.cloud, points)?;
+                self.uploader.append(&mut shown.cloud, &points)?;
                 shown.extent = extent;
                 shown.markers = markers;
             }
             _ => {
-                let cloud = self.uploader.upload(points)?;
+                let cloud = self.uploader.upload(&points)?;
                 self.shown = Some(Shown {
                     cloud,
                     extent,
@@ -303,6 +324,7 @@ impl Viewer {
         ui.horizontal(|ui| {
             for (tab, name) in [
                 (Tab::Scans, "Scans"),
+                (Tab::Project, "Project"),
                 (Tab::Turntable, "Turntable"),
                 (Tab::Settings, "Settings"),
             ] {
@@ -313,6 +335,10 @@ impl Viewer {
         ui.separator();
         match self.tab {
             Tab::Scans => self.scans_tab(ui),
+            Tab::Project => {
+                self.shows_project = true;
+                self.project.ui(ui, &self.scans);
+            }
             Tab::Turntable => self.turntable.ui(ui),
             Tab::Settings => self.settings_tab(ui),
         }
@@ -326,6 +352,7 @@ impl Viewer {
 
     /// What to open or scan.
     fn scans_tab(&mut self, ui: &mut Ui) {
+        self.shows_project = false;
         if ui.button("Refresh lists").clicked() {
             self.refresh();
         }
@@ -369,11 +396,13 @@ impl Viewer {
             for side in Side::ALL {
                 if ui.button(side.name()).clicked() {
                     self.camera.look_from(side);
+                    self.project.look_from(side);
                 }
             }
         });
         if ui.button("Show everything").clicked() {
             self.show_all();
+            self.project.show_everything();
         }
         ui.add_space(6.0);
         ui.label("Point size on screen");
@@ -451,7 +480,7 @@ impl Viewer {
             ui.separator();
             // Only what makes a difference for the chosen source.
             match self.controller.source() {
-                Some(Source::Scanner) => self.laser_choice(ui),
+                Some(Source::Scanner) => self.turntable.use_choice(ui, phase),
                 Some(Source::Recording(_)) => {
                     ui.label("Object and laser as recorded");
                 }
@@ -460,6 +489,9 @@ impl Viewer {
                 }
             }
         });
+        if self.controller.source() == Some(&Source::Scanner) {
+            ui.horizontal_wrapped(|ui| self.laser_choice(ui));
+        }
         if self.controller.source().is_some() {
             ui.horizontal_wrapped(|ui| self.range_choice(ui));
         }
@@ -596,7 +628,9 @@ impl Viewer {
             size: size.into(),
             heights: shown.extent.heights,
             dot_size: self.dot_size,
-            cloud: shown.cloud.clone(),
+            clouds: vec![(shown.cloud.clone(), Paint::Height)],
+            light: self.camera.direction(),
+            place: Place::Main,
         };
         let callback = egui_wgpu::Callback::new_paint_callback(area, picture);
         ui.painter().add(callback);
@@ -634,6 +668,7 @@ impl eframe::App for Viewer {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.react_to_buttons();
         self.receive(ui.ctx());
+        self.project.receive(&self.uploader);
         let is_closing = ui.input(|i| i.viewport().close_requested());
         if is_closing && !self.controller.may_close() {
             ui.ctx()
@@ -647,7 +682,8 @@ impl eframe::App for Viewer {
             .default_size(250.0)
             .show(ui, |ui| self.side_panel(ui));
         egui::Panel::top("buttons").show(ui, |ui| self.toolbar(ui));
-        if self.shows_cameras && !self.camera_panel.is_empty() {
+        let shows_project = self.shows_project && self.project.is_open();
+        if self.shows_cameras && !self.camera_panel.is_empty() && !shows_project {
             let is_live = self.controller.phase() == Phase::Scanning;
             egui::Panel::bottom("cameras")
                 .resizable(true)
@@ -655,12 +691,18 @@ impl eframe::App for Viewer {
                 .min_size(120.0)
                 .show(ui, |ui| self.camera_panel.ui(ui, is_live));
         }
-        egui::CentralPanel::no_frame().show(ui, |ui| self.view(ui));
+        egui::CentralPanel::no_frame().show(ui, |ui| {
+            if shows_project {
+                self.project.view(ui, self.dot_size);
+            } else {
+                self.view(ui);
+            }
+        });
     }
 }
 
 /// Returns the file that was clicked.
-fn file_list(
+pub fn file_list(
     ui: &mut Ui,
     id: &str,
     height: f32,
@@ -758,7 +800,7 @@ fn progress_lines(progress: &Progress, phase: Phase) -> Vec<(String, Color32)> {
     lines
 }
 
-fn move_camera(camera: &mut Camera, ui: &Ui, mouse: &egui::Response) {
+pub fn move_camera(camera: &mut Camera, ui: &Ui, mouse: &egui::Response) {
     let moved = mouse.drag_delta();
     let moved = Vector2::new(moved.x, moved.y);
     if mouse.dragged_by(PointerButton::Primary) {
@@ -773,7 +815,7 @@ fn move_camera(camera: &mut Camera, ui: &Ui, mouse: &egui::Response) {
 }
 
 /// Writes 1234567 as "1 234 567".
-fn with_spaces(number: usize) -> String {
+pub fn with_spaces(number: usize) -> String {
     let digits = number.to_string();
     let mut text = String::new();
     for (index, digit) in digits.chars().enumerate() {

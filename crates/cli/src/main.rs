@@ -6,21 +6,28 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use calibration::StereoCalibration;
 use clap::{Parser, Subcommand};
-use device::{ConnectError, ReadableFile, Scanner, find_scanners};
+use device::{ConnectError, DepthSize, FullFieldBrightness, ReadableFile, Scanner, find_scanners};
 use recon::ProfileSettings;
 use scanning::{Lines, ScanSettings};
 use tracing_subscriber::EnvFilter;
 use tracking::MarkerSettings;
 
+mod align;
 mod dots;
 mod frames;
+mod full_field;
 mod points;
+mod project;
 mod scan;
+mod shots;
 mod temperature;
 mod track;
+mod turn_scan;
 mod turntable_control;
 mod video;
 
+use crate::project::ProjectAction;
+use turn_scan::TurnScanArgs;
 use turntable_control::TurntableAction;
 use video::CameraArgs;
 
@@ -60,6 +67,52 @@ enum Command {
         every: u32,
         #[command(flatten)]
         camera: CameraArgs,
+    },
+    /// Save Full-field HD frames, where the scanner calculates the depth.
+    /// This turns the light on and changes scanner settings
+    DepthFrame {
+        /// New folder for the frames. Keep it out of Git
+        folder: PathBuf,
+        /// Number of frames to save
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=20))]
+        count: u32,
+        /// Use continuous 800x600 video instead of single 1600x1200 shots
+        #[arg(long)]
+        small: bool,
+        /// Low for light objects, high for dark ones: 1 to 10, the same as
+        /// "Exposure" in Revo Scan
+        #[arg(long, default_value = "1", value_parser = parse_brightness)]
+        brightness: FullFieldBrightness,
+        /// Also take a photo and save the last frame as coloured points
+        #[arg(long, conflicts_with = "small")]
+        color: bool,
+        /// Confirm that the laser may light up. Point it away from eyes first
+        #[arg(long)]
+        allow_laser: bool,
+    },
+    /// Scan an object on the turntable in Full-field HD with colour. The plate
+    /// needs markers. This turns the light on and moves the table
+    TurnScan {
+        /// New folder for the shots and the result, scan.ply. Keep it out of Git
+        folder: PathBuf,
+        #[command(flatten)]
+        args: TurnScanArgs,
+        /// Low for light objects, high for dark ones: 1 to 10
+        #[arg(long, default_value = "1", value_parser = parse_brightness)]
+        brightness: FullFieldBrightness,
+        /// Leave out points lower than this over the plate, in millimetres
+        #[arg(long, default_value_t = 1.0)]
+        above: f64,
+        /// Confirm that the laser may light up. Point it away from eyes first
+        #[arg(long)]
+        allow_laser: bool,
+    },
+    /// Join the shots of an earlier turn-scan again. Needs no scanner
+    TurnJoin {
+        folder: PathBuf,
+        /// Leave out points lower than this over the plate, in millimetres
+        #[arg(long, default_value_t = 1.0, allow_negative_numbers = true)]
+        above: f64,
     },
     /// Measure how fast stereo frames arrive and whether any are lost
     Speed {
@@ -137,6 +190,10 @@ enum Command {
         /// where the laser shines, so reflections can be removed
         #[arg(long, value_name = "FOLDER")]
         board: Option<PathBuf>,
+        /// Folder of a turn-scan that gives the points their colours. The object
+        /// must not have moved on the plate between the two
+        #[arg(long, value_name = "FOLDER")]
+        photos: Option<PathBuf>,
         /// Lowest height over the plate to keep, in millimetres
         #[arg(long, default_value_t = ScanSettings::default().above)]
         above: f64,
@@ -150,6 +207,23 @@ enum Command {
         near: f64,
         #[arg(long, default_value_t = MarkerSettings::default().far)]
         far: f64,
+    },
+    /// Fit a scan of a moved object to another scan by its shape. Needs no
+    /// scanner. The scans must be PLY files without the plate
+    Align {
+        /// This scan stays where it is
+        fixed: PathBuf,
+        /// This scan is moved
+        moved: PathBuf,
+        /// Save both scans together, each in its own colour, as a PLY file.
+        /// Also when the result is not certain
+        #[arg(long, value_name = "FILE")]
+        save: Option<PathBuf>,
+    },
+    /// Keep the scans of one part together, each in its place. Needs no scanner
+    Project {
+        #[command(subcommand)]
+        action: ProjectAction,
     },
     /// Follow the movement of a turntable or the scanner in a recording
     Track {
@@ -183,6 +257,11 @@ enum Command {
     },
 }
 
+fn parse_brightness(text: &str) -> Result<FullFieldBrightness, String> {
+    let step = text.parse().ok().and_then(FullFieldBrightness::new);
+    step.ok_or_else(|| "use a whole number from 1 to 10".into())
+}
+
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
@@ -198,6 +277,29 @@ fn main() -> Result<()> {
             every,
             camera,
         } => video::grab(&folder, count, every, &camera),
+        Command::DepthFrame {
+            folder,
+            count,
+            small,
+            brightness,
+            color,
+            allow_laser,
+        } => {
+            let size = if small {
+                DepthSize::Small
+            } else {
+                DepthSize::Full
+            };
+            full_field::save_frames(&folder, count, size, brightness, color, allow_laser)
+        }
+        Command::TurnScan {
+            folder,
+            args,
+            brightness,
+            above,
+            allow_laser,
+        } => turn_scan::scan(&folder, &args, brightness, above, allow_laser),
+        Command::TurnJoin { folder, above } => turn_scan::join(&folder, above),
         Command::Speed { seconds, camera } => video::speed(seconds, &camera),
         Command::Record {
             folder,
@@ -241,6 +343,7 @@ fn main() -> Result<()> {
             folder,
             save,
             board,
+            photos,
             above,
             keep_all,
             diameter,
@@ -262,8 +365,16 @@ fn main() -> Result<()> {
                 above,
                 keep_all,
             };
-            scan::build_cloud(&folder, settings, board.as_deref(), &save)
+            scan::build_cloud(
+                &folder,
+                settings,
+                board.as_deref(),
+                photos.as_deref(),
+                &save,
+            )
         }
+        Command::Align { fixed, moved, save } => align::align(&fixed, &moved, save.as_deref()),
+        Command::Project { action } => project::perform(action),
         Command::Track {
             folder,
             diameter,
@@ -317,10 +428,13 @@ fn read_calibration(compare: Option<&Path>, save: Option<&Path>) -> Result<()> {
     );
 
     let laser = scanner.read_file(ReadableFile::LaserCalibration)?;
-    let files = [
+    let mut files = vec![
         (ReadableFile::StereoCalibration, stereo),
         (ReadableFile::LaserCalibration, laser),
     ];
+    for file in ReadableFile::COLOR_CALIBRATION {
+        files.push((file, scanner.read_file(file)?));
+    }
     for (file, data) in &files {
         println!("Read {} ({} bytes)", file.file_name(), data.len());
     }

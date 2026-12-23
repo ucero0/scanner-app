@@ -26,9 +26,10 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | X-01, X-04 done; X-02, X-03 in progress |
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-05, T-07, T-10 in progress |
 | [9. App interface](#epic-9-app-interface) | U-01 to U-09 | U-01 to U-06, U-09 in progress |
-| [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | ⬜ |
-| [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | 🔒 partly |
+| [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | M-01, M-02 in progress |
+| [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | H-01 to H-03 in progress |
 | [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
+| [13. Several positions](#epic-13-several-positions) | A-01 to A-09 | A-01, A-02 and A-04 to A-06 and A-08 done, A-03 and A-07 in progress |
 
 ## Milestones
 
@@ -179,6 +180,18 @@ As a user, I want to say whether an object is normal, dark or shiny, so that dar
 
   Surface is the number of 0.5 mm cubes with points in them. Widths and scatter hardly change, and every frame was tracked. So our app starts at **255 for dark objects in every mode**, where Revo Scan uses 193. More gain or exposure did not help clearly in shorter tests, and an exposure of 4000 lowers the rate to 76 frames/s. This is one object and one turn each, and for cross lines a shorter test showed no gain, so that difference is the least certain.
 - [ ] Faint lines also count in single-line mode. It still needs 40, because nothing confirms the line.
+- [x] The starting values suit each pattern. Revo Scan has nine sets, one per pattern and object (see [SCAN_MODES.md](SCAN_MODES.md), section 4), while ours depend only on the object. Compared on 2026-12-23 on a white bust standing on the black turntable plate, with nothing moving (`recordings/d7-*`, one second each, 12 frames measured). Average points per frame:
+
+  | Pattern and object type | Bust, ours | Bust, Revo Scan | Black plate, ours | Black plate, Revo Scan |
+  |---|---|---|---|---|
+  | Single, Normal | 220 | 214 | 90 | 87 |
+  | Parallel, Normal | 1,038 | 1,041 | 16 | 45 |
+  | Single, Dark | 307 | 327 | 286 | 72 |
+  | Parallel, Dark | 960 | 965 | 1,607 | 964 |
+  | Cross, Dark | 584 | 627 | 5,489 | 4,877 |
+
+  **Ours stay.** With Normal, the bust comes out the same: points repeat within about 0.01 mm with both. With Dark, ours finds more of the black plate with every pattern. A single line at 44 has more saturated pixels than at Revo Scan's 4 (576 against 21), but that made no measurable difference to the bust's points. Shiny was not compared, as there was no shiny object. This is one scene and one recording each.
+- [ ] A mixed scene is handled. With Dark and a single line, the white bust is overexposed: its points are rougher (0.039 mm) than with Revo Scan's weaker values (0.023 mm).
 - [ ] The brightness slider visibly changes the laser.
 
 ### D-08 🔨 P2: Know the scanner's temperature
@@ -397,7 +410,7 @@ As a user, I want the turntable's axis measured, so that its angle can be used f
 
 ### T-09 ⬜ P2: Combine several positions
 As a user, I want to flip the object or change the scanner angle, so that I can capture the top and bottom.
-- [ ] Separate scans are aligned using shared markers or shared shape.
+- [ ] Separate scans are aligned using shared markers or shared shape. *Split into the stories of [epic 13](#epic-13-several-positions).*
 
 ### T-10 🔨 P3: Control the turntable
 As a user, I want the app to turn the table and stop after a full turn. The turntable is Revopoint's dual-axis one (`REVO_DUAL_AXIS_TABLE`, Bluetooth). Its protocol is in [revoturntable](https://github.com/ucero0/revoturntable), `spec/protocol.yaml`.
@@ -406,7 +419,8 @@ As a user, I want the app to turn the table and stop after a full turn. The turn
 - [x] Turning and tilting work on the real one from the command line (2026-12-23, empty plate). Turns of 10° and −10° at 60 s per turn took 1.7 s each and ended within 0.01° of their targets, by the table's own report. A tilt to 5° ended at 4.7°, and level at 0.7°.
 - [x] Start, stop, speed and angle work from the buttons in the window. The user tested them on the real table on 2026-12-23, and saw Stop turntable stop it at once.
 - [x] The direction is known: positive angles turn the table clockwise, seen from above. Watched by the user on 2026-12-23.
-- [ ] A scan with the scanner turns the table once and then stops. The table waits until the scanner knows its position, stops during a pause and then does the rest of the turn. Built, and the decisions are tested; not yet tried with the real scanner and turntable.
+- [x] The checkbox "Use turntable" next to the scan buttons decides whether Start, Pause, Resume and Stop count for the table too. It is off by default. Ticking it connects the table without moving it (tried with the real table on 2026-12-23).
+- [x] A scan with the scanner turns the table once and then stops. The table waits until the scanner knows its position, stops during a pause and then does the rest of the turn. *Tried twice on the real ones on 2026-12-23, each time with one pause; every frame was tracked. In the first scan 1.5 degrees were missing at the pause, because the table rolls on for 0.25 s after the laser goes off. Now it goes back a little before the rest: in the second scan no step without a frame was larger than 0.15 degrees.*
 - [x] The table stops when the app closes. Tested by the user on the real table on 2026-12-23; afterwards it stood still.
 
 The app never uses the turntable's continuous mode, because the table would go on turning if the connection broke.
@@ -467,7 +481,7 @@ As a user, I want a clear signal when tracking is lost.
 As a user, I want to continue my work later.
 - [ ] A crash loses at most the last few seconds of scanning.
 - [ ] A project screen lists saved scans with name, date and preview image, and opens one with a click.
-- [ ] The list appears without waiting for previews, and loading never freezes the window. (So far: the window lists the files in `scans` and loads them in the background; there are no projects or previews yet.)
+- [ ] The list appears without waiting for previews, and loading never freezes the window. (So far: the window lists the files in `scans` and loads them in the background; the Project tab lists the projects in `projects` by name. There are no previews yet.)
 - [ ] Projects and recordings can be dropped onto the window from Arke or File Explorer. (PLY files and recordings: built, dropping not tried yet.)
 - [ ] The Windows file window is only a backup, never needed for everyday use.
 
@@ -492,11 +506,11 @@ As a user, I want to control the app with the play, M, + and − buttons on the 
 
 ## Epic 10: Fusion and mesh
 
-### M-01 ⬜ P2: Merge frames
-As a user, I want one clean cloud at a chosen point spacing.
+### M-01 🔨 P2: Merge frames
+As a user, I want one clean cloud at a chosen point spacing. *Built with A-07 for the scans of a project, from 0.05 to 5 mm. A single scan needs a project for it.*
 
-### M-02 ⬜ P2: Remove noise
-As a user, I want isolated points removed.
+### M-02 🔨 P2: Remove noise
+As a user, I want isolated points removed. *Built with A-07 for the scans of a project: pieces with fewer than 60 points are left out.*
 
 ### M-03 ⬜ P2: Create a mesh
 As a user, I want a surface I can print or import into CAD.
@@ -522,17 +536,69 @@ As a user, I want to open my scan in SolidCraft with one click, so that I can tu
 
 ## Epic 11: Full-field HD and colour
 
-### H-01 🔒 P3: Start Full-field HD
-As a user, I want dense depth without laser lines.
-- [ ] The direct USB start-up sequence is worked out from `sdk.log` and confirmed.
+### H-01 🔨 P3: Start Full-field HD
+As a user, I want dense depth without laser lines, with and without the turntable.
+- [x] One frame arrives over USB without sending any setting (`scanner depth-frame`). On 2026-12-23 the first came after 14.4 seconds, then about two per second. All three had infrared images but **no depth**. The images show no light pattern, which is the likely reason.
+- [x] The direct USB start-up sequence gives depth every time, at 800x600 (`scanner depth-frame --small`). On 2026-12-23 all 9 small starts at exposure 1500 or more gave depth, about 8 frames per second, once the first frame was skipped. The sequence is in [SCAN_MODES.md](SCAN_MODES.md), section 5a. The user approved `0x483` (pause) and `0x481 1` (resume) that day. We did not test the small size without them, so we don't know whether they are needed.
+- [x] The same at 1600x1200, with a trigger for each shot (`0x484 1`, approved by the user on 2026-12-23). That day five fresh starts of 20 shots each gave depth in all 100 shots, about 0.7 seconds apart (`h1-shot-retry`, `-b1`, `-b4`, `-b7`, `-b10`). A few triggers get no answer: 3 in those runs, and one before the app asked again by itself, which ended that run (`h1-shot-b2`). Continuous video at this size lost its depth: only 3 of 8 starts gave any, and in one it stopped after 11 frames. Share of pixels with depth, last 8 shots of each start:
+
+  | Step | White bust | Black plate, front part |
+  |---|---|---|
+  | 1 | 93% | 2% |
+  | 2 | 93% | 2% |
+  | 4 | 94% | 44% |
+  | 7 | 94% | 87% |
+  | 10 | 93% | 96% |
+
+  So a high step gives a white and a black object in one shot, which 800x600 did not: there, the bust got holes at step 10. Repeated shots differ by 0.01 to 0.02 mm on the bust and about 0.1 mm on the plate.
+- [ ] The first frame after the light goes on is left out. It has mixed settings and often no depth.
+- [ ] The light is seen to go off at the end. The usual off commands were sent; the user has not confirmed it for this mode.
+- [x] The brightness suits the object (`--brightness`, 1 to 10). These are the steps of "Exposure" in Revo Scan, which changes gain, `0xb07` and `0x488`, and leaves the real exposure at 3000. We pressed its buttons on 2026-12-23 and read each command in its log. Our start never sent the gain, so an old value stayed in the scanner. That is the likely reason why the white bust stayed mostly empty in our earlier tests; Revo Scan shows the same striped holes at step 10. Measured with our app at 800x600 (`h1-bright-*`), share of pixels with depth:
+
+  | Step | White bust | Black plate, front part |
+  |---|---|---|
+  | 1 | 92% | 0% |
+  | 2 | 94% | 0% |
+  | 4 | 95% | 4% |
+  | 7 | 92% | 25% |
+  | 10 | 60% | 38% |
+
+  Away from its edges, the bust is 99 to 100% filled at steps 1 to 4, and repeated frames differ by about 0.02 mm. The earlier tests with `--exposure` (`h1-small-exp-*`, `h1-still-*`) had an unknown gain, so they can't be compared.
+- [x] Single shots can be triggered. See 1600x1200 above.
+- [ ] Several shots are joined by markers, with the scanner or object moved between them.
+- [ ] The turntable turns a step, stops and waits for the shot, for one full turn.
+- [ ] Later: shots are joined without markers, by their shape and the turntable's angle (T-08). Decided on 2026-12-23: markers come first.
 - [ ] **Fallback:** load `3DCamera.dll` from the user's own Revo Scan installation, for this mode only.
 
-### H-02 🔒 P3: Decode the depth image
-As a developer, I want depth in millimetres from format `0x109`. *Needs H-01.*
-- [ ] Depth scale 0.01 and the extra plane are confirmed.
+What Revo Scan's log shows:
+- There are two kinds of HD, both with format `0x109`:
+  - **Continuous:** 800x600, about 7.8 frames per second, no trigger (9 sessions). This is probably the normal Full-field HD.
+  - **Single shots:** 1600x1200, with a trigger command (`0x484 1`) about once per second (13 sessions). Only two of these sessions (29 November and 1 December) are still covered by Revo Scan's app logs, and both used the turntable. On 1 December it took three shots per position, and colour video stopped meanwhile.
+- Continuous start, after the first frame: `0x707 200 600` → `0x483` → `0x904 0` → `0x702 800 600` → `0x481 1` → `0x488 0` → `0x483` → `0xa05 1` → `0x481 1` → `0xb07 14` → `0xb01 0` → `0xb05 0` → `0xb01 1` → `0x910 7000` → `0x911 3000` → `0xb07 14` → `0x707 200 400` → `0x705 5` → `0xa04 0` → `0xb04 1`. `0x702`, `0xa05`, `0x705` and `0xa04` go to `/dev/rk_preisp_1` and then `/dev/rk_preisp_2`. The gain `0x903 0x10` is set too. `0x702 800 600` is also sent in the 1600x1200 sessions, so it does not choose the image size. The video format opened at the start does that.
+- The first frame often takes 13 to 15 seconds after the video starts. In all but one of 22 starts, no register was set before it.
 
-### H-03 ⬜ P3: Add colour
+### H-02 🔨 P3: Decode the depth image
+As a developer, I want depth in millimetres from format `0x109`. *Needs H-01.*
+- [x] The layout is read from the SDK's code: depth, left and right infrared image, then the "original" left and right infrared images, which are the extra plane.
+- [x] The size and the places of the four infrared images are confirmed on real frames (`recordings/h1-frame-01`, 2026-12-23). `recordings/h1-frame-02` confirmed the depth part.
+- [x] The infrared images are already rectified: 21 markers lie on the same row in the left and right image (0.02 pixels apart on average). In 3D, with the scanner's own `Q` matrix, 20 of them lie on a flat plate within about 0.09 mm, measured with a rough one-off script. So markers can be used in this mode, but our marker code expects unrectified images. The "original" images are rectified too. They were darker without the light and are brighter with it.
+- [x] Depth scale 0.01 is confirmed. At 20 markers, 210 to 333 mm away, the depth map and our own distance from the two images typically differ by 0.14 mm (0.05%), more when farther away. Both use the same calibration, so this does not prove the size is right. One other marker was left out, 11.5 mm off, probably a wrong match.
+- [ ] Accuracy is compared with the laser modes on an object of known size. So far only the repeat noise is known, from 5 frames: about 0.01 mm on the white bust and 0.15 mm on the black plate, where 94% is filled.
+- [ ] We know whether the depth has real 1600x1200 detail. Revo Scan also sends `0x702 800 600`; Without that command, no 2x2 blocks are repeated, so it is not simply an enlarged image. Neighbouring pixels share noise, so the scanner smooths over a few pixels.
+
+### H-03 🔨 P3: Add colour
 As a user, I want colour from the RGB camera on my model.
+
+Revo Scan 6.4.5 offers colour only in its turntable mode (tried on 2026-12-23). Our app doesn't need the table for it. Details: [SCAN_MODES.md](SCAN_MODES.md), section 8.
+- [x] The app reads the colour camera's calibration: `Prgb.bin`, `Distort.bin` and `LC_RT.bin`, approved by the user on 2026-12-23. The layout is confirmed: markers placed by depth were 0.6 pixels from the same markers in the photo (middle value of 25).
+- [x] The photo has natural colours: the light goes off for it, without any new command.
+- [x] One HD view is saved as a PLY file with a colour for each point (`scanner depth-frame --color`). Points that the colour camera can't see are left out: about 1,200 of 716,000.
+- [x] The same for a full turn of the table, with all views joined (`scanner turn-scan`). On the white bust with 24 stops and brightness 7, all 24 found their place (`h3-turn-full-1`, 2026-12-23). Each view differs from all views together by typically 0.011 mm, and 95% by less than 0.034 mm. A second turn at brightness 1 also placed all 24, with 0.017 and 0.050 mm (`h3-turn-full-2`). That shows how well the views fit, not whether the size is true. Small gaps stay under the chin and at one eye, which the scanner can't see from its place.
+- [x] A dark object works too: on a black aluminium profile at brightness 10, all 24 stops found their place (`h3-black-hd`, 2026-12-23).
+- [x] A laser scan gets its colours from the photos of a turn-scan (`scanner scan --photos`). On the black profile, all 30 markers of both turns matched within 0.031 mm and 99.94% of the points got a colour (`h3-black-laser`, 2026-12-23). Details: [SCAN_MODES.md](SCAN_MODES.md), section 8.
+- [ ] The size is checked on an object with known measures.
+- [ ] The app's window shows the colours.
+- [ ] The model gets an image texture. *Needs a mesh, M-03.*
 
 ## Epic 12: Release
 
@@ -548,6 +614,68 @@ As a user, I want to export logs, so that problems can be diagnosed.
 
 As a developer, I want the licences of all libraries checked before sharing the app.
 - [ ] The Revo Scan licence terms have been read.
+
+## Epic 13: Several positions
+
+Often the piece must be moved to scan all of it. A project is then a tree: the part, its positions, and the scans of each position. Every branch keeps only its movement, so the original points never change. Scans of one position already fit together by the plate's markers. Positions are aligned by the object itself, without the plate.
+
+The speeds below are goals for a turntable object of about 300,000 points per scan.
+
+### A-01 ✅ P2: Fit two scans exactly
+As a user, I want two roughly aligned scans to fit exactly.
+- [x] A bust scan that is moved on purpose returns to within 0.02 mm. Two real turns, one moved to 20 random places: at most 0.004 mm from the result without moving it. With 12 mm cut off opposite ends: 0.009 mm, with 20 mm: 0.012 mm (2026-12-23). That shows how repeatable it is, not whether the scans themselves are true.
+- [x] It takes less than 1 second: 0.5 to 0.7 s for 200,000 to 290,000 points each, including A-02 and A-03.
+- [x] It works with a really moved object, A-05.
+
+### A-02 ✅ P2: Find the rough position by shape
+As a user, I want a scan of a moved object to find its place by itself.
+- [x] It works from any starting rotation: 60 of 60 random starts with the bust, and 12 of 12 with an invented shape.
+- [x] It never accepts a wrong place in our tests: bust on profile is refused.
+- [x] It works with a really moved object, A-05. *Scans that share less than half of their surface are refused.*
+
+### A-03 🔨 P2: Refuse uncertain results
+As a user, I want to be told when the shape can't show the right place.
+- [x] Shared surface and remaining distance are shown (`scanner align`).
+- [x] A shape that can slide or turn without a difference is refused, such as the aluminium profile without its ends.
+- [x] A shape that fits in more than one place is refused, such as the whole profile.
+- [ ] The limits also hold for other objects. *So far tried with one bust, one profile and invented shapes.*
+
+### A-04 ✅ P2: Project tree
+As a user, I want to add, remove and list the scans of a part.
+- [x] A project reopens with the same result, without reading recordings again. *It keeps a copy of each scan's PLY file and the movements in `project.toml`.*
+- [x] No original point is ever changed. *A removed scan goes to the folder `removed`.*
+- [x] Scans of the same position are placed by the markers on the plate, which also works for the aluminium profile. A scan of a moved part is placed by its shape.
+- [x] A scan is refused when the part was moved on the plate but the same position is named. The limit is 0.1 mm of difference between markers and shape. *Tested on 2026-12-23 with two pairs that stood still (0.05 mm) and one bust nudged by about 1 degree (0.20 mm).*
+
+### A-05 ✅ P2: Test with a moved object
+As a user, I want one complete bust from a standing and a lying scan, including under the chin.
+- [x] The bust was laid down by hand, about 85 degrees, and scanned with one laser turn (2026-12-23, `a5-bust-lying-laser`). It found its place in 0.4 s. Against the standing laser scan it shares 85% of the surface, typically 0.017 mm apart; against the standing HD scan 84% and 0.027 mm.
+- [x] The chin, neck, eyes and the underside of the base are filled.
+- [x] Three scans agree with each other: going from lying to HD directly or over the standing laser scan gives the same place within typically 0.033 mm, at most 0.066 mm.
+- [x] Small holes behind the shoulders and in the back of the base are filled by a third position, lying on its face (2026-12-23, `a6-bust-face-laser`). It was placed by its shape in 0.8 s, 0.017 mm from the other scans.
+
+### A-06 ✅ P2: Balance all positions
+As a user, I want small errors not to add up along the tree. *Needs A-04.*
+- [x] With three or more positions, the last one fits as well as the first. *Every added scan adjusts all positions together; the first stays. Tested with five made-up views around an object, where errors that had added up went away. On the real bust with four positions (2026-12-23), all pairs fit within 0.004 mm as well as when aligned alone, and the worst place went from 0.048 to 0.038 mm off.*
+- [x] It stays fast: adding the fourth scan takes 1.2 s in total, of which the adjusting takes about 0.45 s.
+
+### A-07 🔨 P2: One clean cloud
+As a user, I want one cloud with even spacing, less noise and sharp edges. *Includes M-01 and M-02.*
+- [x] The spacing is even. *At 0.2 mm, 96% of the bust's points had their nearest neighbour 0.20 to 0.28 mm away (2026-12-23); a test with a made-up ball checks it too.*
+- [x] There is less noise. *Around the flat sides of the profile, the points spread by 0.034 mm instead of 0.066 mm.*
+- [x] Two scans that differ a little make one layer. *On the bust's nose, the HD scan was up to 0.23 mm off and first left a second layer. Now the scan with less noise decides.*
+- [x] Edges stay sharp on a made-up block with a 90-degree edge: points reach within 0.15 mm of it.
+- [ ] Widths are checked against a caliper. *Merging doesn't change them by more than 0.003 mm. The profile measures 19.66 and 19.77 mm; the caliper said 19.77 mm for one side. The other side and the bust are not measured yet.*
+- [ ] Adding a scan recalculates only the places it touches, in less than 1 second. *For now everything is merged again, because balancing (A-06) moves all scans a little: 0.98 s for four bust scans with 2.3 million points, after 1.2 s for finding the place. More scans take longer.*
+
+### A-08 ✅ P2: The tree in the window
+As a user, I want to add, hide, align and colour scans in the window.
+- [x] The Project tab lists the positions and their scans. I can add a scan, take one out, hide it, switch to the clean cloud, and colour by scan, height or photo. *Tried on 2026-12-23 with a copy of the bust project. The work runs in the background. Creating a project was only tested without a window, and dropping its folder on the window not at all.*
+- [x] When the shape is not enough, I click three matching points on both scans. *Tried with the bust on its face: rough clicks on two corners of the base and an ear gave the same fit as the automatic way, typically 0.019 mm apart. In tests with made-up shapes, clicks off by about 1.4 mm also decide between two possible places and join scans that share less than half of their surface; less than 20% is refused. A shape that can slide, such as the profile without its ends, is still refused, because clicks are not exact enough (A-09).*
+
+### A-09 ⬜ P2: Markers on the object
+As a user, I want objects without a clear shape aligned by markers stuck on them.
+- [ ] The aluminium profile aligns correctly.
 
 ---
 

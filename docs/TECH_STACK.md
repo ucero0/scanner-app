@@ -98,6 +98,8 @@ scanner-app/
 │  ├─ recon/        lines, markers, matching, 3D points
 │  ├─ tracking/     scanner position, marker map, refinement
 │  ├─ scanning/     frames to one cloud, afterwards or live
+│  ├─ alignment/    fits scans of a moved object together
+│  ├─ project/      the scans of one part, as a tree on disk
 │  ├─ fusion/       merging, mesh, export
 │  ├─ cli/          test and diagnostic commands
 │  └─ app/          windows and 3D view
@@ -127,7 +129,7 @@ flowchart LR
 3. **Capture never waits.** If processing is slow, frames are dropped and counted.
 4. **Development outside OneDrive.** Raw recording is about 20 GB per minute. Drive A: had 494 GB free, C: 441 GB and B: 213 GB on 2026-12-21.
 5. **Arke stays optional.** The app only exchanges messages with it, uses none of its code (AGPL licence), and works without it.
-6. **CAD work belongs in SolidCraft.** Our app ends at a clean, correctly sized mesh or point cloud (M-07). SolidCraft stays optional too.
+6. **CAD work belongs in SolidCraft.** Our app ends at a clean, correctly sized mesh or point cloud (M-07). It aligns scans of the same part with each other (epic 13), but not with a CAD model. SolidCraft stays optional too.
 7. **Reused code keeps its notices.** Anything taken from an Apache 2.0 project such as SolidCore keeps its licence and attribution files.
 8. **Clean code origin.** No Revopoint DLLs, no pasted decompiled code, and no CloudClean code, since it has no licence. We use protocol facts and write our own implementation.
 

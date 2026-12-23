@@ -65,6 +65,21 @@ impl Rectifier {
         })
     }
 
+    /// For images that the scanner has already rectified, as in Full-field HD.
+    /// Points are then seen from the rectified left camera, like its depth.
+    pub fn for_rectified_images(calibration: &StereoCalibration) -> Result<Self, CalibrationError> {
+        let mut rectifier = Self::new(calibration)?;
+        for view in [&mut rectifier.left, &mut rectifier.right] {
+            let (f, c) = (view.focal, view.center);
+            view.camera = Camera {
+                matrix: Matrix3::new(f, 0.0, c.x, 0.0, f, c.y, 0.0, 0.0, 1.0),
+                distortion: [0.0; 5],
+            };
+            view.rotation = Matrix3::identity();
+        }
+        Ok(rectifier)
+    }
+
     pub fn left(&self, pixel: Point2<f64>) -> Point2<f64> {
         self.left.rectify(pixel)
     }
@@ -128,7 +143,7 @@ fn rectifying_rotations(
 }
 
 /// Applies lens distortion to a point on the plane one unit from the camera.
-fn distort(camera: &Camera, p: Vector2<f64>) -> Vector2<f64> {
+pub(crate) fn distort(camera: &Camera, p: Vector2<f64>) -> Vector2<f64> {
     let [k1, k2, p1, p2, k3] = camera.distortion;
     let r2 = p.norm_squared();
     let radial = 1.0 + r2 * (k1 + r2 * (k2 + r2 * k3));
@@ -195,6 +210,22 @@ mod tests {
             assert!((found.coords - point).norm() < 1e-6, "{found} {point}");
             let depth = rectifier.depth(left.x, right.x).unwrap();
             assert_relative_eq!(rectifier.distance(&found), depth, epsilon = 1e-6);
+        }
+    }
+
+    #[test]
+    fn rectified_images_give_the_same_points_from_the_rectified_camera() {
+        let (c, original) = example();
+        let rectified = Rectifier::for_rectified_images(&c).unwrap();
+        for point in points() {
+            let left = original.left(project(&c.left, point));
+            let in_right = c.rotation * point + c.translation;
+            let right = original.right(project(&c.right, in_right));
+            assert!((rectified.left(left) - left).norm() < 1e-9);
+            assert!((rectified.right(right) - right).norm() < 1e-9);
+            let found = rectified.triangulate(left, right.x).unwrap();
+            let expected = original.left.rotation * point;
+            assert!((found.coords - expected).norm() < 1e-6, "{found}");
         }
     }
 

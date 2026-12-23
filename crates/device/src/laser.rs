@@ -13,10 +13,14 @@ use thiserror::Error;
 
 use crate::protocol::register_command;
 use crate::reader::{Link, ReadError};
-use crate::{LaserPattern, RegisterWrite, Scanner, Setting, SettingError};
+use crate::settings::{PAUSE_DEPTH, RESUME_DEPTH, TAKE_SHOT};
+use crate::{DepthSize, LaserPattern, RegisterWrite, Scanner, Setting, SettingError};
 
 /// Revo Scan leaves about this much time between commands.
 const PAUSE: Duration = Duration::from_millis(150);
+/// Pausing or resuming depth video takes longer: Revo Scan waits 0.5 to 0.65
+/// seconds. Counted in [`PAUSE`].
+const DEPTH_VIDEO_PAUSES: u32 = 5;
 
 #[derive(Debug, Error)]
 pub enum CommandError {
@@ -27,8 +31,9 @@ pub enum CommandError {
 }
 
 /// What is being scanned. Each kind has the settings that Revo Scan uses for
-/// it on a MetroY Ultra (its logs of November and December 2026), except the
-/// laser brightness for dark objects.
+/// it with cross lines on a MetroY Ultra (its logs of November and December
+/// 2026), except the laser brightness for dark objects. Revo Scan has other
+/// values for single and parallel lines, but they were not better (story D-07).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Surface {
     #[default]
@@ -93,13 +98,64 @@ impl LaserSetup {
     }
 }
 
-/// Laser mode with one pattern. Dropping it turns the laser off.
+/// How bright Full-field HD pictures are, from 1 to 10 (story H-01). These are
+/// the steps of the "Exposure" setting in Revo Scan, which changes the gain and
+/// never the exposure. Read from its log while pressing the buttons on
+/// 2026-12-23.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FullFieldBrightness(u8);
+
+impl FullFieldBrightness {
+    pub const LIMITS: std::ops::RangeInclusive<u8> = 1..=10;
+
+    /// `None` outside the limits.
+    pub fn new(step: u8) -> Option<Self> {
+        Self::LIMITS.contains(&step).then_some(Self(step))
+    }
+
+    /// Steps 1 and 2 both have a gain of 1x and differ only in `0x488`.
+    fn settings(self) -> [Setting; 3] {
+        let (gain, level_b07) = match self.0 {
+            ..=2 => (0x10, 14),
+            3 => (0x18, 9),
+            4 => (0x20, 6),
+            5 => (0x28, 5),
+            6 => (0x30, 4),
+            7 => (0x38, 3),
+            8 => (0x40, 3),
+            9 => (0x48, 2),
+            10.. => (0x50, 1),
+        };
+        [
+            Setting::ReturnScan(self.0 > 1),
+            Setting::Gain(gain),
+            Setting::LevelB07(level_b07),
+        ]
+    }
+}
+
+/// The scanner's light with its settings. Dropping it turns the light off.
 pub struct LaserMode(Guard<Scanner>);
 
 impl LaserMode {
     /// Turns the laser on. Start the stereo video first, as Revo Scan does.
     pub fn start(scanner: Scanner, setup: LaserSetup) -> Result<Self, CommandError> {
-        Guard::start(scanner, setup, PAUSE).map(Self)
+        Guard::start(scanner, on_sequence(setup), PAUSE).map(Self)
+    }
+
+    /// Turns on the light for Full-field HD (story H-01). Start the depth video
+    /// first, as Revo Scan does.
+    pub fn start_full_field(
+        scanner: Scanner,
+        size: DepthSize,
+        brightness: FullFieldBrightness,
+    ) -> Result<Self, CommandError> {
+        Guard::start(scanner, full_field_sequence(size, brightness), PAUSE).map(Self)
+    }
+
+    /// Asks for one 1600x1200 Full-field HD frame.
+    pub fn take_shot(&mut self) -> Result<(), CommandError> {
+        self.0.apply(Setting::TakeShot)
     }
 
     /// From 1 to 255. Changes the running laser.
@@ -130,7 +186,11 @@ struct Guard<L: Link> {
 }
 
 impl<L: Link> Guard<L> {
-    fn start(link: L, setup: LaserSetup, pause: Duration) -> Result<Self, CommandError> {
+    fn start(
+        link: L,
+        settings: impl IntoIterator<Item = Setting>,
+        pause: Duration,
+    ) -> Result<Self, CommandError> {
         // The guard exists before the first command, so a failure halfway
         // still turns the laser off.
         let mut guard = Self {
@@ -138,18 +198,22 @@ impl<L: Link> Guard<L> {
             pause,
             sent: Vec::new(),
         };
-        for setting in on_sequence(setup) {
+        for setting in settings {
             guard.apply(setting)?;
         }
         Ok(guard)
     }
 
     fn apply(&mut self, setting: Setting) -> Result<(), CommandError> {
+        let pauses = match setting {
+            Setting::PauseDepth | Setting::ResumeDepth => DEPTH_VIDEO_PAUSES,
+            _ => 1,
+        };
         for write in setting.writes()? {
             tracing::info!(%write, "sending setting");
             self.link.write(&register_command(&write))?;
             self.sent.push(write);
-            thread::sleep(self.pause);
+            thread::sleep(self.pause * pauses);
         }
         Ok(())
     }
@@ -157,8 +221,13 @@ impl<L: Link> Guard<L> {
 
 impl<L: Link> Drop for Guard<L> {
     fn drop(&mut self) {
+        // Shots leave the video paused, and the scanner must not stay so.
+        let is_video = |w: &&RegisterWrite| DEPTH_VIDEO.contains(&w.register());
+        let last = self.sent.iter().rfind(is_video);
+        let is_paused = last.is_some_and(|w| w.register() != RESUME_DEPTH);
+        let resume = is_paused.then_some(Setting::ResumeDepth);
         // Each command is tried even if the one before it failed.
-        for setting in OFF_SEQUENCE {
+        for setting in OFF_SEQUENCE.into_iter().chain(resume) {
             if let Err(error) = self.apply(setting) {
                 tracing::error!(%error, ?setting, "could not turn the laser off");
             }
@@ -191,6 +260,46 @@ fn on_sequence(setup: LaserSetup) -> [Setting; 14] {
         Setting::LaserPower(true),
     ]
 }
+
+/// The part of Revo Scan's Full-field HD start that uses approved
+/// registers. It also sends `0x904`, `0x702`, `0xa05`, `0x705` and `0xa04`.
+/// At 1600x1200 a first shot takes the place of resuming the video, and the
+/// exposure is twice as long.
+fn full_field_sequence(
+    size: DepthSize,
+    brightness: FullFieldBrightness,
+) -> impl Iterator<Item = Setting> {
+    let (go_on, exposure) = match size {
+        DepthSize::Full => (Setting::TakeShot, 6_000),
+        DepthSize::Small => (Setting::ResumeDepth, 3_000),
+    };
+    let start = [
+        Setting::DepthRange {
+            near: 200,
+            far: 600,
+        },
+        Setting::PauseDepth,
+        go_on,
+        Setting::SwitchB01(false),
+        Setting::Projector(false),
+        Setting::SwitchB01(true),
+        Setting::Timing {
+            frame_time: 7_000,
+            exposure,
+        },
+    ];
+    let end = [
+        Setting::DepthRange {
+            near: 200,
+            far: 400,
+        },
+        Setting::LaserPower(true),
+    ];
+    start.into_iter().chain(brightness.settings()).chain(end)
+}
+
+/// Everything that pauses or continues the depth video.
+const DEPTH_VIDEO: [u16; 3] = [PAUSE_DEPTH, TAKE_SHOT, RESUME_DEPTH];
 
 const OFF_SEQUENCE: [Setting; 3] = [
     Setting::LaserPower(false),
@@ -242,7 +351,7 @@ mod tests {
             commands: commands.clone(),
             fail_at,
         };
-        let started = Guard::start(link, setup(pattern), Duration::ZERO).is_ok();
+        let started = Guard::start(link, on_sequence(setup(pattern)), Duration::ZERO).is_ok();
         let text = commands.borrow().join("|");
         (started, text)
     }
@@ -259,6 +368,67 @@ mod tests {
         let (_, commands) = run(LaserPattern::Single, None);
         let expected = ON.replace("0x3001 7", "0x3001 9");
         assert_eq!(commands, format!("{expected}|{OFF}"));
+    }
+
+    #[test]
+    fn full_field_starts_and_turns_off_after_any_failure() {
+        const VIDEO: &str = "0x707 200 600|0x483|0x481 1|0xb01 0|0xb05 0|0xb01 1|\
+                             0x910 7000|0x911 3000|0x488 0|0x903 16|0xb07 14|\
+                             0x707 200 400|0xb04 1";
+        let shots = VIDEO.replace("0x481 1", "0x484 1");
+        let shots = shots.replace("0x911 3000", "0x911 6000");
+        let brightness = FullFieldBrightness::new(1).unwrap();
+        for (size, on) in [(DepthSize::Small, VIDEO), (DepthSize::Full, &shots)] {
+            let on: Vec<_> = on.split('|').collect();
+            for fail_at in (0..on.len()).map(Some).chain([None]) {
+                let commands = Rc::new(RefCell::new(Vec::new()));
+                let link = FakeLink {
+                    commands: commands.clone(),
+                    fail_at,
+                };
+                let sequence = full_field_sequence(size, brightness);
+                let started = Guard::start(link, sequence, Duration::ZERO).is_ok();
+                assert_eq!(started, fail_at.is_none());
+                let sent = on[..fail_at.map_or(on.len(), |i| i + 1)].join("|");
+                // The second command pauses. Only video resumes right after it.
+                let done = fail_at.unwrap_or(on.len());
+                let is_paused = match size {
+                    DepthSize::Small => done == 2,
+                    DepthSize::Full => done >= 2,
+                };
+                let off = if is_paused {
+                    &format!("{OFF}|0x481 1")
+                } else {
+                    OFF
+                };
+                assert_eq!(commands.borrow().join("|"), format!("{sent}|{off}"));
+            }
+        }
+    }
+
+    #[test]
+    fn full_field_brightness_sends_what_revo_scan_sends() {
+        let logged = [
+            "0x488 0|0x903 16|0xb07 14",
+            "0x488 1|0x903 16|0xb07 14",
+            "0x488 1|0x903 24|0xb07 9",
+            "0x488 1|0x903 32|0xb07 6",
+            "0x488 1|0x903 40|0xb07 5",
+            "0x488 1|0x903 48|0xb07 4",
+            "0x488 1|0x903 56|0xb07 3",
+            "0x488 1|0x903 64|0xb07 3",
+            "0x488 1|0x903 72|0xb07 2",
+            "0x488 1|0x903 80|0xb07 1",
+        ];
+        for (step, expected) in (1..).zip(logged) {
+            let settings = FullFieldBrightness::new(step).unwrap().settings();
+            let writes = settings.iter().flat_map(|s| s.writes().unwrap());
+            let text: Vec<_> = writes.map(|w| w.to_string()).collect();
+            assert_eq!(text.join("|"), expected);
+        }
+        for step in [0, 11, u8::MAX] {
+            assert_eq!(FullFieldBrightness::new(step), None);
+        }
     }
 
     #[test]
@@ -296,7 +466,7 @@ mod tests {
             fail_at: None,
         };
         // `LaserMode` only opens real scanners, so this tests what it calls.
-        let mut guard = Guard::start(link, setup(LaserPattern::Single), Duration::ZERO).unwrap();
+        let mut guard = Guard::start(link, [], Duration::ZERO).unwrap();
         commands.borrow_mut().clear();
         guard.apply(Setting::LaserBrightness(25)).unwrap();
         assert!(guard.apply(Setting::LaserBrightness(0)).is_err());

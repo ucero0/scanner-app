@@ -35,7 +35,7 @@ pub enum Message {
     Complete {
         points: Arc<Vec<CloudPoint>>,
         extent: Extent,
-        /// Empty for a saved scan, because the file has only points.
+        /// Empty for a saved scan whose file has only points.
         markers: Vec<Point3<f32>>,
         /// Why it ended earlier than planned.
         problem: Option<String>,
@@ -75,7 +75,7 @@ impl Job {
         let (messages, _) = run(context, move |_| {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             match fusion::read_ply(&path) {
-                Ok(points) => complete(points, Vec::new(), None),
+                Ok(cloud) => complete(cloud.points, cloud.markers, None),
                 Err(error) => Message::Failed(format!("Could not open {name}: {error}")),
             }
         });

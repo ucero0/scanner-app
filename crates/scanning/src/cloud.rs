@@ -3,7 +3,7 @@
 use calibration::Rectifier;
 use device::RawFrame;
 use fusion::CloudPoint;
-use nalgebra::{Isometry3, Point3};
+use nalgebra::{Isometry3, Point3, Vector3};
 use recon::ProfileSettings;
 use tracking::{MarkerMap, MarkerSettings, Plate, Pose, find_pose};
 
@@ -77,6 +77,14 @@ pub struct Scan {
 }
 
 impl Scan {
+    /// For shots from clearly different places, such as the stops of a
+    /// turntable.
+    pub fn of_shots(views: Vec<View>) -> Self {
+        let shots: Vec<_> = views.iter().map(|v| v.markers.as_slice()).collect();
+        let map = MarkerMap::from_shots(&shots);
+        Self { map, views }
+    }
+
     /// Adds the next frame. Returns its place in the marker map, or `None` when
     /// tracking is lost.
     pub fn add(&mut self, view: View) -> Option<Pose> {
@@ -99,28 +107,58 @@ impl Scan {
     /// Joins everything. The map is best at the end, so every frame is placed
     /// again.
     pub fn finish(&self, rectifier: &Rectifier) -> Result<Finished, ScanError> {
+        let placement = self.placement()?;
+        let Placement {
+            to_plate, plate, ..
+        } = &placement;
+        Ok(Finished {
+            points: join(&self.views, to_plate, rectifier),
+            markers: self.markers().iter().map(|m| plate.from_map * m).collect(),
+            tracked: placement.tracked(),
+            plate: placement.plate,
+        })
+    }
+
+    /// Where every frame was, seen from the plate.
+    pub fn placement(&self) -> Result<Placement, ScanError> {
         let map = self.map.as_ref().ok_or(ScanError::NoMarkers)?;
         // As in the map, which starts with the first view it knows.
         let mut last = Isometry3::identity();
         let place = |view: &View| {
             let pose = find_pose(&view.markers, map.markers(), &last)?;
             last = pose.motion;
-            Some(last)
+            Some(pose)
         };
-        let motions: Vec<_> = self.views.iter().map(place).collect();
-        let first = motions
+        let poses: Vec<_> = self.views.iter().map(place).collect();
+        let first = poses
             .iter()
             .flatten()
             .next()
             .ok_or(ScanError::NeverTracked)?;
-        let scanner = Point3::from(first.translation.vector);
+        let scanner = Point3::from(first.motion.translation.vector);
         let plate = Plate::new(map.markers(), &scanner).ok_or(ScanError::NoPlate)?;
-        Ok(Finished {
-            points: join(&self.views, &motions, &plate, rectifier),
-            markers: map.markers().iter().map(|m| plate.from_map * m).collect(),
-            tracked: motions.iter().flatten().count(),
+        let to_plate = |pose: &Option<Pose>| Some(plate.from_map * pose.as_ref()?.motion);
+        let error = |pose: &Option<Pose>| Some(pose.as_ref()?.error);
+        Ok(Placement {
+            to_plate: poses.iter().map(to_plate).collect(),
+            marker_errors: poses.iter().map(error).collect(),
             plate,
         })
+    }
+}
+
+pub struct Placement {
+    /// Moves points of each frame to the plate. `None` where tracking was lost.
+    pub to_plate: Vec<Option<Isometry3<f64>>>,
+    /// Typical distance between the markers of a frame and all markers
+    /// together, in millimetres.
+    pub marker_errors: Vec<Option<f64>>,
+    pub plate: Plate,
+}
+
+impl Placement {
+    pub fn tracked(&self) -> usize {
+        self.to_plate.iter().flatten().count()
     }
 }
 
@@ -130,6 +168,8 @@ pub struct PlacedPoint {
     pub position: Point3<f64>,
     /// How far away the scanner was, in millimetres.
     pub distance: f32,
+    /// Direction to the scanner, of length one.
+    pub to_scanner: Vector3<f32>,
     pub frame: u32,
 }
 
@@ -154,6 +194,7 @@ impl Finished {
                 position: position.cast(),
                 frame: p.frame,
                 distance: p.distance,
+                to_scanner: p.to_scanner,
             })
             .collect()
     }
@@ -164,18 +205,17 @@ impl Finished {
 fn join(
     views: &[View],
     motions: &[Option<Isometry3<f64>>],
-    plate: &Plate,
     rectifier: &Rectifier,
 ) -> Vec<PlacedPoint> {
     let mut points = Vec::new();
     for (frame, (view, motion)) in (0..).zip(views.iter().zip(motions)) {
-        let Some(motion) = motion else {
+        let Some(to_plate) = motion else {
             continue;
         };
-        let to_plate = plate.from_map * motion;
         points.extend(view.laser.iter().map(|point| PlacedPoint {
             position: to_plate * point,
             distance: rectifier.distance(point) as f32,
+            to_scanner: (to_plate * -point.coords.normalize()).cast(),
             frame,
         }));
     }

@@ -9,6 +9,9 @@ const SAME_MARKER: f64 = 2.0;
 /// A new marker must be seen this often in the same place, so that a brief
 /// reflection never enters the map.
 const MIN_SIGHTINGS: u32 = 5;
+/// Single shots from clearly different places are few, but a reflection does
+/// not stay in the same place from one to the next.
+const MIN_SIGHTINGS_IN_SHOTS: u32 = 2;
 
 /// Markers in the position they had when the map was started.
 #[derive(Debug, Clone)]
@@ -18,6 +21,8 @@ pub struct MarkerMap {
     /// How often each known marker was seen.
     sightings: Vec<u32>,
     candidates: Vec<Candidate>,
+    /// Sightings that turn a candidate into a marker.
+    needed: u32,
     /// The last known motion. The first view defines the map, so it starts with
     /// none.
     last: Isometry3<f64>,
@@ -42,8 +47,26 @@ impl MarkerMap {
             known: seen.to_vec(),
             sightings: vec![1; seen.len()],
             candidates: Vec::new(),
+            needed: MIN_SIGHTINGS,
             last: Isometry3::identity(),
         })
+    }
+
+    /// Builds a map from shots taken at clearly different places, such as the
+    /// stops of a turntable. A shot that shows too few known markers is tried
+    /// again after the others have added theirs.
+    pub fn from_shots(shots: &[&[Point3<f64>]]) -> Option<Self> {
+        let first = shots.iter().position(|seen| seen.len() >= MIN_MARKERS)?;
+        let mut map = Self::start(shots[first])?;
+        map.needed = MIN_SIGHTINGS_IN_SHOTS;
+        let mut waiting: Vec<_> = shots[first + 1..].to_vec();
+        loop {
+            let before = waiting.len();
+            waiting.retain(|seen| map.track(seen).is_none());
+            if waiting.len() == before {
+                return Some(map);
+            }
+        }
     }
 
     pub fn markers(&self) -> &[Point3<f64>] {
@@ -80,7 +103,7 @@ impl MarkerMap {
         };
         let candidate = &mut self.candidates[index];
         include(&mut candidate.average, &mut candidate.sightings, place);
-        if candidate.sightings >= MIN_SIGHTINGS {
+        if candidate.sightings >= self.needed {
             let marker = self.candidates.swap_remove(index);
             self.known.push(marker.average);
             self.sightings.push(marker.sightings);
@@ -122,6 +145,30 @@ mod tests {
             assert!((pose.motion.rotation.angle().to_degrees() - expected).abs() < 0.01);
         }
         assert_eq!(map.markers().len(), plate.len());
+    }
+
+    #[test]
+    fn shots_in_any_order_build_the_whole_plate() {
+        let plate = ring();
+        let shot = |degrees: i32| -> Vec<Point3<f64>> {
+            let turn = Vector3::z() * f64::from(degrees).to_radians();
+            let turn = Isometry3::new(Vector3::zeros(), turn);
+            let turned = plate.iter().map(|p| turn * p);
+            // Fewer than half are visible.
+            turned.filter(|p| p.x > 20.0).collect()
+        };
+        // The second shot shows nothing known until the others have been used.
+        let mut angles = vec![0, 180];
+        angles.extend((1..24).map(|i| i * 15).filter(|&a| a != 180));
+        let shots: Vec<_> = angles.into_iter().map(shot).collect();
+        let shots: Vec<_> = shots.iter().map(Vec::as_slice).collect();
+        let map = MarkerMap::from_shots(&shots).unwrap();
+        assert_eq!(map.markers().len(), plate.len());
+        let last = Isometry3::identity();
+        for shot in shots {
+            assert!(find_pose(shot, map.markers(), &last).is_some());
+        }
+        assert!(MarkerMap::from_shots(&[&plate[..3]]).is_none());
     }
 
     #[test]

@@ -38,6 +38,9 @@ impl Allowed {
     }
 }
 
+pub(crate) const RESUME_DEPTH: u16 = 0x481;
+pub(crate) const PAUSE_DEPTH: u16 = 0x483;
+pub(crate) const TAKE_SHOT: u16 = 0x484;
 const RETURN_SCAN: u16 = 0x488;
 const LEVEL_48D: u16 = 0x48D;
 const DEPTH_RANGE: u16 = 0x707;
@@ -61,6 +64,12 @@ const MILLIMETRES: Allowed = Allowed::Range(200, 600);
 /// The longest exposure (6000) is below the shortest frame time (7000), so an
 /// exposure can never exceed its frame.
 const APPROVED: &[(u16, &[Allowed])] = &[
+    // The user approved these three on 2026-12-23. Revo Scan sends the first
+    // two in every continuous Full-field HD start, and the third for each
+    // 1600x1200 shot.
+    (RESUME_DEPTH, &[Allowed::OneOf(&[1])]),
+    (PAUSE_DEPTH, &[]),
+    (TAKE_SHOT, &[Allowed::OneOf(&[1])]),
     (RETURN_SCAN, &[ON_OFF]),
     (LEVEL_48D, &[Allowed::Range(1, 255)]),
     (DEPTH_RANGE, &[MILLIMETRES, MILLIMETRES]),
@@ -175,6 +184,12 @@ pub enum Setting {
     },
     Projector(bool),
     ReturnScan(bool),
+    /// Holds back Full-field HD video. [`Self::ResumeDepth`] must follow, at
+    /// the latest when the light goes off.
+    PauseDepth,
+    ResumeDepth,
+    /// Asks for one Full-field HD frame while the video is paused.
+    TakeShot,
     /// Part of the start-up sequence; meaning not confirmed.
     SwitchB01(bool),
     /// Probably the light for the markers: Revo Scan lowers it when it raises
@@ -214,6 +229,9 @@ impl Setting {
             ]),
             Self::Projector(on) => one(PROJECTOR, on.into()),
             Self::ReturnScan(on) => one(RETURN_SCAN, on.into()),
+            Self::PauseDepth => RegisterWrite::new(PAUSE_DEPTH, &[]).map(|w| vec![w]),
+            Self::ResumeDepth => one(RESUME_DEPTH, 1),
+            Self::TakeShot => one(TAKE_SHOT, 1),
             Self::SwitchB01(on) => one(SWITCH_B01, on.into()),
             Self::LevelB07(level) => one(LEVEL_B07, level),
         }
@@ -250,7 +268,8 @@ mod tests {
     #[test]
     fn every_other_register_is_rejected() {
         let approved = [
-            0x488, 0x48D, 0x707, 0x903, 0x910, 0x911, 0xB01, 0xB04, 0xB05, 0xB07, 0xB08, 0x3001,
+            0x481, 0x483, 0x484, 0x488, 0x48D, 0x707, 0x903, 0x910, 0x911, 0xB01, 0xB04, 0xB05,
+            0xB07, 0xB08, 0x3001,
         ];
         for register in 0..=u16::MAX {
             for values in [&[][..], &[1], &[200, 300], &[1, 2, 3]] {
@@ -297,9 +316,26 @@ mod tests {
             (DEPTH_RANGE, &[200][..]),
             (LASER_POWER, &[1, 1]),
             (GAIN, &[]),
+            (PAUSE_DEPTH, &[0]),
+            (RESUME_DEPTH, &[]),
+            (TAKE_SHOT, &[]),
         ] {
             let result = RegisterWrite::new(register, values);
             assert!(matches!(result, Err(SettingError::Count { .. })));
+        }
+    }
+
+    #[test]
+    fn depth_video_can_only_pause_resume_and_shoot() {
+        assert_eq!(
+            text(&[Setting::PauseDepth, Setting::TakeShot, Setting::ResumeDepth]),
+            ["0x483", "0x484 1", "0x481 1"]
+        );
+        for value in [0, 2, u32::MAX] {
+            for register in [RESUME_DEPTH, TAKE_SHOT] {
+                let result = RegisterWrite::new(register, &[value]);
+                assert!(matches!(result, Err(SettingError::Value { .. })));
+            }
         }
     }
 

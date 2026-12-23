@@ -1,15 +1,21 @@
 //! Turns stereo frames into one 3D cloud, afterwards or while they arrive
 //! (stories T-04, T-07, U-02, U-03 and X-02 to X-04).
 
+mod blending;
 mod camera_images;
 mod cloud;
+mod color_camera;
+mod coloring;
 mod control;
+mod depth_edges;
+mod depth_scan;
 mod distance;
 mod images;
 mod laser_check;
 mod lines;
 mod live;
 mod meter;
+mod photo_coloring;
 mod preview;
 mod source;
 mod thinning;
@@ -23,13 +29,17 @@ use recording::RecordingError;
 use thiserror::Error;
 
 pub use camera_images::{CameraImage, CameraImages};
-pub use cloud::{Finished, PlacedPoint, Scan, ScanSettings, View};
+pub use cloud::{Finished, PlacedPoint, Placement, Scan, ScanSettings, View};
+pub use color_camera::ColorCamera;
+pub use coloring::Colored;
 pub use control::Control;
+pub use depth_scan::{DepthCalibration, JoinedShots, Stop, join_shots};
 pub use distance::{Distance, DistanceRange, Target};
 pub use images::{board_profiles, dots, laser_profile, laser_sheet, load_rectifier};
 pub use lines::Lines;
 pub use live::{News, Outcome, Progress, Update, run_live};
 pub use meter::FrameRate;
+pub use photo_coloring::{PhotoColored, color_with_photos};
 pub use preview::MapMarker;
 pub use recon::{Dot, Stroke};
 pub use source::{LaserCamera, LiveScanner, LiveSource, let_scanner_rest};
@@ -65,6 +75,10 @@ pub enum ScanError {
     NeverTracked,
     #[error("the markers are not on a plate")]
     NoPlate,
+    #[error(
+        "the photos show other markers than the laser scan; use a turn-scan of the same marker plate"
+    )]
+    DifferentMarkers,
     #[error("the scan was cancelled")]
     Cancelled,
 }

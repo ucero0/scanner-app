@@ -16,6 +16,7 @@ The `research/` folder is **not in Git**, because it holds decompiled code and t
 |---|---|
 | What to build, order, status, open questions | [docs/USER_STORIES.md](docs/USER_STORIES.md) |
 | Libraries, versions, project layout, technical rules | [docs/TECH_STACK.md](docs/TECH_STACK.md) |
+| Workflow, commands and data of each scan mode | [docs/SCAN_MODES.md](docs/SCAN_MODES.md) |
 | Optics, tracking and surface algorithms | [docs/ALGORITHMS.md](docs/ALGORITHMS.md) |
 | Everything known about the SDK and scanner | [research/RevoScan_SDK_Reference.md](research/RevoScan_SDK_Reference.md) (long: use the sections below) |
 | The turntable's Bluetooth protocol | [revoturntable](https://github.com/ucero0/revoturntable), `spec/protocol.yaml` |
@@ -102,13 +103,20 @@ Use the strongest check that is worth its cost:
 | Show the scanner's temperature (laser stays off) | `cargo run -p cli -- temperature` |
 | List video formats (laser stays off) | `cargo run -p cli -- formats` |
 | Measure, save images or record (**laser on**) | `cargo run --release -p cli -- speed`, `grab` or `record`, with `--allow-laser` |
+| Save Full-field HD frames with depth (**light on**, story H-01) | `cargo run --release -p cli -- depth-frame <new folder> --allow-laser`, with `--brightness` 1 to 10 (high for dark objects), `--count`, `--small` for 800x600 video, or `--color` to also save coloured points |
+| Scan a full turn in HD with colour (**light on, the table moves**, story H-03) | `cargo run --release -p cli -- turn-scan <new folder> --allow-laser`, with `--brightness` 1 to 10, `--stops`, or `--only 3` for a short test |
+| Join the shots of a turn-scan again | `cargo run --release -p cli -- turn-join <folder>` |
 | Make 3D points from a recording | `cargo run --release -p cli -- points <folder> --board <board images> --save scans/x.ply` |
 | Measure flatness on the board images | `cargo run --release -p cli -- board <folder>` |
 | Measure the calibration board's dot spacing | `cargo run --release -p cli -- dots <folder>` |
 | Measure the markers in a recording | `cargo run --release -p cli -- markers <folder>`, with `--diameter <mm>` if they are not 6 mm |
 | Follow a turntable or the scanner by its markers | `cargo run --release -p cli -- track <folder>` |
 | Join a turntable recording into one cloud | `cargo run --release -p cli -- scan <folder> --board <board images> --save scans/x.ply` |
+| Colour a laser turn with the photos of a turn-scan (the object must not move on the plate in between) | `cargo run --release -p cli -- scan <laser recording> --photos <turn-scan folder> --save scans/x.ply` |
+| Fit a scan of a moved object to another one by its shape | `cargo run --release -p cli -- align <fixed.ply> <moved.ply> --save scans/both.ply` |
+| Keep the scans of one part together (each new scan is aligned, `combined.ply` is the clean cloud of all) | `cargo run --release -p cli -- project add <project folder> <scan.ply> --position standing`, or `project list` and `project remove <project folder> <name>` |
+| Merge a project's scans again with another point spacing | `cargo run --release -p cli -- project merge <project folder> --spacing 0.5` |
 | Show the turntable's version and position (nothing moves) | `cargo run -p cli -- turntable info` |
 | Move the turntable (**it moves**) | `cargo run -p cli -- turntable`, with `turn <degrees>`, `back`, `tilt <degrees>`, `level` or `stop` |
-| Open the window with the 3D view | `cargo run --release -p app`, optionally with a PLY file or a recording to play. **Laser on** if "Scanner" is chosen and started |
+| Open the window with the 3D view | `cargo run --release -p app`, optionally with a PLY file, a project folder or a recording to play. New projects are saved in `projects/`, which is not in Git. **Laser on** if "Scanner" is chosen and started |
 | Play a recording | `cargo run --release -p cli -- replay <folder>` |

@@ -1,7 +1,7 @@
 //! The cloud shown while a scan is running.
 
 use fusion::CloudPoint;
-use nalgebra::{Isometry3, Point3};
+use nalgebra::{Isometry3, Point3, Vector3};
 use tracking::{Plate, Pose};
 
 use crate::ScanSettings;
@@ -131,8 +131,9 @@ impl Preview {
         self.shown.extend(kept.map(|&(p, frame)| CloudPoint {
             position: (self.to_picture * p).cast(),
             frame,
-            // Only the finished scan needs it.
+            // Only the finished scan needs these.
             distance: 0.0,
+            to_scanner: Vector3::zeros(),
         }));
     }
 }
@@ -150,7 +151,7 @@ fn is_different(old: &Plate, new: &Plate) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use nalgebra::{Translation3, UnitQuaternion, Vector3};
+    use nalgebra::{Translation3, UnitQuaternion};
 
     use super::*;
     use crate::{Scan, View, load_rectifier};
