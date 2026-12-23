@@ -9,6 +9,7 @@ use anyhow::{Context, Result};
 use device::{LaserPattern, LaserSetup, Surface};
 use eframe::egui;
 use fusion::CloudPoint;
+use scanning::CameraImages;
 
 use crate::buttons::{Button, Dial};
 use crate::library::{Kind, free_name};
@@ -282,6 +283,11 @@ impl Controller {
         self.may_discard()
     }
 
+    /// New camera images from the running scan.
+    pub fn take_images(&self) -> Option<CameraImages> {
+        self.job.as_ref()?.take_images()
+    }
+
     /// The next news from the running job.
     pub fn next_message(&mut self) -> Option<Message> {
         let message = match self.job.as_ref()?.messages.try_recv() {
@@ -451,6 +457,25 @@ mod tests {
         assert_eq!(controller.phase(), Phase::Scanning);
         assert_eq!(finish(&mut controller), FRAMES as usize, "nothing was lost");
         assert!(controller.notice().unwrap().contains("markers"));
+    }
+
+    #[test]
+    fn camera_images_arrive_during_a_scan() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut controller = controller(Source::Recording(recording(folder.path())));
+        assert!(controller.take_images().is_none());
+        assert!(controller.start());
+        let start = Instant::now();
+        let images = loop {
+            assert!(start.elapsed() < Duration::from_secs(20), "no image came");
+            if let Some(images) = controller.take_images() {
+                break images;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert!(images.left.markers.is_empty() && images.right.lines.is_empty());
+        controller.stop();
+        finish(&mut controller);
     }
 
     #[test]

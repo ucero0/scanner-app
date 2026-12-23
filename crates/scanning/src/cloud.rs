@@ -1,14 +1,14 @@
 //! Joins what single frames show into one cloud.
 
 use calibration::Rectifier;
-use device::{RawFrame, STEREO_WIDTH, StereoFrame};
+use device::RawFrame;
 use fusion::CloudPoint;
 use nalgebra::{Isometry3, Point3};
-use recon::{DotKind, ProfileSettings, erase_dots};
-use tracking::{MarkerMap, MarkerSettings, Plate, Pose, find_pose, locate_markers};
+use recon::ProfileSettings;
+use tracking::{MarkerMap, MarkerSettings, Plate, Pose, find_pose};
 
 use crate::ScanError;
-use crate::images::{dots, laser_profile};
+use crate::camera_images::Detections;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScanSettings {
@@ -55,17 +55,7 @@ impl View {
         rectifier: &Rectifier,
         settings: &ScanSettings,
     ) -> Result<Self, ScanError> {
-        let frame = StereoFrame::new(raw)?;
-        let (mut left, mut right) = (frame.left().to_vec(), frame.right().to_vec());
-        let left_dots = dots(&left, DotKind::Bright)?;
-        let right_dots = dots(&right, DotKind::Bright)?;
-        let markers = locate_markers(&left_dots, &right_dots, rectifier, &settings.markers);
-        erase_dots(&mut left, STEREO_WIDTH, &left_dots);
-        erase_dots(&mut right, STEREO_WIDTH, &right_dots);
-        Ok(Self {
-            markers: markers.iter().map(|m| m.position).collect(),
-            laser: laser_profile(&left, &right, rectifier, &settings.laser)?.points,
-        })
+        Ok(Detections::new(raw)?.view(rectifier, settings))
     }
 }
 

@@ -1,6 +1,7 @@
 //! Turns stereo frames into one 3D cloud, afterwards or while they arrive
-//! (stories T-04, T-07 and U-03).
+//! (stories T-04, T-07, U-02 and U-03).
 
+mod camera_images;
 mod cloud;
 mod control;
 mod images;
@@ -11,16 +12,18 @@ mod source;
 use std::io;
 use std::path::PathBuf;
 
-use calibration::CalibrationError;
+use calibration::{CalibrationError, Rectifier};
 use device::{CommandError, ConnectError, FrameSizeError, ReadError, VideoError};
 use recording::RecordingError;
 use thiserror::Error;
 
+pub use camera_images::{CameraImage, CameraImages};
 pub use cloud::{Finished, Scan, ScanSettings, View};
 pub use control::Control;
 pub use images::{board_profiles, dots, laser_profile, laser_sheet, load_rectifier};
 pub use live::{Outcome, Progress, Update, run_live};
 pub use preview::MapMarker;
+pub use recon::{Dot, Stroke};
 pub use source::{LaserCamera, LiveScanner, LiveSource};
 pub use tracking::MIN_MARKERS;
 

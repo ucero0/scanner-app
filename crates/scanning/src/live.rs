@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use calibration::Rectifier;
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
@@ -12,7 +12,8 @@ use fusion::{CloudPoint, Extent};
 use rayon::prelude::*;
 
 use crate::ScanError;
-use crate::cloud::{Finished, Scan, ScanSettings, View};
+use crate::camera_images::{CameraImages, Detections};
+use crate::cloud::{Finished, Scan, ScanSettings};
 use crate::control::{Control, State};
 use crate::preview::{Change, MapMarker, Preview};
 use crate::source::LiveSource;
@@ -23,6 +24,8 @@ const QUEUE_FRAMES: usize = 32;
 const BATCH: usize = 16;
 /// A frame is due every 11 ms; this long without one means it stopped.
 const FRAME_TIMEOUT: Duration = Duration::from_secs(2);
+/// Time between camera images. More would cost time and look no better.
+const IMAGE_INTERVAL: Duration = Duration::from_millis(66);
 /// Enough points to know how large the cloud is.
 const EXTENT_SAMPLE: usize = 20_000;
 
@@ -49,6 +52,8 @@ pub struct Update {
     pub extent: Extent,
     /// Every marker found so far.
     pub markers: Vec<MapMarker>,
+    /// What the cameras saw last. Not in every update.
+    pub images: Option<CameraImages>,
     pub progress: Progress,
 }
 
@@ -146,6 +151,7 @@ fn calculate(
     let mut progress = Progress::default();
     let mut newest_pose = None;
     let mut interrupted = None;
+    let mut last_images: Option<Instant> = None;
     while interrupted.is_none()
         && let Ok(first) = frames.recv()
     {
@@ -161,13 +167,25 @@ fn calculate(
                 Err(error) => interrupted = Some(error),
             }
         }
-        let views: Result<Vec<_>, _> = raws
+        let seen: Result<Vec<_>, ScanError> = raws
             .par_iter()
-            .map(|raw| View::new(raw, rectifier, settings))
+            .map(|raw| {
+                let found = Detections::new(raw)?;
+                Ok((found.view(rectifier, settings), found))
+            })
             .collect();
+        let (views, mut found): (Vec<_>, Vec<_>) = seen?.into_iter().unzip();
+        let is_due = last_images.is_none_or(|time| time.elapsed() >= IMAGE_INTERVAL);
+        let images = match (raws.last(), found.pop()) {
+            (Some(raw), Some(found)) if is_due => {
+                last_images = Some(Instant::now());
+                Some(CameraImages::new(raw, found)?)
+            }
+            _ => None,
+        };
 
         let mut start = Some(preview.shown().len());
-        for view in views? {
+        for view in views {
             progress.markers_in_view = view.markers.len();
             newest_pose = scan.add(view);
             progress.is_lost = newest_pose.is_none();
@@ -191,6 +209,7 @@ fn calculate(
             points: shown[start.unwrap_or(0)..].to_vec(),
             extent: Extent::new(sample.map(|p| &p.position)),
             markers: preview.place_markers(scan.markers(), newest_pose.as_ref()),
+            images,
             progress,
         };
         if !report(update) {
@@ -214,7 +233,6 @@ fn calculate(
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
-    use std::time::Instant;
 
     use device::{STEREO_HEIGHT, STEREO_WIDTH};
     use recording::{FrameSource, RecordingError};
@@ -297,14 +315,22 @@ mod tests {
 
     #[test]
     fn every_frame_is_used_or_counted_as_dropped() {
-        let mut last = Progress::default();
+        let (mut last, mut images) = (Progress::default(), 0);
+        let start = Instant::now();
         let result = run(dark(150), &Control::new(255), |update| {
             last = update.progress;
+            assert!(images > 0 || update.images.is_some(), "the first has one");
+            images += u128::from(update.images.is_some());
             true
         });
         assert!(matches!(result, Err(ScanError::NoMarkers)));
         assert_eq!(last.frames + last.dropped, 150);
         assert!(last.is_lost && last.tracked == 0);
+        let most = start.elapsed().as_millis() / IMAGE_INTERVAL.as_millis() + 1;
+        assert!(
+            images <= most,
+            "{images} images, but at most {most} are due"
+        );
     }
 
     #[test]

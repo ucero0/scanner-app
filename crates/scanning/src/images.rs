@@ -30,10 +30,15 @@ pub fn laser_profile(
     rectifier: &Rectifier,
     settings: &ProfileSettings,
 ) -> Result<Profile, ScanError> {
+    let [left, right] = laser_strokes(left, right)?;
+    Ok(build_profile(&left, &right, rectifier, settings))
+}
+
+/// Pieces of laser line in the left and the right image.
+pub(crate) fn laser_strokes(left: &[u8], right: &[u8]) -> Result<[Vec<Stroke>; 2], ScanError> {
     let mut left = left.to_vec();
     left.iter_mut().take(HEADER_PIXELS).for_each(|p| *p = 0);
-    let (left, right) = (strokes(&left)?, strokes(right)?);
-    Ok(build_profile(&left, &right, rectifier, settings))
+    Ok([strokes(&left)?, strokes(right)?])
 }
 
 /// Where the laser shines, measured on the board images.

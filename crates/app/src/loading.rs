@@ -2,8 +2,8 @@
 //! freezes.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use anyhow::Result;
@@ -13,8 +13,8 @@ use fusion::{CloudPoint, Extent};
 use nalgebra::Point3;
 use recording::{Pace, SessionReader};
 use scanning::{
-    Control, LiveScanner, LiveSource, Outcome, ScanSettings, Update, laser_sheet, load_rectifier,
-    run_live,
+    CameraImages, Control, LiveScanner, LiveSource, Outcome, ScanSettings, Update, laser_sheet,
+    load_rectifier, run_live,
 };
 
 use crate::library::{Kind, find_folder, laser_images};
@@ -27,7 +27,7 @@ pub enum Source {
 }
 
 pub enum Message {
-    /// A scan in progress.
+    /// A scan in progress. Its images are in `Job::take_images`.
     Growing(Update),
     /// The complete cloud.
     Complete {
@@ -41,6 +41,10 @@ pub enum Message {
     Failed(String),
 }
 
+/// Only the newest images are kept. Otherwise they would fill the memory while
+/// the window is minimised and shows nothing.
+type LatestImages = Arc<Mutex<Option<CameraImages>>>;
+
 /// Work on another thread. Dropping it cancels the work and, for a scan, waits
 /// until the laser is off.
 pub struct Job {
@@ -50,6 +54,7 @@ pub struct Job {
 
 struct RunningScan {
     control: Arc<Control>,
+    images: LatestImages,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -81,10 +86,17 @@ impl Job {
     /// **Turns the laser on** when the source is the scanner.
     pub fn scan(source: Source, laser: LaserSetup, context: egui::Context) -> Self {
         let control = Arc::new(Control::new(laser.brightness));
+        let images = LatestImages::default();
         let (messages, thread) = run(context, {
-            let control = control.clone();
+            let (control, images) = (control.clone(), images.clone());
             move |report| {
                 let settings = ScanSettings::default();
+                let report = &mut |mut update: Update| {
+                    if let Some(newest) = update.images.take() {
+                        *images.lock().unwrap_or_else(PoisonError::into_inner) = Some(newest);
+                    }
+                    report(update)
+                };
                 match scan(&source, laser, settings, &control, report) {
                     Ok(scanned) => complete(scanned.points, scanned.markers, scanned.problem),
                     Err(error) => Message::Failed(format!("The scan failed: {error:#}")),
@@ -95,9 +107,16 @@ impl Job {
             messages,
             scan: Some(RunningScan {
                 control,
+                images,
                 thread: Some(thread),
             }),
         }
+    }
+
+    /// What the cameras saw last, unless it was taken already.
+    pub fn take_images(&self) -> Option<CameraImages> {
+        let images = &self.scan.as_ref()?.images;
+        images.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
 
     /// `None` when this only opens a file.

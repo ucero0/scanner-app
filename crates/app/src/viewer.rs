@@ -13,6 +13,7 @@ use scanning::{MIN_MARKERS, MapMarker, Progress};
 use crate::DEPTH_BITS;
 use crate::buttons::{Button, Remote};
 use crate::camera::{Camera, Side};
+use crate::camera_panel::CameraPanel;
 use crate::cloud_view::{Cloud, MarkerDot, Picture, TooManyPoints, Uploader};
 use crate::controller::{BRIGHTEST, Controller, Phase, Reaction, save_folder};
 use crate::library::{self, Entry, Kind};
@@ -47,6 +48,8 @@ pub struct Viewer {
     follows: bool,
     dot_size: f32,
     shows_markers: bool,
+    camera_panel: CameraPanel,
+    shows_cameras: bool,
     uploader: Uploader,
     graphics_card: String,
 }
@@ -98,6 +101,8 @@ impl Viewer {
             follows: true,
             dot_size: DOT_SIZE,
             shows_markers: true,
+            camera_panel: CameraPanel::default(),
+            shows_cameras: true,
             uploader: Uploader::new(render, depth_format),
             graphics_card: render.adapter.get_info().name,
         };
@@ -174,6 +179,7 @@ impl Viewer {
         self.path = None;
         self.shown = None;
         self.progress = None;
+        self.camera_panel.clear();
         self.follows = true;
         self.camera.look_from(Side::Corner);
     }
@@ -191,7 +197,11 @@ impl Viewer {
         }
     }
 
-    fn receive(&mut self) {
+    fn receive(&mut self, context: &egui::Context) {
+        // First, because the last message ends the job and its images.
+        if let Some(images) = self.controller.take_images() {
+            self.camera_panel.show_images(context, images);
+        }
         while let Some(message) = self.controller.next_message() {
             let result = match message {
                 Message::Growing(update) => {
@@ -320,14 +330,14 @@ impl Viewer {
         if switch.changed() && self.follows {
             self.show_all();
         }
+        ui.checkbox(&mut self.shows_cameras, "Show camera images");
         self.scanner_buttons(ui);
 
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.add_space(6.0);
             ui.label(RichText::new(&self.graphics_card).weak().small());
-            ui.label(RichText::new("Scroll: zoom").weak());
-            ui.label(RichText::new("Right button: move").weak());
-            ui.label(RichText::new("Left button: turn").weak());
+            let help = "Mouse: left turns, right moves, wheel zooms";
+            ui.label(RichText::new(help).weak().small());
         });
     }
 
@@ -510,7 +520,7 @@ impl Viewer {
 impl eframe::App for Viewer {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.react_to_buttons();
-        self.receive();
+        self.receive(ui.ctx());
         let is_closing = ui.input(|i| i.viewport().close_requested());
         if is_closing && !self.controller.may_close() {
             ui.ctx()
@@ -524,6 +534,14 @@ impl eframe::App for Viewer {
             .default_size(250.0)
             .show(ui, |ui| self.side_panel(ui));
         egui::Panel::top("buttons").show(ui, |ui| self.toolbar(ui));
+        if self.shows_cameras && !self.camera_panel.is_empty() {
+            let is_live = self.controller.phase() == Phase::Scanning;
+            egui::Panel::bottom("cameras")
+                .resizable(true)
+                .default_size(300.0)
+                .min_size(120.0)
+                .show(ui, |ui| self.camera_panel.ui(ui, is_live));
+        }
         egui::CentralPanel::no_frame().show(ui, |ui| self.view(ui));
     }
 }

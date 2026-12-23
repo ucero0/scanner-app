@@ -25,7 +25,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | L-01 to L-04 done; L-05, L-06 in progress |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | 🔒 partly |
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-04, T-07 in progress |
-| [9. App interface](#epic-9-app-interface) | U-01 to U-09 | U-01, U-03, U-06, U-09 in progress |
+| [9. App interface](#epic-9-app-interface) | U-01 to U-09 | U-01 to U-03, U-06, U-09 in progress |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | ⬜ |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | 🔒 partly |
 | [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
@@ -364,8 +364,13 @@ As a user, I want to see scanner status and start, pause and stop.
 - [x] Parts scanned before and after a pause line up. The same surface differs by typically 0.028 mm (95% within 0.11 mm) across the pause, and by 0.026 to 0.030 mm within one part (`live-02`, 2026-12-23, scanner 12 °C colder than at calibration).
 - [ ] The window shows whether the scanner is connected, and its temperature.
 
-### U-02 ⬜ P1: Camera preview
+### U-02 🔨 P1: Camera preview
 As a user, I want left and right live images with detected lines and markers drawn on top.
+- [x] Both images appear under the 3D view during a scan, up to 15 times a second, with laser lines in blue and markers outlined in green. Tried in the real window with `m4-object-01` (2026-12-23).
+- [x] It changes nothing in the scan: that recording was played with no frame skipped, and `scanner scan` still gives the same file, byte for byte.
+- [x] After a scan, the last images stay and are labelled as such.
+- [ ] The "Show camera images" switch, resizing and Pause are tried in the real window.
+- [ ] It is tried with the scanner itself.
 
 ### U-03 🔨 P1: Live 3D view
 As a user, I want points to appear as I scan, and to rotate, pan and zoom.

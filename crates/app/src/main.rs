@@ -2,6 +2,7 @@
 
 mod buttons;
 mod camera;
+mod camera_panel;
 mod cloud_view;
 mod controller;
 mod library;
