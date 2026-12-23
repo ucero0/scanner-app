@@ -418,7 +418,8 @@ As a user, I want the app to turn the table and stop after a full turn. The turn
 - [x] A table that is already turning when the app connects is noticed, and can be stopped. It happened in the first test: the table was turning by itself, 42 s per turn. The real one stopped at once and reported its angle.
 - [x] Turning and tilting work on the real one from the command line (2026-12-23, empty plate). Turns of 10° and −10° at 60 s per turn took 1.7 s each and ended within 0.01° of their targets, by the table's own report. A tilt to 5° ended at 4.7°, and level at 0.7°.
 - [ ] Start, stop, speed and angle work from the buttons in the window. They use the same code, but have only been tried for connecting.
-- [ ] A scan with the scanner turns the table once and then stops. The table waits until the scanner knows its position, stops during a pause and then does the rest of the turn. Built, and the decisions are tested; not yet tried with the real scanner and turntable.
+- [x] The checkbox "Use turntable" next to the scan buttons decides whether Start, Pause, Resume and Stop count for the table too. It is off by default. Ticking it connects the table without moving it (tried with the real table on 2026-12-23).
+- [x] A scan with the scanner turns the table once and then stops. The table waits until the scanner knows its position, stops during a pause and then does the rest of the turn. *Tried twice on the real ones on 2026-12-23, each time with one pause; every frame was tracked. In the first scan 1.5 degrees were missing at the pause, because the table rolls on for 0.25 s after the laser goes off. Now it goes back a little before the rest: in the second scan no step without a frame was larger than 0.15 degrees.*
 - [ ] The table stops when the app closes. Tested with a simulated turntable only.
 
 The app never uses the turntable's continuous mode, because the table would go on turning if the connection broke.
@@ -650,7 +651,7 @@ As a user, I want one complete bust from a standing and a lying scan, including 
 - [x] The bust was laid down by hand, about 85 degrees, and scanned with one laser turn (2026-12-23, `a5-bust-lying-laser`). It found its place in 0.4 s. Against the standing laser scan it shares 85% of the surface, typically 0.017 mm apart; against the standing HD scan 84% and 0.027 mm.
 - [x] The chin, neck, eyes and the underside of the base are filled.
 - [x] Three scans agree with each other: going from lying to HD directly or over the standing laser scan gives the same place within typically 0.033 mm, at most 0.066 mm.
-- [ ] Small holes behind the shoulders, in the back of the base and at the nose are filled. *Needs a third position, for example lying on its face.*
+- [x] Small holes behind the shoulders and in the back of the base are filled by a third position, lying on its face (2026-12-23, `a6-bust-face-laser`). It was placed by its shape in 0.8 s, 0.017 mm from the other scans.
 
 ### A-06 ⬜ P2: Balance all positions
 As a user, I want small errors not to add up along the tree. *Needs A-04.*

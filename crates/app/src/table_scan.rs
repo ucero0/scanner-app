@@ -6,6 +6,10 @@ use turntable::FinishedTurn;
 use crate::controller::Phase;
 
 pub const FULL_TURN: f64 = 360.0;
+/// A pause turns the laser off at once, but the table rolls on for a moment.
+/// Going back for as long as it takes to turn this many seconds scans that part
+/// too. In a real scan it rolled on for 0.25 s (2026-12-23).
+const ROLLS_ON: f64 = 0.5;
 
 /// What has to happen now.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -22,8 +26,9 @@ pub enum Step {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Stage {
-    /// Until the scanner knows its position in more than this many frames.
-    /// Turning earlier would leave a part of the object out.
+    /// Until the table is connected and the scanner knows its position in more
+    /// than this many frames. Turning earlier would leave a part of the object
+    /// out.
     Waiting {
         tracked: usize,
     },
@@ -39,19 +44,32 @@ enum Stage {
 /// One full turn that belongs to one scan.
 pub struct TableScan {
     remaining: f64,
+    /// Degrees to go back before the rest, after a pause.
+    back: f64,
+    /// How far the table can roll on, in degrees.
+    roll: f64,
     stage: Stage,
 }
 
 impl TableScan {
-    pub fn new() -> Self {
+    pub fn new(seconds_per_turn: f64) -> Self {
         Self {
             remaining: FULL_TURN,
+            back: 0.0,
+            roll: ROLLS_ON * FULL_TURN / seconds_per_turn,
             stage: Stage::Waiting { tracked: 0 },
         }
     }
 
     pub fn turn_started(&mut self, number: u64) {
         self.stage = Stage::Turning { number };
+    }
+
+    /// While the table is still connecting. A pause counts here too.
+    pub fn wait_for_table(&mut self, phase: Phase, tracked: usize) {
+        if phase != Phase::Scanning {
+            self.stage = Stage::Waiting { tracked };
+        }
     }
 
     /// `tracked` counts the frames of this scan with a known position.
@@ -61,6 +79,13 @@ impl TableScan {
             Stage::Waiting { .. } if !is_scanning => {
                 self.stage = Stage::Waiting { tracked };
                 Step::None
+            }
+            Stage::Waiting { tracked: before } if self.back > 0.0 => {
+                if tracked > before {
+                    Step::Turn(-self.back)
+                } else {
+                    Step::None
+                }
             }
             Stage::Waiting { .. } if self.remaining <= 0.0 => Step::FinishScan,
             Stage::Waiting { tracked: before } if tracked > before => Step::Turn(self.remaining),
@@ -75,13 +100,24 @@ impl TableScan {
                     return Step::None;
                 };
                 let was_expected = matches!(self.stage, Stage::Stopping { .. });
-                self.remaining = if finished.end.is_complete {
+                let went_back = self.back > 0.0;
+                self.remaining = if went_back {
+                    self.remaining + finished.end.turned
+                } else if finished.end.is_complete {
                     0.0
                 } else {
                     self.remaining - finished.end.turned
                 };
+                let was_paused = !is_scanning || was_expected;
+                // Not further back than where the scan began.
+                let scanned = (FULL_TURN - self.remaining).max(0.0);
+                self.back = if was_paused {
+                    self.roll.min(scanned)
+                } else {
+                    0.0
+                };
                 self.stage = Stage::Waiting { tracked };
-                if !is_scanning || was_expected {
+                if was_paused || (went_back && finished.end.is_complete) {
                     Step::None
                 } else if finished.end.is_complete {
                     Step::FinishScan
@@ -110,7 +146,7 @@ mod tests {
 
     /// A scan whose turn number 5 is going on.
     fn turning() -> TableScan {
-        let mut scan = TableScan::new();
+        let mut scan = TableScan::new(60.0);
         assert_eq!(scan.step(Phase::Scanning, 1, None), Step::Turn(360.0));
         scan.turn_started(5);
         scan
@@ -118,7 +154,7 @@ mod tests {
 
     #[test]
     fn the_table_waits_until_the_position_is_known() {
-        let mut scan = TableScan::new();
+        let mut scan = TableScan::new(60.0);
         // The end of an older turn means nothing.
         let old = finished(4, 360.0, true);
         assert_eq!(scan.step(Phase::Scanning, 0, old), Step::None);
@@ -127,6 +163,19 @@ mod tests {
         assert_eq!(scan.step(Phase::Scanning, 2, old), Step::None);
         let done = finished(5, 360.0, true);
         assert_eq!(scan.step(Phase::Scanning, 900, done), Step::FinishScan);
+    }
+
+    #[test]
+    fn a_table_that_connects_late_starts_when_the_position_is_known() {
+        let mut scan = TableScan::new(60.0);
+        scan.wait_for_table(Phase::Scanning, 40);
+        assert_eq!(scan.step(Phase::Scanning, 41, None), Step::Turn(360.0));
+
+        // Frames from before a pause say nothing about the position now.
+        let mut scan = TableScan::new(60.0);
+        scan.wait_for_table(Phase::Paused, 40);
+        assert_eq!(scan.step(Phase::Scanning, 40, None), Step::None);
+        assert_eq!(scan.step(Phase::Scanning, 41, None), Step::Turn(360.0));
     }
 
     #[test]
@@ -139,11 +188,48 @@ mod tests {
         // Frames from before the pause can still arrive.
         assert_eq!(scan.step(Phase::Paused, 53, stopped), Step::None);
         assert_eq!(scan.step(Phase::Scanning, 53, stopped), Step::None);
-        let rest = scan.step(Phase::Scanning, 54, stopped);
-        assert_eq!(rest, Step::Turn(260.0));
+        // First back over what the table did after the laser went off.
+        let back = scan.step(Phase::Scanning, 54, stopped);
+        assert_eq!(back, Step::Turn(-3.0));
         scan.turn_started(6);
-        let done = finished(6, 260.0, true);
+        let done = finished(6, 3.0, true);
+        assert_eq!(scan.step(Phase::Scanning, 70, done), Step::None);
+        let rest = scan.step(Phase::Scanning, 71, done);
+        assert_eq!(rest, Step::Turn(263.0));
+        scan.turn_started(7);
+        let done = finished(7, 263.0, true);
         assert_eq!(scan.step(Phase::Scanning, 99, done), Step::FinishScan);
+    }
+
+    #[test]
+    fn a_pause_at_the_beginning_never_asks_for_more_than_a_full_turn() {
+        let mut scan = turning();
+        assert_eq!(scan.step(Phase::Paused, 5, None), Step::StopTable);
+        let stopped = finished(5, 1.0, false);
+        assert_eq!(scan.step(Phase::Paused, 5, stopped), Step::None);
+        assert_eq!(scan.step(Phase::Scanning, 6, stopped), Step::Turn(-1.0));
+        scan.turn_started(6);
+        let done = finished(6, 1.0, true);
+        assert_eq!(scan.step(Phase::Scanning, 7, done), Step::None);
+        assert_eq!(scan.step(Phase::Scanning, 8, done), Step::Turn(360.0));
+    }
+
+    #[test]
+    fn a_pause_while_going_back_goes_back_again() {
+        let mut scan = turning();
+        assert_eq!(scan.step(Phase::Paused, 50, None), Step::StopTable);
+        let stopped = finished(5, 100.0, false);
+        assert_eq!(scan.step(Phase::Paused, 50, stopped), Step::None);
+        assert_eq!(scan.step(Phase::Scanning, 51, stopped), Step::Turn(-3.0));
+        scan.turn_started(6);
+        assert_eq!(scan.step(Phase::Paused, 52, None), Step::StopTable);
+        let stopped = finished(6, 1.0, false);
+        assert_eq!(scan.step(Phase::Paused, 52, stopped), Step::None);
+        assert_eq!(scan.step(Phase::Scanning, 53, stopped), Step::Turn(-3.0));
+        scan.turn_started(7);
+        let done = finished(7, 3.0, true);
+        assert_eq!(scan.step(Phase::Scanning, 54, done), Step::None);
+        assert_eq!(scan.step(Phase::Scanning, 55, done), Step::Turn(264.0));
     }
 
     #[test]
@@ -153,16 +239,24 @@ mod tests {
         assert_eq!(scan.step(Phase::Scanning, 50, None), Step::None);
         let stopped = finished(5, 10.0, false);
         assert_eq!(scan.step(Phase::Scanning, 50, stopped), Step::None);
-        assert_eq!(scan.step(Phase::Scanning, 51, stopped), Step::Turn(350.0));
+        assert_eq!(scan.step(Phase::Scanning, 51, stopped), Step::Turn(-3.0));
     }
 
     #[test]
-    fn a_turn_that_ended_during_the_pause_ends_the_scan_afterwards() {
+    fn a_turn_that_ended_during_the_pause_repeats_its_end() {
         let mut scan = turning();
         assert_eq!(scan.step(Phase::Paused, 50, None), Step::StopTable);
         let done = finished(5, 360.0, true);
         assert_eq!(scan.step(Phase::Paused, 50, done), Step::None);
-        assert_eq!(scan.step(Phase::Scanning, 50, done), Step::FinishScan);
+        // Its last part was not scanned.
+        assert_eq!(scan.step(Phase::Scanning, 51, done), Step::Turn(-3.0));
+        scan.turn_started(6);
+        let done = finished(6, 3.0, true);
+        assert_eq!(scan.step(Phase::Scanning, 52, done), Step::None);
+        assert_eq!(scan.step(Phase::Scanning, 53, done), Step::Turn(3.0));
+        scan.turn_started(7);
+        let done = finished(7, 3.0, true);
+        assert_eq!(scan.step(Phase::Scanning, 60, done), Step::FinishScan);
     }
 
     #[test]

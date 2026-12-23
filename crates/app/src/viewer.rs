@@ -451,7 +451,7 @@ impl Viewer {
             ui.separator();
             // Only what makes a difference for the chosen source.
             match self.controller.source() {
-                Some(Source::Scanner) => self.laser_choice(ui),
+                Some(Source::Scanner) => self.turntable.use_choice(ui, phase),
                 Some(Source::Recording(_)) => {
                     ui.label("Object and laser as recorded");
                 }
@@ -460,6 +460,9 @@ impl Viewer {
                 }
             }
         });
+        if self.controller.source() == Some(&Source::Scanner) {
+            ui.horizontal_wrapped(|ui| self.laser_choice(ui));
+        }
         if self.controller.source().is_some() {
             ui.horizontal_wrapped(|ui| self.range_choice(ui));
         }

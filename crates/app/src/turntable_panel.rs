@@ -14,7 +14,8 @@ pub struct TurntablePanel {
     context: egui::Context,
     remote: Option<Remote>,
     scan: Option<TableScan>,
-    turns_during_scans: bool,
+    /// Start, Pause, Resume and Stop of a scan count for the table too.
+    is_used: bool,
     turn_seconds: f64,
     tilt_seconds: f64,
     /// For the turn buttons, in degrees.
@@ -28,7 +29,7 @@ impl TurntablePanel {
             context,
             remote: None,
             scan: None,
-            turns_during_scans: true,
+            is_used: false,
             turn_seconds: TURN_SECONDS,
             // Gentle, because objects can slide.
             tilt_seconds: *TiltSpeed::LIMITS.end(),
@@ -39,26 +40,60 @@ impl TurntablePanel {
 
     /// Call it for every new scan. Playing a recording needs no turntable.
     pub fn scan_started(&mut self, source: Option<&Source>) {
-        let is_wanted = self.turns_during_scans && source == Some(&Source::Scanner);
-        self.scan = (is_wanted && self.state().is_some()).then(TableScan::new);
+        let is_wanted = self.is_used && source == Some(&Source::Scanner);
+        self.scan = is_wanted.then(|| TableScan::new(self.turn_seconds));
+        if is_wanted {
+            self.connect_if_needed();
+        }
+    }
+
+    /// Belongs next to the scan buttons, because it changes what they do.
+    pub fn use_choice(&mut self, ui: &mut Ui, phase: Phase) {
+        let choice = egui::Checkbox::new(&mut self.is_used, "Use turntable");
+        let choice = ui.add_enabled(phase == Phase::Ready, choice).on_hover_text(
+            "Start also turns the table, once around, as soon as the scanner sees the \
+                 markers. Pause and Stop also stop it, and the scan ends after the full turn.",
+        );
+        if choice.changed() && self.is_used {
+            self.connect_if_needed();
+        }
+        if self.is_used {
+            match self.remote.as_ref().map(Remote::status) {
+                Some(Status::Connecting) => ui.weak("connecting..."),
+                Some(Status::Connected(_)) => ui.weak("connected"),
+                Some(Status::Ended(_)) | None => {
+                    ui.colored_label(ui.visuals().warn_fg_color, "not connected")
+                }
+            };
+        }
     }
 
     /// Keeps the table and the scan together. `tracked` counts the frames of
     /// this scan with a known position.
     pub fn follow_scan(&mut self, controller: &mut Controller, tracked: usize) {
-        let state = self.state();
         let (Some(scan), Some(remote)) = (&mut self.scan, &mut self.remote) else {
             return;
         };
         let phase = controller.phase();
-        let Some(state) = state else {
-            self.scan = None;
-            if phase == Phase::Scanning {
-                let problem = "The connection to the turntable was lost. The scan goes on: press \
-                               Stop when you have everything.";
-                controller.notify(problem.to_owned());
+        let state = match remote.status() {
+            Status::Connected(state) => state,
+            Status::Connecting => {
+                scan.wait_for_table(phase, tracked);
+                if matches!(phase, Phase::Finishing | Phase::Ready) {
+                    self.scan = None;
+                }
+                return;
             }
-            return;
+            Status::Ended(problem) => {
+                self.scan = None;
+                if matches!(phase, Phase::Scanning | Phase::Paused) {
+                    controller.notify(format!(
+                        "The scan goes on without the turntable ({problem}). Press Stop when \
+                         you have everything."
+                    ));
+                }
+                return;
+            }
         };
         match scan.step(phase, tracked, state.last_turn) {
             Step::None => {}
@@ -122,12 +157,20 @@ impl TurntablePanel {
         }
     }
 
-    fn connect_button(&mut self, ui: &mut Ui) {
-        if ui.button("Connect").clicked() {
+    /// Takes a few seconds in the background, and moves nothing.
+    fn connect_if_needed(&mut self) {
+        let status = self.remote.as_ref().map(Remote::status);
+        if matches!(status, None | Some(Status::Ended(_))) {
             // The old connection must be gone first.
             self.remote = None;
             let context = self.context.clone();
             self.remote = Some(Remote::connect(move || context.request_repaint()));
+        }
+    }
+
+    fn connect_button(&mut self, ui: &mut Ui) {
+        if ui.button("Connect").clicked() {
+            self.connect_if_needed();
         }
         let help = "For Revopoint's dual-axis turntable, over Bluetooth. Close Revo Scan first. \
                     Connecting doesn't move it.";
@@ -140,22 +183,18 @@ impl TurntablePanel {
             ui.label(RichText::new(problem).color(ui.visuals().warn_fg_color));
         }
         ui.add_space(6.0);
-        ui.checkbox(&mut self.turns_during_scans, "Turn once during a scan")
-            .on_hover_text(
-                "For scans with the scanner. The table starts when the scanner knows its \
-                 position, and the scan stops after one full turn.",
-            );
-        ui.label("Seconds for one full turn");
-        ui.add(egui::Slider::new(&mut self.turn_seconds, TurnSpeed::LIMITS).logarithmic(true));
-
         // During such a scan, only Stop makes sense.
         ui.add_enabled_ui(self.scan.is_none(), |ui| {
+            ui.label("Seconds for one full turn");
+            ui.add(egui::Slider::new(&mut self.turn_seconds, TurnSpeed::LIMITS).logarithmic(true));
             ui.add_enabled_ui(!state.is_turning, |ui| self.turn_buttons(ui));
             ui.add_enabled_ui(!state.is_tilting, |ui| self.tilt_buttons(ui));
         });
         ui.separator();
         if ui.button("Disconnect").clicked() {
             self.remote = None;
+            // A new connection knows nothing about the old turn.
+            self.scan = None;
         }
     }
 
