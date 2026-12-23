@@ -1,13 +1,15 @@
 use std::path::Path;
 use std::time::Instant;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use device::{RawFrame, ReadableFile};
+use fusion::write_colored_ply;
 use recording::{Pace, SessionReader};
-use scanning::{Lines, Scan, ScanSettings, View, laser_sheet, load_rectifier};
+use scanning::{Lines, Scan, ScanSettings, View, color_with_photos, laser_sheet, load_rectifier};
 
 use crate::frames::process_all;
 use crate::points::{print_error, save_cloud};
+use crate::turn_scan::read_shots;
 
 /// Points this close to the plate, in millimetres, are taken as the plate.
 const PLATE_THICKNESS: f64 = 3.0;
@@ -17,9 +19,12 @@ pub fn build_cloud(
     folder: &Path,
     mut settings: ScanSettings,
     board: Option<&Path>,
+    photos: Option<&Path>,
     save: &Path,
 ) -> Result<()> {
     let start = Instant::now();
+    // Read first, so that a wrong folder shows at once.
+    let photos = photos.map(read_shots).transpose()?;
     let mut reader = SessionReader::open(folder, Pace::OnRequest)?;
     let file = reader.calibration_file(ReadableFile::StereoCalibration.file_name())?;
     let rectifier = load_rectifier(&file)?;
@@ -64,6 +69,25 @@ pub fn build_cloud(
     if object.is_empty() {
         bail!("nothing on the plate; use --keep-all to save every point");
     }
-    println!("Saving {} points", object.len());
-    save_cloud(save, &object)
+    let Some((calibration, stops)) = photos else {
+        println!("Saving {} points", object.len());
+        return save_cloud(save, &object);
+    };
+    let markers = &finished.markers;
+    let colored = color_with_photos(&object, markers, &stops, &calibration, &settings.markers)?;
+    println!(
+        "The photos share {} of {} markers, within {:.3} mm",
+        colored.shared_markers,
+        markers.len(),
+        colored.marker_error
+    );
+    println!(
+        "Left out {} stray points and {} that no photo shows",
+        colored.strays, colored.unseen
+    );
+    println!("Saving {} coloured points", colored.points.len());
+    write_colored_ply(save, &colored.points)
+        .with_context(|| format!("could not write {}", save.display()))?;
+    println!("Saved {}", save.display());
+    Ok(())
 }

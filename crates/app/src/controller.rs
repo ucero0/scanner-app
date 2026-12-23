@@ -474,6 +474,7 @@ mod tests {
             position: Point3::new(1.0, 2.0, 3.0),
             frame: 4,
             distance: 250.0,
+            to_scanner: nalgebra::Vector3::z(),
         };
         Some(Unsaved {
             points: Arc::new(vec![point]),

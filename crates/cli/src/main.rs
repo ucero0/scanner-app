@@ -12,6 +12,7 @@ use scanning::{Lines, ScanSettings};
 use tracing_subscriber::EnvFilter;
 use tracking::MarkerSettings;
 
+mod align;
 mod dots;
 mod frames;
 mod full_field;
@@ -187,6 +188,10 @@ enum Command {
         /// where the laser shines, so reflections can be removed
         #[arg(long, value_name = "FOLDER")]
         board: Option<PathBuf>,
+        /// Folder of a turn-scan that gives the points their colours. The object
+        /// must not have moved on the plate between the two
+        #[arg(long, value_name = "FOLDER")]
+        photos: Option<PathBuf>,
         /// Lowest height over the plate to keep, in millimetres
         #[arg(long, default_value_t = ScanSettings::default().above)]
         above: f64,
@@ -200,6 +205,18 @@ enum Command {
         near: f64,
         #[arg(long, default_value_t = MarkerSettings::default().far)]
         far: f64,
+    },
+    /// Fit a scan of a moved object to another scan by its shape. Needs no
+    /// scanner. The scans must be PLY files without the plate
+    Align {
+        /// This scan stays where it is
+        fixed: PathBuf,
+        /// This scan is moved
+        moved: PathBuf,
+        /// Save both scans together, each in its own colour, as a PLY file.
+        /// Also when the result is not certain
+        #[arg(long, value_name = "FILE")]
+        save: Option<PathBuf>,
     },
     /// Follow the movement of a turntable or the scanner in a recording
     Track {
@@ -319,6 +336,7 @@ fn main() -> Result<()> {
             folder,
             save,
             board,
+            photos,
             above,
             keep_all,
             diameter,
@@ -340,8 +358,15 @@ fn main() -> Result<()> {
                 above,
                 keep_all,
             };
-            scan::build_cloud(&folder, settings, board.as_deref(), &save)
+            scan::build_cloud(
+                &folder,
+                settings,
+                board.as_deref(),
+                photos.as_deref(),
+                &save,
+            )
         }
+        Command::Align { fixed, moved, save } => align::align(&fixed, &moved, save.as_deref()),
         Command::Track {
             folder,
             diameter,

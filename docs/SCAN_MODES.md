@@ -508,13 +508,16 @@ On the marker plate, 24 of 25 markers placed this way were within 1.4 pixels of 
 
 ### Laser shape with colours from photos
 
-This works ✅, but only as an experiment outside the app so far. Tested on 2026-12-23 with a black aluminium profile that stayed on the plate for both turns:
+`scanner scan <laser recording> --photos <turn-scan folder> --save <file>` does this ✅. Tested on 2026-12-23 with a black aluminium profile. The object must stay in the same place on the plate for both turns: the app compares only the markers, so it can't notice a moved object.
 
 1. One turn with laser lines (cross, dark object, 30 seconds) gives the shape. One turn of `turn-scan` (24 stops, brightness 10) gives the photos.
 2. The marker maps of both turns are laid over each other. All 30 markers matched, within 0.031 mm.
 3. Each laser point is looked up in every photo. Photos in which another point is in front of it are left out. The three that see it most directly are averaged.
+4. Points without others around them are left out as strays.
 
-99.97% of 293,797 laser points got a colour. Where both turns saw the surface, the HD surface was typically 0.05 mm from the laser one, and 95% within 0.15 mm. The laser surface was smoother: 0.054 mm thick against 0.103 mm. HD filled the slots better, where one laser turn left gaps between its lines. Neither was compared with the true size.
+Code: [photo_coloring.rs](../crates/scanning/src/photo_coloring.rs).
+
+Of 293,955 laser points, 99.94% got a colour. The rest were 158 strays and 11 points that no photo shows. Where both turns saw the surface, the HD surface was typically 0.05 mm from the laser one, and 95% within 0.15 mm. The laser surface was smoother: 0.054 mm thick against 0.103 mm. HD filled the slots better, where one laser turn left gaps between its lines. Neither was compared with the true size.
 
 Revo Scan's logs of November show colour video, about 15 photos a second, together with laser video 📄. We have not tried that.
 

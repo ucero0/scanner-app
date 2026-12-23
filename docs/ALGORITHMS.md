@@ -22,6 +22,9 @@ There is no complete Rust equivalent of Open3D, so this is the largest part of t
 | Tracking | Marker matching, Kabsch alignment, outlier rejection | T-03 | In use |
 | Position refinement | Bundle adjustment | T-06 | Planned |
 | Turntable axis | Circle fit to marker paths | T-08 | Planned |
+| Rough place of a moved object | 1,500 starting rotations, each slid into place with a few spots; the 12 best are fitted in detail | A-02 | In use |
+| Exact place | Iterative closest points: distance along the average direction of both surfaces, far pairs count less, three detail levels | A-01 | In use |
+| Certainty | Refused when a second place has over 80% of the best one's shared surface, or when less than 3% of the surface resists the easiest movement | A-03 | In use |
 
 ## Surfaces: from points to a model
 

@@ -3,7 +3,7 @@
 use calibration::Rectifier;
 use device::RawFrame;
 use fusion::CloudPoint;
-use nalgebra::{Isometry3, Point3};
+use nalgebra::{Isometry3, Point3, Vector3};
 use recon::ProfileSettings;
 use tracking::{MarkerMap, MarkerSettings, Plate, Pose, find_pose};
 
@@ -168,6 +168,8 @@ pub struct PlacedPoint {
     pub position: Point3<f64>,
     /// How far away the scanner was, in millimetres.
     pub distance: f32,
+    /// Direction to the scanner, of length one.
+    pub to_scanner: Vector3<f32>,
     pub frame: u32,
 }
 
@@ -192,6 +194,7 @@ impl Finished {
                 position: position.cast(),
                 frame: p.frame,
                 distance: p.distance,
+                to_scanner: p.to_scanner,
             })
             .collect()
     }
@@ -212,6 +215,7 @@ fn join(
         points.extend(view.laser.iter().map(|point| PlacedPoint {
             position: to_plate * point,
             distance: rectifier.distance(point) as f32,
+            to_scanner: (to_plate * -point.coords.normalize()).cast(),
             frame,
         }));
     }

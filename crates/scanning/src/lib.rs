@@ -15,6 +15,7 @@ mod laser_check;
 mod lines;
 mod live;
 mod meter;
+mod photo_coloring;
 mod preview;
 mod source;
 mod thinning;
@@ -38,6 +39,7 @@ pub use images::{board_profiles, dots, laser_profile, laser_sheet, load_rectifie
 pub use lines::Lines;
 pub use live::{News, Outcome, Progress, Update, run_live};
 pub use meter::FrameRate;
+pub use photo_coloring::{PhotoColored, color_with_photos};
 pub use preview::MapMarker;
 pub use recon::{Dot, Stroke};
 pub use source::{LaserCamera, LiveScanner, LiveSource, let_scanner_rest};
@@ -73,6 +75,10 @@ pub enum ScanError {
     NeverTracked,
     #[error("the markers are not on a plate")]
     NoPlate,
+    #[error(
+        "the photos show other markers than the laser scan; use a turn-scan of the same marker plate"
+    )]
+    DifferentMarkers,
     #[error("the scan was cancelled")]
     Cancelled,
 }

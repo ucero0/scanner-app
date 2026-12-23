@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+alignment.workspace = true
 anyhow.workspace = true
 calibration.workspace = true
 clap.workspace = true

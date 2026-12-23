@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use device::{ReadableFile, StereoFrame};
 use fusion::{CloudPoint, write_ply};
-use nalgebra::Point3;
+use nalgebra::{Point3, Vector3};
 use recon::{LineFit, PlaneFit, Profile, ProfileSettings};
 use recording::{FrameSource, Pace, SessionReader};
 use scanning::{Lines, board_profiles, laser_profile, laser_sheet, load_rectifier};
@@ -119,6 +119,7 @@ fn save_points(path: Option<&Path>, points: &[Point3<f64>]) -> Result<()> {
             position: p.cast(),
             frame: 0,
             distance: 0.0,
+            to_scanner: Vector3::zeros(),
         })
         .collect();
     save_cloud(path, &points)

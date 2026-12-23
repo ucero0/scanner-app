@@ -29,6 +29,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | ⬜ |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | H-01 to H-03 in progress |
 | [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
+| [13. Several positions](#epic-13-several-positions) | A-01 to A-09 | A-01 to A-03 in progress |
 
 ## Milestones
 
@@ -409,7 +410,7 @@ As a user, I want the turntable's axis measured, so that its angle can be used f
 
 ### T-09 ⬜ P2: Combine several positions
 As a user, I want to flip the object or change the scanner angle, so that I can capture the top and bottom.
-- [ ] Separate scans are aligned using shared markers or shared shape.
+- [ ] Separate scans are aligned using shared markers or shared shape. *Split into the stories of [epic 13](#epic-13-several-positions).*
 
 ### T-10 🔨 P3: Control the turntable
 As a user, I want the app to turn the table and stop after a full turn. The turntable is Revopoint's dual-axis one (`REVO_DUAL_AXIS_TABLE`, Bluetooth). Its protocol is in [revoturntable](https://github.com/ucero0/revoturntable), `spec/protocol.yaml`.
@@ -592,7 +593,7 @@ Revo Scan 6.4.5 offers colour only in its turntable mode (tried on 2026-12-23). 
 - [x] One HD view is saved as a PLY file with a colour for each point (`scanner depth-frame --color`). Points that the colour camera can't see are left out: about 1,200 of 716,000.
 - [x] The same for a full turn of the table, with all views joined (`scanner turn-scan`). On the white bust with 24 stops and brightness 7, all 24 found their place (`h3-turn-full-1`, 2026-12-23). Each view differs from all views together by typically 0.011 mm, and 95% by less than 0.034 mm. A second turn at brightness 1 also placed all 24, with 0.017 and 0.050 mm (`h3-turn-full-2`). That shows how well the views fit, not whether the size is true. Small gaps stay under the chin and at one eye, which the scanner can't see from its place.
 - [x] A dark object works too: on a black aluminium profile at brightness 10, all 24 stops found their place (`h3-black-hd`, 2026-12-23).
-- [ ] A laser scan gets its colours from photos. *Tried with success on the black profile, but not built into the app yet: [SCAN_MODES.md](SCAN_MODES.md), section 8.*
+- [x] A laser scan gets its colours from the photos of a turn-scan (`scanner scan --photos`). On the black profile, all 30 markers of both turns matched within 0.031 mm and 99.94% of the points got a colour (`h3-black-laser`, 2026-12-23). Details: [SCAN_MODES.md](SCAN_MODES.md), section 8.
 - [ ] The size is checked on an object with known measures.
 - [ ] The app's window shows the colours.
 - [ ] The model gets an image texture. *Needs a mesh, M-03.*
@@ -611,6 +612,56 @@ As a user, I want to export logs, so that problems can be diagnosed.
 
 As a developer, I want the licences of all libraries checked before sharing the app.
 - [ ] The Revo Scan licence terms have been read.
+
+## Epic 13: Several positions
+
+Often the piece must be moved to scan all of it. A project is then a tree: the part, its positions, and the scans of each position. Every branch keeps only its movement, so the original points never change. Scans of one position already fit together by the plate's markers. Positions are aligned by the object itself, without the plate.
+
+The speeds below are goals for a turntable object of about 300,000 points per scan.
+
+### A-01 🔨 P2: Fit two scans exactly
+As a user, I want two roughly aligned scans to fit exactly.
+- [x] A bust scan that is moved on purpose returns to within 0.02 mm. Two real turns, one moved to 20 random places: at most 0.004 mm from the result without moving it. With 12 mm cut off opposite ends: 0.009 mm, with 20 mm: 0.012 mm (2026-12-23). That shows how repeatable it is, not whether the scans themselves are true.
+- [x] It takes less than 1 second: 0.5 to 0.7 s for 200,000 to 290,000 points each, including A-02 and A-03.
+- [ ] It works with a really moved object, A-05.
+
+### A-02 🔨 P2: Find the rough position by shape
+As a user, I want a scan of a moved object to find its place by itself.
+- [x] It works from any starting rotation: 60 of 60 random starts with the bust, and 12 of 12 with an invented shape.
+- [x] It never accepts a wrong place in our tests: bust on profile is refused.
+- [ ] It works with a really moved object, A-05. *Scans that share less than half of their surface are refused.*
+
+### A-03 🔨 P2: Refuse uncertain results
+As a user, I want to be told when the shape can't show the right place.
+- [x] Shared surface and remaining distance are shown (`scanner align`).
+- [x] A shape that can slide or turn without a difference is refused, such as the aluminium profile without its ends.
+- [x] A shape that fits in more than one place is refused, such as the whole profile.
+- [ ] The limits also hold for other objects. *So far tried with one bust, one profile and invented shapes.*
+
+### A-04 ⬜ P2: Project tree
+As a user, I want to add, remove and list the scans of a part.
+- [ ] A project reopens with the same result, without reading recordings again.
+- [ ] No original point is ever changed.
+
+### A-05 ⬜ P2: Test with a moved object
+As a user, I want one complete bust from a standing and a lying scan, including under the chin.
+
+### A-06 ⬜ P2: Balance all positions
+As a user, I want small errors not to add up along the tree. *Needs A-04.*
+- [ ] With three or more positions, the last one fits as well as the first.
+
+### A-07 ⬜ P2: One clean cloud
+As a user, I want one cloud with even spacing, less noise and sharp edges. *Includes M-01 and M-02.*
+- [ ] Widths are checked against a caliper.
+- [ ] Adding a scan recalculates only the places it touches, in less than 1 second.
+
+### A-08 ⬜ P2: The tree in the window
+As a user, I want to add, hide, align and colour scans in the window.
+- [ ] When the shape is not enough, I click three matching points on both scans.
+
+### A-09 ⬜ P2: Markers on the object
+As a user, I want objects without a clear shape aligned by markers stuck on them.
+- [ ] The aluminium profile aligns correctly.
 
 ---
 

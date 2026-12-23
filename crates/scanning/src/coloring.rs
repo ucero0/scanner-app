@@ -44,11 +44,7 @@ pub(crate) fn color_points(
         .collect();
     let seen: Vec<_> = points
         .iter()
-        .map(|point| {
-            let (pixel, distance) = calibration.project(point)?;
-            let (x, y) = (pixel.x.round() as usize, pixel.y.round() as usize);
-            Some((x, y, distance))
-        })
+        .map(|point| look_up(point, calibration))
         .collect();
     let nearest = nearest(&seen, calibration.width, calibration.height);
 
@@ -61,6 +57,7 @@ pub(crate) fn color_points(
             (distance <= nearest[at] + HIDDEN_BEHIND).then(|| ColoredPoint {
                 position: point.cast(),
                 color: photo[at],
+                to_scanner: -point.coords.normalize().cast::<f32>(),
             })
         })
         .collect();
@@ -70,8 +67,19 @@ pub(crate) fn color_points(
     }
 }
 
+/// Column and row in the photo, and the distance from the colour camera.
+pub(crate) type Seen = (usize, usize, f64);
+
+/// Where the photo shows a point, seen from the rectified left camera. `None`
+/// when it is outside the photo.
+pub(crate) fn look_up(point: &Point3<f64>, calibration: &ColorCalibration) -> Option<Seen> {
+    let (pixel, distance) = calibration.project(point)?;
+    let (x, y) = (pixel.x.round() as usize, pixel.y.round() as usize);
+    Some((x, y, distance))
+}
+
 /// The distance of the nearest point around every pixel of the photo.
-fn nearest(seen: &[Option<(usize, usize, f64)>], width: usize, height: usize) -> Vec<f64> {
+pub(crate) fn nearest(seen: &[Option<Seen>], width: usize, height: usize) -> Vec<f64> {
     let mut nearest = vec![f64::INFINITY; width * height];
     for &(x, y, distance) in seen.iter().flatten() {
         for row in y.saturating_sub(REACH)..=(y + REACH).min(height - 1) {
@@ -85,15 +93,17 @@ fn nearest(seen: &[Option<(usize, usize, f64)>], width: usize, height: usize) ->
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use nalgebra::Vector3;
+
     use super::*;
 
-    const SIZE: usize = 100;
+    pub(crate) const SIZE: usize = 100;
     /// Focal length of both invented cameras, in pixels.
     const FOCAL: f32 = 100.0;
 
     /// A colour camera 20 mm to the right of the left one.
-    fn calibration() -> ColorCalibration {
+    pub(crate) fn calibration() -> ColorCalibration {
         let bytes =
             |values: &[f32]| -> Vec<u8> { values.iter().flat_map(|v| v.to_le_bytes()).collect() };
         let mut camera = [SIZE as u16; 2].map(u16::to_le_bytes).concat();
@@ -124,6 +134,7 @@ mod tests {
         let expected = ColoredPoint {
             position: Point3::new(20.0, -40.0, 200.0),
             color: [50, 30, 7],
+            to_scanner: Vector3::new(-20.0_f64, 40.0, -200.0).normalize().cast(),
         };
         assert_eq!(colored.points, [expected]);
     }

@@ -84,17 +84,7 @@ pub fn scan(
 
 /// Joins shots that were taken before.
 pub fn join(folder: &Path, above: f64) -> Result<()> {
-    let [a, b, c, d] = DepthCalibration::FILES.map(|file| read(&folder.join(file.file_name())));
-    let calibration = DepthCalibration::from_files(&[a?, b?, c?, d?])?;
-    let stops = (0..)
-        .take_while(|&stop| shot_path(folder, stop).exists())
-        // A scan that was interrupted can end with a shot without its photo.
-        .take_while(|&stop| photo_path(folder, stop).exists())
-        .map(|stop| read_stop(folder, stop))
-        .collect::<Result<Vec<_>>>()?;
-    if stops.is_empty() {
-        bail!("there are no shots in {}", folder.display());
-    }
+    let (calibration, stops) = read_shots(folder)?;
     let start = Instant::now();
     let joined = join_shots(&stops, &calibration, &MarkerSettings::default(), above)?;
     println!(
@@ -119,6 +109,22 @@ pub fn join(folder: &Path, above: f64) -> Result<()> {
         start.elapsed().as_secs_f64()
     );
     Ok(())
+}
+
+/// The shots and photos of an earlier turn-scan, with their calibration.
+pub fn read_shots(folder: &Path) -> Result<(DepthCalibration, Vec<Stop>)> {
+    let [a, b, c, d] = DepthCalibration::FILES.map(|file| read(&folder.join(file.file_name())));
+    let calibration = DepthCalibration::from_files(&[a?, b?, c?, d?])?;
+    let stops = (0..)
+        .take_while(|&stop| shot_path(folder, stop).exists())
+        // A scan that was interrupted can end with a shot without its photo.
+        .take_while(|&stop| photo_path(folder, stop).exists())
+        .map(|stop| read_stop(folder, stop))
+        .collect::<Result<Vec<_>>>()?;
+    if stops.is_empty() {
+        bail!("there are no shots in {}", folder.display());
+    }
+    Ok((calibration, stops))
 }
 
 fn turn(

@@ -4,7 +4,7 @@
 use calibration::{ColorCalibration, Rectifier, StereoCalibration};
 use device::{ColorFrame, DepthFrame, DepthSize, InfraredImage, RawFrame, ReadableFile};
 use fusion::ColoredPoint;
-use nalgebra::Point3;
+use nalgebra::{Isometry3, Point3};
 use rayon::prelude::*;
 use recon::DotKind;
 use tracking::{MarkerSettings, Plate, locate_markers};
@@ -45,6 +45,10 @@ impl DepthCalibration {
 
     pub fn check_serial(&self, serial: &str) -> Result<(), ScanError> {
         Ok(self.stereo.check_serial(serial)?)
+    }
+
+    pub(crate) fn color(&self) -> &ColorCalibration {
+        &self.color
     }
 
     /// The points of a 1600x1200 shot, seen from the rectified left camera, with
@@ -92,6 +96,22 @@ pub struct JoinedShots {
     pub markers: usize,
 }
 
+/// Finds the markers of every stop and their common map.
+pub(crate) fn place_shots(
+    stops: &[Stop],
+    calibration: &DepthCalibration,
+    markers: &MarkerSettings,
+) -> Result<Scan, ScanError> {
+    let look = |stop: &Stop| {
+        Ok(View {
+            markers: calibration.markers(&stop.shot, markers)?,
+            laser: Vec::new(),
+        })
+    };
+    let views = stops.par_iter().map(look);
+    Ok(Scan::of_shots(views.collect::<Result<_, ScanError>>()?))
+}
+
 /// Joins the stops by the markers on the plate. Points lower than `above`
 /// millimetres over the plate are left out.
 pub fn join_shots(
@@ -100,32 +120,29 @@ pub fn join_shots(
     markers: &MarkerSettings,
     above: f64,
 ) -> Result<JoinedShots, ScanError> {
-    let look = |stop: &Stop| calibration.markers(&stop.shot, markers);
-    let seen: Vec<_> = stops.par_iter().map(look).collect::<Result<_, _>>()?;
-    let view = |markers| View {
-        markers,
-        laser: Vec::new(),
-    };
-    let scan = Scan::of_shots(seen.into_iter().map(view).collect());
+    let scan = place_shots(stops, calibration, markers)?;
     let placement = scan.placement()?;
 
     let is_object = |plate: &Plate, p: &Point3<f64>| plate.covers(p) && p.z >= above;
-    let place = |(stop, to_plate): (&Stop, &Option<_>)| {
+    let place = |(stop, to_plate): (&Stop, &Option<Isometry3<f64>>)| {
         let Some(to_plate) = to_plate else {
             return Ok(Vec::new());
         };
         let colored = calibration.color_shot(&stop.shot, &stop.photo)?;
         let points = colored.points.iter();
-        let points = points.map(|p| (to_plate * p.position.cast::<f64>(), p.color));
+        let points = points.map(|p| {
+            let to_scanner = to_plate.rotation.cast::<f32>() * p.to_scanner;
+            (to_plate * p.position.cast::<f64>(), p.color, to_scanner)
+        });
         Ok(points
-            .filter(|(p, _)| is_object(&placement.plate, p))
+            .filter(|(p, ..)| is_object(&placement.plate, p))
             .collect())
     };
     let stops = stops.par_iter().zip(&placement.to_plate);
     let placed: Vec<Vec<_>> = stops.map(place).collect::<Result<_, ScanError>>()?;
     let mut blender = Blender::default();
-    for (position, color) in placed.iter().flatten() {
-        blender.add(position, *color);
+    for (position, color, to_scanner) in placed.iter().flatten() {
+        blender.add(position, *color, to_scanner);
     }
     Ok(JoinedShots {
         points: blender.finish(),
