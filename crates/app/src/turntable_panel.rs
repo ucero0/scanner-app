@@ -169,10 +169,18 @@ impl TurntablePanel {
                     .range(limits)
                     .suffix("°"),
             );
-            if ui.button("Turn +").clicked() {
+            if ui
+                .button("Turn +")
+                .on_hover_text("Clockwise, seen from above")
+                .clicked()
+            {
                 self.turn(self.angle);
             }
-            if ui.button("Turn −").clicked() {
+            if ui
+                .button("Turn −")
+                .on_hover_text("Counter-clockwise, seen from above")
+                .clicked()
+            {
                 self.turn(-self.angle);
             }
         });

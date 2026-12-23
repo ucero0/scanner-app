@@ -18,7 +18,7 @@ pub enum TurntableAction {
     Stop,
     /// Turn from where it is, and wait until it is done. Ctrl+C stops it
     Turn {
-        /// From -360 to 360
+        /// From -360 to 360. Positive is clockwise, seen from above
         #[arg(allow_negative_numbers = true)]
         degrees: f64,
         #[command(flatten)]
