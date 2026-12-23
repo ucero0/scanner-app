@@ -25,7 +25,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | L-01 to L-04 done; L-05, L-06 in progress |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | X-01, X-04 done; X-02, X-03 in progress |
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-05, T-07, T-10 in progress |
-| [9. App interface](#epic-9-app-interface) | U-01 to U-11 | U-10 done, U-01 to U-06, U-09 and U-11 in progress |
+| [9. App interface](#epic-9-app-interface) | U-01 to U-11 | U-10 and U-11 done, U-01 to U-06 and U-09 in progress |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | M-01, M-02 in progress |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | H-01 to H-03 in progress |
 | [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
@@ -517,13 +517,13 @@ As a user, I want the app to look and work like SolidCraft, so that a later move
 
 *Different from SolidCraft on purpose:* the surface is shaded, because fine details are hard to see without it (a switch turns it off), and the clean cloud starts with dots of 4 pixels instead of 2, because it has fewer points.
 
-### U-11 🔨 P2: SolidCraft's mouse controls
+### U-11 ✅ P2: SolidCraft's mouse controls
 As a user, I want the same mouse controls as in SolidCraft.
 - [x] Four of its presets can be chosen: Fusion (the standard, as there), SolidWorks, Onshape and Blender. Ctrl and the left button always orbit. *Tests check the direction of each movement.*
 - [x] The wheel zooms at the pointer, and what is under it stays there.
 - [x] The compass turns the view, looks along an axis, and at a second click from the other side. The bar at the bottom has orbit, pan, zoom, fit and home.
 - [x] The preset, theme and grid are remembered, in `logs/window.toml`.
-- [ ] The presets with the middle and right buttons are tried with a real mouse.
+- [x] The controls work with a real mouse. *Tried by the user on 2026-12-23.*
 
 ## Epic 10: Fusion and mesh
 
