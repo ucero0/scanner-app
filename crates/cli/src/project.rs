@@ -86,7 +86,7 @@ fn add(folder: &Path, scan: &Path, position: &str, name: Option<String>) -> Resu
             println!("Placed by {count} markers on the plate");
             describe(&fit);
         }
-        Placed::ByShape(fit) => {
+        Placed::ByShape(fit) | Placed::ByPoints(fit) => {
             println!("Placed by its shape");
             describe(&fit);
         }
@@ -104,11 +104,12 @@ fn combine(project: &Project, spacing: Spacing) -> Result<()> {
     let (path, points) = project
         .combine(spacing)
         .context("the change is saved, but not the combined cloud")?;
-    if points == 0 {
+    if points.is_empty() {
         println!("The project has no scans now");
     } else {
         println!(
-            "Merged into {points} points in {:.2} s: {}",
+            "Merged into {} points in {:.2} s: {}",
+            points.len(),
             start.elapsed().as_secs_f64(),
             path.display()
         );

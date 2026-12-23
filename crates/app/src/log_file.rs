@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use anyhow::{Context, Result};
 use tracing_subscriber::EnvFilter;
 
-use crate::controller::save_folder;
+use crate::library::{self, Kind};
 
 const FOLDER: &str = "logs";
 const NAME: &str = "scanner.log";
@@ -19,7 +19,7 @@ const FILTER: &str = "warn,app=info,scanning=info,device=info";
 
 /// Adds to the log in a folder beside the saved scans.
 pub fn start() -> Result<()> {
-    let folder = save_folder().with_file_name(FOLDER);
+    let folder = library::home(Kind::Scan).with_file_name(FOLDER);
     let file = open(&folder).with_context(|| format!("no log in {}", folder.display()))?;
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::new(FILTER))

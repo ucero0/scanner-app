@@ -52,7 +52,12 @@ fn places(result: &Result<Alignment, AlignError>) -> &[Alignment] {
             std::slice::from_ref(place)
         }
         Err(AlignError::MoreThanOnePlace(places)) => places.as_slice(),
-        Err(AlignError::TooFewPoints | AlignError::UnknownDirections) => &[],
+        Err(
+            AlignError::TooFewPoints
+            | AlignError::UnknownDirections
+            | AlignError::ClicksInLine
+            | AlignError::ClicksDiffer,
+        ) => &[],
     }
 }
 

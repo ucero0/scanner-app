@@ -1,4 +1,4 @@
-//! Finds saved scans and recordings on disk.
+//! Finds saved scans, recordings and projects on disk.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,6 +12,7 @@ const LASER_IMAGES: &str = "laserPlane/imgD3";
 pub enum Kind {
     Scan,
     Recording,
+    Project,
 }
 
 impl Kind {
@@ -22,14 +23,17 @@ impl Kind {
         if is_scan {
             return Some(Self::Scan);
         }
-        let is_recording = path.join("session.toml").is_file();
-        is_recording.then_some(Self::Recording)
+        if path.join("session.toml").is_file() {
+            return Some(Self::Recording);
+        }
+        project::is_project(path).then_some(Self::Project)
     }
 
     pub fn folder(self) -> &'static str {
         match self {
             Self::Scan => "scans",
             Self::Recording => "recordings",
+            Self::Project => "projects",
         }
     }
 }
@@ -47,6 +51,14 @@ pub fn find_folder(kind: Kind) -> Option<PathBuf> {
     starts.iter().flatten().find_map(|start| {
         let mut folders = start.ancestors().map(|a| a.join(kind.folder()));
         folders.find(|f| f.is_dir())
+    })
+}
+
+/// Where new things of this kind are saved. A new folder goes beside the scans.
+pub fn home(kind: Kind) -> PathBuf {
+    find_folder(kind).unwrap_or_else(|| {
+        let scans = find_folder(Kind::Scan);
+        scans.unwrap_or_default().with_file_name(kind.folder())
     })
 }
 

@@ -13,7 +13,7 @@ use nalgebra::Point3;
 use scanning::{CameraImages, DistanceRange};
 
 use crate::buttons::{Button, Dial};
-use crate::library::{Kind, free_name};
+use crate::library::free_name;
 use crate::loading::{Job, Message, Source};
 
 /// Laser brightness goes from 1 to this, as in Revo Scan.
@@ -426,12 +426,6 @@ fn name(source: &Source) -> String {
             name.to_string_lossy().into_owned()
         }
     }
-}
-
-/// Where new scans are saved.
-pub fn save_folder() -> PathBuf {
-    let folder = crate::library::find_folder(Kind::Scan);
-    folder.unwrap_or_else(|| PathBuf::from(Kind::Scan.folder()))
 }
 
 #[cfg(test)]

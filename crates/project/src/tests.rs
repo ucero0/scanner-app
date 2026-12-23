@@ -105,9 +105,21 @@ fn a_tree_of_two_positions_reopens_the_same() {
     for (scan, at) in project.tree.scans().zip([rest, turned, lying]) {
         assert!(error(&scan.1, &at) < 0.02, "{scan:?}");
     }
-    let (path, count) = project.combine(Spacing::default()).unwrap();
+    assert!(project.combined().unwrap().is_none());
+    let (path, points) = project.combine(Spacing::default()).unwrap();
     // One layer of points on the lump instead of three.
+    let count = points.len();
     assert!(count > 0 && count < lump().len(), "{count}");
+    assert_eq!(project.combined().unwrap().unwrap().points.len(), count);
+    for scan in project.placed_scans().unwrap() {
+        for (found, truth) in scan.cloud.points.iter().zip(lump()) {
+            assert!(
+                (found.position - truth.position).norm() < 0.03,
+                "{}",
+                scan.name
+            );
+        }
+    }
     let before = fs::read(&path).unwrap();
 
     let reopened = Project::open(&desk.project()).unwrap();
@@ -138,6 +150,42 @@ fn a_moved_part_is_not_added_to_the_same_position() {
     }
     assert_eq!(Project::open(&desk.project()).unwrap().tree, before);
     assert!(project.add(&moved, "moved", "turned").is_ok());
+}
+
+#[test]
+fn clicked_points_place_a_scan_that_shares_little() {
+    let desk = Desk::new();
+    let rest = Isometry3::identity();
+    let lying = motion([1.5, 0.3, 0.0], [5.0, 8.0, 30.0]);
+    let mut project = Project::new(&desk.project());
+    let keep = |path: &Path, is_kept: &dyn Fn(f32) -> bool, at: Isometry3<f64>| {
+        let points = lump().into_iter().filter(|p| is_kept(p.position.z));
+        let at = at.cast::<f32>();
+        let points = points.map(|p| CloudPoint {
+            position: at * p.position,
+            to_scanner: at * p.to_scanner,
+            ..p
+        });
+        write_ply(path, &points.collect::<Vec<_>>(), &[]).unwrap();
+    };
+    let [upper, lower] = ["upper", "lower"].map(|n| desk.folder.path().join(n));
+    keep(&upper, &|z| z > -4.0, rest);
+    keep(&lower, &|z| z < 5.0, lying);
+    project.add(&upper, "upper", "standing").unwrap();
+    let result = project.add(&lower, "lower", "lying");
+    assert!(matches!(result, Err(ProjectError::NotAligned(_))));
+
+    let middle = lump().into_iter().filter(|p| p.position.z.abs() < 2.0);
+    let middle: Vec<_> = middle.map(|p| p.position.cast::<f64>()).collect();
+    let matches = [0, 30, 65].map(|share| {
+        let place = middle[middle.len() * share / 100];
+        [lying * place + Vector3::new(0.5, -0.6, 0.4), place]
+    });
+    let result = project.add_by_points(&lower, "lower", "standing", &matches);
+    assert!(matches!(result, Err(ProjectError::PositionTaken(_))));
+    let placed = project.add_by_points(&lower, "lower", "lying", &matches);
+    assert!(matches!(placed, Ok(Placed::ByPoints(_))), "{placed:?}");
+    assert!(error(&project.positions()[1].to_part.0, &lying) < 0.05);
 }
 
 #[test]
@@ -200,7 +248,7 @@ fn removing_keeps_the_file_and_the_other_places() {
     assert_eq!(files, ["002.ply", "003.ply"]);
     project.remove("first").unwrap();
     project.remove("second").unwrap();
-    assert_eq!(project.combine(Spacing::default()).unwrap().1, 0);
+    assert_eq!(project.combine(Spacing::default()).unwrap().1, []);
 }
 
 #[test]

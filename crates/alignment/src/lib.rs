@@ -1,6 +1,7 @@
 //! Fits scans of a moved object together by their shape (stories A-01 to A-03).
 
 mod balance;
+mod by_points;
 mod nearest;
 mod refine;
 mod rough;
@@ -12,6 +13,7 @@ use nalgebra::Isometry3;
 use thiserror::Error;
 
 pub use balance::balance;
+pub use by_points::{Match, align_by_points};
 pub use surface::Surface;
 
 use refine::Fit;
@@ -56,6 +58,10 @@ pub enum AlignError {
     CanSlide(Box<Alignment>),
     #[error("the object fits in more than one place; stick markers on it")]
     MoreThanOnePlace(Box<[Alignment; 2]>),
+    #[error("the three points are too close to one line; choose them further apart")]
+    ClicksInLine,
+    #[error("the points don't show the same three places on both scans; choose them again")]
+    ClicksDiffer,
 }
 
 /// Finds the place of `moved` on `fixed`, from any starting position.
@@ -109,7 +115,11 @@ pub fn drift(moved: &Surface, fixed: &Surface, motion: &Isometry3<f64>) -> f64 {
 }
 
 fn check(alignment: Alignment) -> Result<Alignment, AlignError> {
-    if alignment.overlap < MIN_OVERLAP {
+    check_with(alignment, MIN_OVERLAP)
+}
+
+fn check_with(alignment: Alignment, min_overlap: f64) -> Result<Alignment, AlignError> {
+    if alignment.overlap < min_overlap {
         Err(AlignError::TooLittleShared(Box::new(alignment)))
     } else if alignment.support < MIN_SUPPORT {
         Err(AlignError::CanSlide(Box::new(alignment)))

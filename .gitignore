@@ -7,6 +7,7 @@
 # Raw scanner recordings (about 20 GB per minute) and scan output
 /recordings/
 /scans/
+/projects/
 
 # Private or third-party files that must never be committed
 *.dll

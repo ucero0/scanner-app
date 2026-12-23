@@ -39,15 +39,15 @@ const NO_COLOR: [u8; 3] = [200; 3];
 
 /// A small piece of one scan's surface.
 #[derive(Clone, Copy)]
-struct Spot {
-    position: Vector3<f32>,
+pub(crate) struct Spot {
+    pub position: Vector3<f32>,
     /// Outwards.
-    normal: Vector3<f32>,
-    to_scanner: Vector3<f32>,
-    color: Option<Vector3<f32>>,
-    weight: f32,
+    pub normal: Vector3<f32>,
+    pub to_scanner: Vector3<f32>,
+    pub color: Option<Vector3<f32>>,
+    pub weight: f32,
     /// How much its scan counts. A noisy one counts less.
-    trust: f32,
+    pub trust: f32,
 }
 
 /// A point of the new cloud.
@@ -118,7 +118,7 @@ fn spots((cloud, motion): &(Cloud, Isometry3<f64>), spacing: f32) -> Vec<Spot> {
     let planes = grid.map(
         &spots,
         |s| s.position,
-        |spot, near| plane(spot, near, reach),
+        |spot, near| plane(spot, near.iter().copied().flatten(), reach),
     );
     let mut distances: Vec<_> = planes.iter().flatten().map(|(_, d)| d.abs()).collect();
     if distances.is_empty() {
@@ -140,7 +140,7 @@ fn spots((cloud, motion): &(Cloud, Isometry3<f64>), spacing: f32) -> Vec<Spot> {
     spots.collect()
 }
 
-fn average(points: &[Spot]) -> Spot {
+pub(crate) fn average(points: &[Spot]) -> Spot {
     let count = points.len() as f32;
     let sum = |value: fn(&Spot) -> Vector3<f32>| points.iter().map(value).sum::<Vector3<f32>>();
     Spot {
@@ -157,11 +157,15 @@ fn average(points: &[Spot]) -> Spot {
 
 /// The direction of the flat piece around a spot, and the spot's distance to it.
 /// `None` for strays.
-fn plane(spot: &Spot, near: &[&[Spot]; 9], reach: f32) -> Option<(Vector3<f32>, f32)> {
+pub(crate) fn plane<'a>(
+    spot: &Spot,
+    near: impl Iterator<Item = &'a Spot>,
+    reach: f32,
+) -> Option<(Vector3<f32>, f32)> {
     let mut count = 0;
     let mut sum = Vector3::zeros();
     let mut squares = Matrix3::zeros();
-    for other in near.iter().copied().flatten() {
+    for other in near {
         let away = other.position - spot.position;
         if away.norm_squared() < reach * reach {
             count += 1;

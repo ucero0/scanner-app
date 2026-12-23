@@ -29,7 +29,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | M-01, M-02 in progress |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | H-01 to H-03 in progress |
 | [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
-| [13. Several positions](#epic-13-several-positions) | A-01 to A-09 | A-01, A-02 and A-04 to A-06 done, A-03 and A-07 in progress |
+| [13. Several positions](#epic-13-several-positions) | A-01 to A-09 | A-01, A-02 and A-04 to A-06 and A-08 done, A-03 and A-07 in progress |
 
 ## Milestones
 
@@ -480,7 +480,7 @@ As a user, I want a clear signal when tracking is lost.
 As a user, I want to continue my work later.
 - [ ] A crash loses at most the last few seconds of scanning.
 - [ ] A project screen lists saved scans with name, date and preview image, and opens one with a click.
-- [ ] The list appears without waiting for previews, and loading never freezes the window. (So far: the window lists the files in `scans` and loads them in the background; there are no projects or previews yet.)
+- [ ] The list appears without waiting for previews, and loading never freezes the window. (So far: the window lists the files in `scans` and loads them in the background; the Project tab lists the projects in `projects` by name. There are no previews yet.)
 - [ ] Projects and recordings can be dropped onto the window from Arke or File Explorer. (PLY files and recordings: built, dropping not tried yet.)
 - [ ] The Windows file window is only a backup, never needed for everyday use.
 
@@ -667,9 +667,10 @@ As a user, I want one cloud with even spacing, less noise and sharp edges. *Incl
 - [ ] Widths are checked against a caliper. *Merging doesn't change them by more than 0.003 mm. The profile measures 19.66 and 19.77 mm; the caliper said 19.77 mm for one side. The other side and the bust are not measured yet.*
 - [ ] Adding a scan recalculates only the places it touches, in less than 1 second. *For now everything is merged again, because balancing (A-06) moves all scans a little: 0.98 s for four bust scans with 2.3 million points, after 1.2 s for finding the place. More scans take longer.*
 
-### A-08 ⬜ P2: The tree in the window
+### A-08 ✅ P2: The tree in the window
 As a user, I want to add, hide, align and colour scans in the window.
-- [ ] When the shape is not enough, I click three matching points on both scans.
+- [x] The Project tab lists the positions and their scans. I can add a scan, take one out, hide it, switch to the clean cloud, and colour by scan, height or photo. *Tried on 2026-12-23 with a copy of the bust project. The work runs in the background. Creating a project was only tested without a window, and dropping its folder on the window not at all.*
+- [x] When the shape is not enough, I click three matching points on both scans. *Tried with the bust on its face: rough clicks on two corners of the base and an ear gave the same fit as the automatic way, typically 0.019 mm apart. In tests with made-up shapes, clicks off by about 1.4 mm also decide between two possible places and join scans that share less than half of their surface; less than 20% is refused. A shape that can slide, such as the profile without its ends, is still refused, because clicks are not exact enough (A-09).*
 
 ### A-09 ⬜ P2: Markers on the object
 As a user, I want objects without a clear shape aligned by markers stuck on them.

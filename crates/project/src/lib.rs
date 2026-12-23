@@ -9,13 +9,14 @@ use std::io;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
-use alignment::{AlignError, Alignment, Surface, align, balance, drift, measure};
-use fusion::{Cloud, PlyError, merge, read_ply, write_colored_ply};
+use alignment::{AlignError, Alignment, Surface, align, align_by_points, balance, drift, measure};
+use fusion::{Cloud, ColoredPoint, PlyError, merge, read_ply, write_colored_ply};
 use nalgebra::{Isometry3, Point3, Vector3};
 use rayon::prelude::*;
 use thiserror::Error;
 use tracking::find_pose;
 
+pub use alignment::Match;
 pub use tree::{Motion, Position, Scan, Tree};
 
 const TREE_FILE: &str = "project.toml";
@@ -49,6 +50,10 @@ impl Spacing {
         let is_allowed = Self::LIMITS.contains(&millimetres);
         is_allowed.then_some(Self(millimetres))
     }
+
+    pub fn millimetres(self) -> f32 {
+        self.0
+    }
 }
 
 impl Default for Spacing {
@@ -66,6 +71,14 @@ pub enum Placed {
     /// By the markers on the plate, with this many in both scans.
     ByMarkers(usize, Alignment),
     ByShape(Alignment),
+    /// By three clicked places, and then by its shape.
+    ByPoints(Alignment),
+}
+
+/// A scan whose points were moved to the part.
+pub struct PlacedScan {
+    pub name: String,
+    pub cloud: Cloud,
 }
 
 #[derive(Debug, Error)]
@@ -84,6 +97,8 @@ pub enum ProjectError {
     NoName,
     #[error("there is already a scan called {0}")]
     NameTaken(String),
+    #[error("there is already a position called {0}; points can only place a moved part")]
+    PositionTaken(String),
     #[error("there is no scan called {0}")]
     NoScan(String),
     #[error(
@@ -93,6 +108,11 @@ pub enum ProjectError {
     Moved,
     #[error("the scan was not added")]
     NotAligned(#[from] AlignError),
+}
+
+/// Whether the folder has a project in it.
+pub fn is_project(folder: &Path) -> bool {
+    folder.join(TREE_FILE).is_file()
 }
 
 impl Project {
@@ -135,6 +155,31 @@ impl Project {
     /// already means that the part was not moved on the plate since then. After
     /// an error the project is as before.
     pub fn add(&mut self, file: &Path, name: &str, position: &str) -> Result<Placed, ProjectError> {
+        self.add_with(file, name, position, None)
+    }
+
+    /// Like [`Self::add`], for a part that was moved and whose shape alone is not
+    /// enough. Each match is a place in the file and the same place on the part.
+    pub fn add_by_points(
+        &mut self,
+        file: &Path,
+        name: &str,
+        position: &str,
+        matches: &[Match; 3],
+    ) -> Result<Placed, ProjectError> {
+        if self.tree.positions.iter().any(|p| p.name == position) {
+            return Err(ProjectError::PositionTaken(position.into()));
+        }
+        self.add_with(file, name, position, Some(matches))
+    }
+
+    fn add_with(
+        &mut self,
+        file: &Path,
+        name: &str,
+        position: &str,
+        matches: Option<&[Match; 3]>,
+    ) -> Result<Placed, ProjectError> {
         if name.trim().is_empty() || position.trim().is_empty() {
             return Err(ProjectError::NoName);
         }
@@ -156,7 +201,7 @@ impl Project {
             known.scans.push(scan.clone());
             placed
         } else {
-            let (to_part, placed) = self.place_on_part(&cloud)?;
+            let (to_part, placed) = self.place_on_part(&cloud, matches)?;
             tree.positions.push(Position {
                 name: position.into(),
                 to_part: Motion(to_part),
@@ -191,9 +236,36 @@ impl Project {
         }
     }
 
+    /// Every scan in its place on the part.
+    pub fn placed_scans(&self) -> Result<Vec<PlacedScan>, ProjectError> {
+        let scans: Vec<_> = self.tree.scans().collect();
+        let placed = scans.par_iter().map(|(scan, to_part)| {
+            let mut cloud = read(&self.scan_path(scan))?;
+            let to_part = to_part.cast::<f32>();
+            for point in &mut cloud.points {
+                point.position = to_part * point.position;
+                point.to_scanner = to_part * point.to_scanner;
+            }
+            for marker in &mut cloud.markers {
+                *marker = to_part * *marker;
+            }
+            Ok(PlacedScan {
+                name: scan.name.clone(),
+                cloud,
+            })
+        });
+        placed.collect()
+    }
+
+    /// The clean cloud as it was last merged. `None` when it is missing.
+    pub fn combined(&self) -> Result<Option<Cloud>, ProjectError> {
+        let path = self.folder.join(COMBINED_FILE);
+        path.is_file().then(|| read(&path)).transpose()
+    }
+
     /// Merges all scans into one clean cloud and writes it. Returns its path and
-    /// the number of points. Without scans the file goes away.
-    pub fn combine(&self, spacing: Spacing) -> Result<(PathBuf, usize), ProjectError> {
+    /// its points. Without scans the file goes away.
+    pub fn combine(&self, spacing: Spacing) -> Result<(PathBuf, Vec<ColoredPoint>), ProjectError> {
         let path = self.folder.join(COMBINED_FILE);
         let scans: Vec<_> = self.tree.scans().collect();
         if scans.is_empty() {
@@ -201,7 +273,7 @@ impl Project {
                 Err(source) if source.kind() != io::ErrorKind::NotFound => {
                     Err(ProjectError::File { path, source })
                 }
-                _ => Ok((path, 0)),
+                _ => Ok((path, Vec::new())),
             };
         }
         let scans = scans
@@ -209,11 +281,17 @@ impl Project {
             .map(|(scan, to_part)| Ok((read(&self.scan_path(scan))?, *to_part)));
         let scans: Vec<_> = scans.collect::<Result<_, ProjectError>>()?;
         let points = merge(&scans, spacing.0);
-        write_colored_ply(&path, &points, &[]).map_err(|source| ProjectError::Scan {
+        // In one go, so that a crash never leaves half a file.
+        let new = path.with_extension("new");
+        write_colored_ply(&new, &points, &[]).map_err(|source| ProjectError::Scan {
+            path: new.clone(),
+            source,
+        })?;
+        fs::rename(&new, &path).map_err(|source| ProjectError::File {
             path: path.clone(),
             source,
         })?;
-        Ok((path, points.len()))
+        Ok((path, points))
     }
 
     /// The part was not moved, so the markers on the plate show the place.
@@ -249,7 +327,11 @@ impl Project {
     }
 
     /// The part was moved, so only its shape shows the place.
-    fn place_on_part(&self, cloud: &Cloud) -> Result<(Isometry3<f64>, Placed), ProjectError> {
+    fn place_on_part(
+        &self,
+        cloud: &Cloud,
+        matches: Option<&[Match; 3]>,
+    ) -> Result<(Isometry3<f64>, Placed), ProjectError> {
         let scans: Vec<_> = self.tree.scans().collect();
         if scans.is_empty() {
             // Checks that later scans can be aligned to it.
@@ -264,7 +346,12 @@ impl Project {
             || surface([cloud_at_rest(cloud)]),
             || surface(others.iter().map(|(cloud, motion)| (cloud, *motion))),
         );
-        let found = align(&moved?, &fixed?)?;
+        let (moved, fixed) = (moved?, fixed?);
+        if let Some(matches) = matches {
+            let found = align_by_points(&moved, &fixed, matches)?;
+            return Ok((found.motion, Placed::ByPoints(found)));
+        }
+        let found = align(&moved, &fixed)?;
         Ok((found.motion, Placed::ByShape(found)))
     }
 
