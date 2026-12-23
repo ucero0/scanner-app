@@ -20,11 +20,10 @@ use crate::library::{self, Entry, Kind};
 use crate::loading::{Message, Source};
 use crate::mouse::{Motion, Mouse, Preset};
 use crate::preferences::Preferences;
-use crate::project_desk::Notice as ProjectNotice;
 use crate::project_panel::{ProjectPanel, draw_message};
 use crate::ribbon::{self, Group, Ribbon, Tab, Tool};
 use crate::scan_scene::ScanScene;
-use crate::scan_strip::{self, Notice, Strip};
+use crate::scan_strip::{self, Strip};
 use crate::status_bar::{self, with_spaces};
 use crate::turntable_panel::TurntablePanel;
 use crate::{
@@ -101,7 +100,7 @@ impl Viewer {
         };
         viewer.refresh();
         if let Some(problem) = problem {
-            viewer.controller.notify(format!("{problem:#}"));
+            viewer.controller.warn(format!("{problem:#}"));
         }
         if let Some(file) = file {
             viewer.open(file);
@@ -123,7 +122,7 @@ impl Viewer {
                 Err(error) => {
                     let folder = folder.display();
                     let problem = format!("Could not list {folder}: {error}");
-                    self.controller.notify(problem);
+                    self.controller.warn(problem);
                 }
             }
         }
@@ -152,7 +151,7 @@ impl Viewer {
             }
             None => {
                 let problem = "That is neither a PLY file nor a recording or a project";
-                self.controller.notify(problem.to_owned());
+                self.controller.warn(problem.to_owned());
             }
         }
     }
@@ -188,7 +187,7 @@ impl Viewer {
                 self.project.suggest(path.clone());
                 self.path = Some(path);
             }
-            Err(error) => self.controller.notify(format!("Could not save: {error:#}")),
+            Err(error) => self.controller.warn(format!("Could not save: {error:#}")),
         }
     }
 
@@ -234,7 +233,7 @@ impl Viewer {
             };
             if let Err(error) = result {
                 self.controller.stop();
-                self.controller.notify(error.to_string());
+                self.controller.warn(error.to_string());
             }
         }
     }
@@ -325,7 +324,7 @@ impl Viewer {
         self.preferences = preferences;
         if let Err(error) = preferences.save() {
             let problem = format!("Could not save the preferences: {error:#}");
-            self.controller.notify(problem);
+            self.controller.warn(problem);
         }
     }
 
@@ -724,29 +723,12 @@ impl Viewer {
     }
 
     fn strip(&self) -> Strip<'_> {
-        let mut notices = Vec::new();
-        if let Some(text) = self.controller.notice() {
-            notices.push(Notice {
-                text,
-                is_problem: true,
-            });
-        }
-        match self.project.notice() {
-            Some(ProjectNotice::Done(text)) => notices.push(Notice {
-                text,
-                is_problem: false,
-            }),
-            Some(ProjectNotice::Problem(text)) => notices.push(Notice {
-                text,
-                is_problem: true,
-            }),
-            None => {}
-        }
+        let notices = self.controller.notice().into_iter();
         Strip {
             phase: self.controller.phase(),
             is_laser_on: self.controller.is_laser_on(),
             is_table_moving: self.turntable.is_moving(),
-            notices,
+            notices: notices.chain(self.project.notice()).collect(),
         }
     }
 

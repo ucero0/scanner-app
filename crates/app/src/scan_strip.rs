@@ -8,6 +8,7 @@ use solidcraft_ui_kit::{self as ui_kit, Button, Container, SHELL_GAP, Surface, t
 
 use crate::commands::Command;
 use crate::controller::Phase;
+use crate::notice::Notice;
 
 /// The room that it takes from the top with one line.
 pub const ROOM: f32 = 52.0;
@@ -17,12 +18,7 @@ pub struct Strip<'a> {
     pub phase: Phase,
     pub is_laser_on: bool,
     pub is_table_moving: bool,
-    pub notices: Vec<Notice<'a>>,
-}
-
-pub struct Notice<'a> {
-    pub text: &'a str,
-    pub is_problem: bool,
+    pub notices: Vec<&'a Notice>,
 }
 
 impl Strip<'_> {
@@ -53,12 +49,11 @@ impl Strip<'_> {
                     None
                 };
                 for notice in &self.notices {
-                    let color = if notice.is_problem {
-                        tokens.warning
-                    } else {
-                        tokens.text
+                    let color = match notice {
+                        Notice::Done(_) => tokens.text,
+                        Notice::Problem(_) => tokens.warning,
                     };
-                    let text = RichText::new(notice.text).color(color);
+                    let text = RichText::new(notice.text()).color(color);
                     ui.add(egui::Label::new(text).wrap());
                 }
                 clicked

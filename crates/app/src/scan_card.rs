@@ -34,6 +34,7 @@ fn laser(ui: &mut Ui, controller: &mut Controller) {
     let mut brightness = controller.brightness();
     let whole = Slider {
         integer: true,
+        format: |brightness| format!("{brightness:.0}"),
         ..Slider::default()
     };
     ui_kit::row(ui, "Brightness", |ui| {

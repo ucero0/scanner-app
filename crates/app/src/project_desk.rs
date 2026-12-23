@@ -11,6 +11,7 @@ use fusion::{Cloud, CloudPoint, Extent};
 use project::{Base, Evidence, Match, OwnAxes, Placed, Position, Project, ProjectError, Spacing};
 use rayon::prelude::*;
 
+use crate::notice::Notice;
 use crate::scene::Drawing;
 
 /// A scan to add.
@@ -50,13 +51,6 @@ enum Message {
     News(News),
     /// The last one. The text says what was done.
     Done(Option<Project>, Result<String>),
-}
-
-/// Text for the user.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Notice {
-    Done(String),
-    Problem(String),
 }
 
 pub struct Desk {

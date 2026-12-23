@@ -444,7 +444,7 @@ As a user, I want left and right live images with detected lines and markers dra
 - [x] After a scan, the last images stay and are labelled as such.
 - [ ] Find out what gives 20 to 30 tiny false markers together at the bottom of the right image, around frame 2,160 of `m4-object-01`. The finished scan still has its usual 30 markers.
 - [ ] The "Camera Images" switch and resizing are tried in the real window.
-- [ ] It is tried with the scanner itself.
+- [x] It is tried with the scanner itself: a turn of the black profile at about 88 frames per second, all of them used (2026-12-23).
 
 ### U-03 🔨 P1: Live 3D view
 As a user, I want points to appear as I scan, and to rotate, pan and zoom.
@@ -464,7 +464,7 @@ As a user, I want to see if I'm too close or too far, and to choose which distan
 - [x] A gauge shows the distance during a scan: red under 200 mm, green to 300, yellow to 400, red beyond. 200 to 400 mm is Revopoint's working distance. Only the object counts: laser points inside the marker area and more than 1 mm above the plate.
 - [x] One line says whether the object is being scanned well: good distance, less precise, too close, too far, left out by the filter, laser not on the object, or position unknown. When the laser leaves the object, the distance comes from what was scanned so far. Tried with `m4-object-01`.
 - [x] Two sliders choose which laser points are kept, from 150 to 600 mm, starting at 200 to 400. Changes during a scan count for new points. Markers always count, so tracking goes on. The app says when more than 5% of the object's points are left out. Nothing new is sent to the scanner.
-- [ ] The gauge and the sliders are tried with the scanner itself. `scan-7` ran with the filter at 200 to 400 mm; the messages of the gauge are not confirmed yet.
+- [ ] The gauge and the sliders are tried with the scanner itself. The gauge showed "good distance" on the black profile (264 to 274 mm), and "The laser is not on the object" in a turn that found nearly nothing (2026-12-23). The other messages and moving the sliders are open.
 - [ ] The green limit is confirmed. In `m4-object-01`, points scatter about 0.04 mm around a smooth surface at 250 to 300 mm, and 0.07 to 0.08 mm at 325 to 375 mm. Results under 250 mm are mixed.
 - [ ] The distance is compared with a ruler. It is measured from the cameras, not from the front of the scanner.
 - [x] Saved scans keep the distance of every point to the cameras.
@@ -512,7 +512,8 @@ As a user, I want the app to look and work like SolidCraft, so that a later move
 - [x] Point clouds look the same: round dots with a fixed size in pixels, coloured by the file, one colour, height, X or Y, with SolidCraft's colour ramp. The automatic range leaves out the lowest and highest 2%. Filters hide points outside a range, and hidden points can't be clicked. *The numbers are checked by tests.*
 - [x] "LASER ON", Pause, Stop and "Stop Turntable" have a strip above everything else, because another ribbon tab would hide the buttons.
 - [x] Playing `a6-bust-face-laser` still used all 88 frames per second.
-- [ ] It is tried with the scanner and the turntable: "LASER ON", "Stop Turntable" and closing the window during a scan.
+- [x] A laser turn works with the scanner and the turntable. *Black aluminium profile, "Dark / Black", parallel lines, 30 s (`scan-11`, 2026-12-23): 427,380 points, the position known in all 2,649 frames. "LASER ON", Pause, Stop and "Stop Turntable" showed during the turn; it ended by itself and the camera closed. With "Normal", a turn before it found only 3,352 points.*
+- [ ] Pressing "Stop Turntable" and closing the window during a scan are tried on the real ones.
 
 *Different from SolidCraft on purpose:* the surface is shaded, because fine details are hard to see without it (a switch turns it off), and the clean cloud starts with dots of 4 pixels instead of 2, because it has fewer points.
 

@@ -19,6 +19,7 @@ mod log_file;
 mod look;
 mod mouse;
 mod navigation;
+mod notice;
 mod picking;
 mod preferences;
 mod project_desk;

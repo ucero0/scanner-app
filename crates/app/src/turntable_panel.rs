@@ -89,7 +89,7 @@ impl TurntablePanel {
             Status::Ended(problem) => {
                 self.scan = None;
                 if matches!(phase, Phase::Scanning | Phase::Paused) {
-                    controller.notify(format!(
+                    controller.warn(format!(
                         "The scan goes on without the turntable ({problem}). Press Stop when \
                          you have everything."
                     ));
@@ -103,7 +103,7 @@ impl TurntablePanel {
                 Ok((angle, speed)) => scan.turn_started(remote.turn(angle, speed)),
                 Err(error) => {
                     self.scan = None;
-                    controller.notify(error.to_string());
+                    controller.warn(error.to_string());
                 }
             },
             Step::StopTable => remote.stop(),
@@ -112,7 +112,7 @@ impl TurntablePanel {
                 let reason = state
                     .problem
                     .unwrap_or("the turntable was stopped".to_owned());
-                controller.notify(format!(
+                controller.warn(format!(
                     "Scan paused ({reason}). Press Resume to scan the rest of the turn."
                 ));
             }
@@ -257,8 +257,11 @@ impl TurntablePanel {
             ui_kit::slider(ui, &mut self.tilt, TiltAngle::LIMITS, angle)
         });
         ui_kit::row(ui, "Slowness", |ui| {
-            let limits = TiltSpeed::LIMITS;
-            ui_kit::slider(ui, &mut self.tilt_seconds, limits, Slider::default())
+            let slowness = Slider {
+                format: |slowness| format!("{slowness:.0}"),
+                ..Slider::default()
+            };
+            ui_kit::slider(ui, &mut self.tilt_seconds, TiltSpeed::LIMITS, slowness)
         });
         ui.horizontal(|ui| {
             let tilt = ui_kit::button(ui, "Tilt to This", Button::Normal).clicked();

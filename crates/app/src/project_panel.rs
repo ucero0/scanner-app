@@ -19,8 +19,9 @@ use crate::commands::CloudId;
 use crate::forms;
 use crate::library::{self, Entry, Kind};
 use crate::mouse::Mouse;
+use crate::notice::Notice;
 use crate::picking::{PLACES, Picks, Side, on_screen, point_at};
-use crate::project_desk::{Desk, NewScan, News, Notice, Task};
+use crate::project_desk::{Desk, NewScan, News, Task};
 use crate::scene::{Scene, Shown, extent, wants_everything};
 use crate::status_bar::with_spaces;
 

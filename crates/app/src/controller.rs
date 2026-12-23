@@ -15,6 +15,7 @@ use scanning::{CameraImages, DistanceRange};
 use crate::buttons::{Button, Dial};
 use crate::library::free_name;
 use crate::loading::{Job, Message, Source};
+use crate::notice::Notice;
 
 /// Laser brightness goes from 1 to this, as in Revo Scan.
 pub const BRIGHTEST: u32 = 255;
@@ -71,7 +72,7 @@ pub struct Controller {
     pattern: LaserPattern,
     brightness: u32,
     range: DistanceRange,
-    notice: Option<String>,
+    notice: Option<Notice>,
 }
 
 impl Controller {
@@ -129,12 +130,12 @@ impl Controller {
     }
 
     /// A problem, a question or a confirmation for the user.
-    pub fn notice(&self) -> Option<&str> {
-        self.notice.as_deref()
+    pub fn notice(&self) -> Option<&Notice> {
+        self.notice.as_ref()
     }
 
-    pub fn notify(&mut self, notice: String) {
-        self.notice = Some(notice);
+    pub fn warn(&mut self, problem: String) {
+        self.notice = Some(Notice::Problem(problem));
     }
 
     /// Stays `true` until the camera has really closed.
@@ -175,7 +176,7 @@ impl Controller {
             return false;
         }
         let Some(source) = self.source.clone() else {
-            self.notice = Some("Choose the scanner or a recording first".to_owned());
+            self.warn("Choose the scanner or a recording first".to_owned());
             return false;
         };
         if !self.may_discard() {
@@ -297,7 +298,7 @@ impl Controller {
         fusion::write_ply(&path, &unsaved.points, &unsaved.markers)?;
         self.unsaved = None;
         self.forget_question();
-        self.notice = Some(format!("Saved {}", path.display()));
+        self.notice = Some(Notice::Done(format!("Saved {}", path.display())));
         Ok(path)
     }
 
@@ -311,7 +312,7 @@ impl Controller {
             }
             self.stop();
             self.asked = Some(Question::DiscardScan);
-            self.notice = Some(Question::DiscardScan.text().to_owned());
+            self.warn(Question::DiscardScan.text().to_owned());
             return false;
         }
         self.may_discard()
@@ -337,7 +338,7 @@ impl Controller {
                 // Not when the user ended the scan or continued meanwhile.
                 if self.control().is_some_and(scanning::Control::is_paused) {
                     self.phase = Phase::Paused;
-                    self.notice = Some(lost_text(problem));
+                    self.warn(lost_text(problem));
                 }
                 return Some(message);
             }
@@ -349,7 +350,7 @@ impl Controller {
             } => {
                 // A question about closing the window is still open.
                 let question = self.asked.map(|q| q.text().to_owned());
-                self.notice = problem.clone().or(question);
+                self.notice = problem.clone().or(question).map(Notice::Problem);
                 if let Some(source) = self.source.as_ref().filter(|_| !points.is_empty()) {
                     self.unsaved = Some(Unsaved {
                         points: points.clone(),
@@ -359,7 +360,7 @@ impl Controller {
                     });
                 }
             }
-            Message::Failed(problem) => self.notice = Some(problem.clone()),
+            Message::Failed(problem) => self.warn(problem.clone()),
         }
         self.job = None;
         self.phase = Phase::Ready;
@@ -394,7 +395,7 @@ impl Controller {
             return true;
         }
         self.asked = Some(question);
-        self.notice = Some(question.text().to_owned());
+        self.warn(question.text().to_owned());
         false
     }
 }
@@ -513,7 +514,7 @@ mod tests {
         controller.press(Button::Play);
         assert_eq!(controller.phase(), Phase::Scanning);
         assert_eq!(finish(&mut controller), FRAMES as usize, "nothing was lost");
-        assert!(controller.notice().unwrap().contains("markers"));
+        assert!(controller.notice().unwrap().text().contains("markers"));
     }
 
     #[test]
@@ -590,7 +591,7 @@ mod tests {
         let mut controller = controller(Source::Scanner);
         assert_eq!(controller.press(Button::Play), Reaction::None);
         assert_eq!(controller.phase(), Phase::Ready);
-        assert!(controller.notice().unwrap().contains("laser"));
+        assert!(controller.notice().unwrap().text().contains("laser"));
         // Choosing again forgets the first press.
         assert!(controller.choose(Source::Scanner));
         assert!(!controller.start());
@@ -681,7 +682,13 @@ mod tests {
         let before = read_until(&mut controller, |_, p| p.tracked >= 10);
         desk.is_unplugged.store(true, Ordering::SeqCst);
         read_until(&mut controller, |c, _| c.phase() == Phase::Paused);
-        assert!(controller.notice().unwrap().contains("the video stopped"));
+        assert!(
+            controller
+                .notice()
+                .unwrap()
+                .text()
+                .contains("the video stopped")
+        );
         assert!(!controller.is_laser_on());
 
         // Too early: the scan must survive this as well.
@@ -689,7 +696,7 @@ mod tests {
         assert_eq!(controller.phase(), Phase::Scanning);
         assert_eq!(controller.notice(), None);
         read_until(&mut controller, |c, _| c.phase() == Phase::Paused);
-        assert!(controller.notice().unwrap().contains("USB cable"));
+        assert!(controller.notice().unwrap().text().contains("USB cable"));
 
         // The scanner is back, and stands somewhere else. The laser waits.
         desk.is_moved.store(true, Ordering::SeqCst);
