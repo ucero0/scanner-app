@@ -11,7 +11,7 @@ use crate::DistanceRange;
 use crate::Lines;
 use crate::ScanError;
 use crate::camera_images::Detections;
-use crate::thinning::Choice;
+use crate::thinning::Thinner;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScanSettings {
@@ -141,15 +141,18 @@ pub struct Finished {
 
 impl Finished {
     /// The points that belong to the object.
-    pub fn object(&self, settings: &ScanSettings, choice: Choice) -> Vec<CloudPoint> {
-        let points = self.points.iter().copied();
-        let object = points.filter(|p| settings.keeps(&self.plate, &p.position));
-        let chosen = choice.select(object, settings.thins());
-        let point = |p: PlacedPoint| CloudPoint {
-            position: p.position.cast(),
-            frame: p.frame,
-        };
-        chosen.into_iter().map(point).collect()
+    pub fn object(&self, settings: &ScanSettings) -> Vec<CloudPoint> {
+        let mut thinner = Thinner::default();
+        let points = self.points.iter().map(|p| (p, &p.position));
+        points
+            .filter(|(_, p)| settings.keeps(&self.plate, p))
+            .filter(|(_, p)| !settings.thins() || thinner.is_new(p))
+            .map(|(p, position)| CloudPoint {
+                position: position.cast(),
+                frame: p.frame,
+                distance: p.distance,
+            })
+            .collect()
     }
 }
 

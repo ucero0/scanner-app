@@ -131,6 +131,8 @@ impl Preview {
         self.shown.extend(kept.map(|&(p, frame)| CloudPoint {
             position: (self.to_picture * p).cast(),
             frame,
+            // Only the finished scan needs it.
+            distance: 0.0,
         }));
     }
 }
@@ -151,7 +153,7 @@ mod tests {
     use nalgebra::{Translation3, UnitQuaternion, Vector3};
 
     use super::*;
-    use crate::{Choice, Scan, View, load_rectifier};
+    use crate::{Scan, View, load_rectifier};
 
     fn rectifier() -> calibration::Rectifier {
         let text = include_bytes!("../../calibration/testdata/example-camparam.yaml");
@@ -234,7 +236,7 @@ mod tests {
         let finished = scan.finish(&rectifier()).unwrap();
         assert_eq!(finished.markers.len(), 30);
         assert!(finished.markers.iter().all(|m| m.z.abs() < 0.01));
-        let finished = finished.object(&settings, Choice::All);
+        let finished = finished.object(&settings);
         assert_eq!(finished.len(), 140 * 20, "without points under the plate");
         assert_eq!(drawn.len(), finished.len());
         // The pictures may be placed differently, but have the same shape.
@@ -260,10 +262,7 @@ mod tests {
             let pose = scan.add(view).expect("every frame shows enough markers");
             preview.add(&laser, frame, &pose.motion, scan.markers(), &settings);
         }
-        let finished = scan
-            .finish(&rectifier())
-            .unwrap()
-            .object(&settings, Choice::All);
+        let finished = scan.finish(&rectifier()).unwrap().object(&settings);
         // 200 places, seen 14 times each. A place on the edge of a small cube
         // can end up in several of them.
         for count in [finished.len(), preview.shown().len()] {

@@ -9,12 +9,12 @@ use std::thread::{self, JoinHandle};
 use anyhow::Result;
 use device::{LaserSetup, ReadableFile, Scanner};
 use eframe::egui;
-use fusion::CloudPoint;
+use fusion::{CloudPoint, Extent};
 use nalgebra::Point3;
 use recording::{Pace, SessionReader};
 use scanning::{
-    CameraImages, Choice, Control, DistanceRange, Finished, Lines, LiveScanner, LiveSource, News,
-    Outcome, ScanSettings, Update, laser_sheet, let_scanner_rest, load_rectifier, run_live,
+    CameraImages, Control, DistanceRange, Lines, LiveScanner, LiveSource, News, Outcome,
+    ScanSettings, Update, laser_sheet, let_scanner_rest, load_rectifier, run_live,
 };
 
 use crate::library::{Kind, find_folder, laser_images};
@@ -26,32 +26,16 @@ pub enum Source {
     Recording(PathBuf),
 }
 
-/// The same scan with both choices of points, to compare them.
-#[derive(Debug, Clone)]
-pub struct Clouds {
-    pub all: Arc<Vec<CloudPoint>>,
-    pub closest: Arc<Vec<CloudPoint>>,
-}
-
-impl Clouds {
-    pub fn get(&self, choice: Choice) -> &Arc<Vec<CloudPoint>> {
-        match choice {
-            Choice::All => &self.all,
-            Choice::Closest => &self.closest,
-        }
-    }
-}
-
 pub enum Message {
     /// A scan in progress. Its images are in `Job::take_images`.
     Growing(Box<Update>),
     /// The scanner is gone or its video stopped. The scan waits, paused.
     Lost(String),
-    /// A saved scan.
-    Opened(Vec<CloudPoint>),
-    /// The complete cloud of a new scan.
+    /// The complete cloud.
     Complete {
-        clouds: Clouds,
+        points: Arc<Vec<CloudPoint>>,
+        extent: Extent,
+        /// Empty for a saved scan, because the file has only points.
         markers: Vec<Point3<f32>>,
         /// Why it ended earlier than planned.
         problem: Option<String>,
@@ -91,7 +75,7 @@ impl Job {
         let (messages, _) = run(context, move |_| {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             match fusion::read_ply(&path) {
-                Ok(points) => Message::Opened(points),
+                Ok(points) => complete(points, Vec::new(), None),
                 Err(error) => Message::Failed(format!("Could not open {name}: {error}")),
             }
         });
@@ -149,19 +133,10 @@ impl Job {
                 };
                 match work(&control, report) {
                     Ok(scanned) => {
-                        let Scanned {
-                            clouds,
-                            markers,
-                            problem,
-                        } = scanned;
-                        let (points, closest) = (clouds.all.len(), clouds.closest.len());
+                        let (points, problem) = (scanned.points.len(), &scanned.problem);
                         let range = control.range();
-                        tracing::info!(points, closest, ?range, ?problem, "scan finished");
-                        Message::Complete {
-                            clouds,
-                            markers,
-                            problem,
-                        }
+                        tracing::info!(points, ?range, ?problem, "scan finished");
+                        complete(scanned.points, scanned.markers, scanned.problem)
                     }
                     Err(error) => {
                         tracing::warn!("no scan: {error:#}");
@@ -217,8 +192,21 @@ fn run(
     (messages, thread)
 }
 
+fn complete(
+    points: Vec<CloudPoint>,
+    markers: Vec<Point3<f32>>,
+    problem: Option<String>,
+) -> Message {
+    Message::Complete {
+        extent: Extent::new(points.iter().map(|p| &p.position)),
+        points: Arc::new(points),
+        markers,
+        problem,
+    }
+}
+
 struct Scanned {
-    clouds: Clouds,
+    points: Vec<CloudPoint>,
     markers: Vec<Point3<f32>>,
     problem: Option<String>,
 }
@@ -281,15 +269,8 @@ fn calculate<S: LiveSource>(
         interrupted,
     } = run_live(&mut source, &rectifier, &settings, control, report)?;
     Ok(Scanned {
-        clouds: choose_both(&finished, &settings),
+        points: finished.object(&settings),
         markers: finished.markers.iter().map(|m| m.cast()).collect(),
         problem: interrupted.map(|error| format!("The scan ended early: {error}")),
     })
-}
-
-/// At the same time, because a scan with many lines has millions of points.
-fn choose_both(finished: &Finished, settings: &ScanSettings) -> Clouds {
-    let choose = |choice| Arc::new(finished.object(settings, choice));
-    let (all, closest) = rayon::join(|| choose(Choice::All), || choose(Choice::Closest));
-    Clouds { all, closest }
 }

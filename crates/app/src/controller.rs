@@ -9,11 +9,11 @@ use anyhow::{Context, Result};
 use device::{LaserPattern, LaserSetup, Surface};
 use eframe::egui;
 use fusion::CloudPoint;
-use scanning::{CameraImages, Choice, DistanceRange};
+use scanning::{CameraImages, DistanceRange};
 
 use crate::buttons::{Button, Dial};
-use crate::library::{Kind, free_name, scan_file};
-use crate::loading::{Clouds, Job, Message, Source};
+use crate::library::{Kind, free_name};
+use crate::loading::{Job, Message, Source};
 
 /// Laser brightness goes from 1 to this, as in Revo Scan.
 pub const BRIGHTEST: u32 = 255;
@@ -49,13 +49,11 @@ impl Question {
     }
 }
 
-/// The last scan. Both choices of points can be saved.
-struct Finished {
-    clouds: Clouds,
+struct Unsaved {
+    points: Arc<Vec<CloudPoint>>,
     name: String,
     /// A recording can be played again, but this scan can't be repeated.
     is_unique: bool,
-    saved: Vec<Choice>,
 }
 
 pub struct Controller {
@@ -63,8 +61,7 @@ pub struct Controller {
     source: Option<Source>,
     phase: Phase,
     job: Option<Job>,
-    finished: Option<Finished>,
-    choice: Choice,
+    unsaved: Option<Unsaved>,
     asked: Option<Question>,
     is_laser_accepted: bool,
     dial: Dial,
@@ -82,8 +79,7 @@ impl Controller {
             source: None,
             phase: Phase::Ready,
             job: None,
-            finished: None,
-            choice: Choice::default(),
+            unsaved: None,
             asked: None,
             is_laser_accepted: false,
             dial: Dial::Zoom,
@@ -113,18 +109,6 @@ impl Controller {
 
     pub fn brightness(&self) -> u32 {
         self.brightness
-    }
-
-    /// Which points of a finished scan are shown and saved.
-    pub fn choice(&self) -> Choice {
-        self.choice
-    }
-
-    /// Returns the points to show instead, if a scan is finished.
-    pub fn set_choice(&mut self, choice: Choice) -> Option<Arc<Vec<CloudPoint>>> {
-        self.choice = choice;
-        let finished = self.finished.as_ref()?;
-        Some(finished.clouds.get(choice).clone())
     }
 
     /// Which distances are added to the scan.
@@ -158,9 +142,7 @@ impl Controller {
     }
 
     pub fn can_save(&self) -> bool {
-        let finished = self.finished.as_ref();
-        let is_new = finished.is_some_and(|f| !f.saved.contains(&self.choice));
-        self.phase == Phase::Ready && is_new
+        self.phase == Phase::Ready && self.unsaved.is_some()
     }
 
     /// Returns whether the view should be emptied for it.
@@ -307,19 +289,11 @@ impl Controller {
 
     /// Writes the scan to a new file. Existing files are never replaced.
     pub fn save(&mut self, folder: &Path) -> Result<PathBuf> {
-        let finished = self.finished.as_mut();
-        let finished = finished.context("there is nothing to save")?;
+        let unsaved = self.unsaved.as_ref().context("there is nothing to save")?;
         std::fs::create_dir_all(folder)?;
-        // The second file gets the name of the first, unless it was taken since.
-        let mut name = finished.name.clone();
-        let is_taken = scan_file(folder, &name, self.choice).exists();
-        if finished.saved.is_empty() || is_taken {
-            name = free_name(folder, &name);
-        }
-        let path = scan_file(folder, &name, self.choice);
-        fusion::write_ply(&path, finished.clouds.get(self.choice))?;
-        finished.name = name;
-        finished.saved.push(self.choice);
+        let path = free_name(folder, &unsaved.name);
+        fusion::write_ply(&path, &unsaved.points)?;
+        self.unsaved = None;
         self.forget_question();
         self.notice = Some(format!("Saved {}", path.display()));
         Ok(path)
@@ -365,18 +339,15 @@ impl Controller {
                 }
                 return Some(message);
             }
-            // A question about closing the window is still open.
-            Message::Opened(_) => self.notice = self.asked.map(|q| q.text().to_owned()),
             Message::Complete {
-                clouds, problem, ..
+                points, problem, ..
             } => {
                 // A question about closing the window is still open.
                 let question = self.asked.map(|q| q.text().to_owned());
                 self.notice = problem.clone().or(question);
-                if let Some(source) = self.source.as_ref().filter(|_| !clouds.all.is_empty()) {
-                    self.finished = Some(Finished {
-                        clouds: clouds.clone(),
-                        saved: Vec::new(),
+                if let Some(source) = self.source.as_ref().filter(|_| !points.is_empty()) {
+                    self.unsaved = Some(Unsaved {
+                        points: points.clone(),
                         name: name(source),
                         is_unique: *source == Source::Scanner,
                     });
@@ -394,12 +365,11 @@ impl Controller {
     }
 
     fn may_discard(&mut self) -> bool {
-        let finished = self.finished.as_ref();
-        let would_be_lost = finished.is_some_and(|f| f.is_unique && f.saved.is_empty());
-        if would_be_lost && !self.confirm(Question::DiscardScan) {
+        let is_unique = self.unsaved.as_ref().is_some_and(|u| u.is_unique);
+        if is_unique && !self.confirm(Question::DiscardScan) {
             return false;
         }
-        self.finished = None;
+        self.unsaved = None;
         if self.asked != Some(Question::LaserOn) {
             self.notice = None;
         }
@@ -499,19 +469,16 @@ mod tests {
         controller
     }
 
-    fn finished(is_unique: bool) -> Option<Finished> {
+    fn unsaved(is_unique: bool) -> Option<Unsaved> {
         let point = CloudPoint {
             position: Point3::new(1.0, 2.0, 3.0),
             frame: 4,
+            distance: 250.0,
         };
-        Some(Finished {
-            clouds: Clouds {
-                all: Arc::new(vec![point; 2]),
-                closest: Arc::new(vec![point]),
-            },
+        Some(Unsaved {
+            points: Arc::new(vec![point]),
             name: "scan".to_owned(),
             is_unique,
-            saved: Vec::new(),
         })
     }
 
@@ -631,15 +598,15 @@ mod tests {
     #[test]
     fn an_unsaved_scan_needs_a_second_press_to_be_lost() {
         let mut controller = controller(Source::Scanner);
-        controller.finished = finished(true);
+        controller.unsaved = unsaved(true);
         assert!(!controller.may_close());
         assert!(controller.can_save(), "still there");
         assert!(controller.may_close());
-        controller.finished = finished(true);
+        controller.unsaved = unsaved(true);
         assert!(!controller.choose(Source::Scanner));
         assert!(controller.choose(Source::Scanner));
         assert!(!controller.can_save());
-        controller.finished = finished(false);
+        controller.unsaved = unsaved(false);
         assert!(controller.may_close(), "a recording can be played again");
     }
 
@@ -776,57 +743,9 @@ mod tests {
         // Everything seen since the change is missing, and only that.
         controller.stop();
         read_until(&mut controller, |c, _| c.phase() == Phase::Ready);
-        let points = &controller.finished.as_ref().unwrap().clouds.all;
+        let points = &controller.unsaved.as_ref().unwrap().points;
         let newest = points.iter().map(|p| p.frame).max().unwrap() as usize;
         assert!(newest >= 9 && newest < filtered.frames, "{newest}");
-    }
-
-    #[test]
-    fn both_choices_of_points_can_be_shown_and_saved() {
-        let folder = tempfile::tempdir().unwrap();
-        let mut controller = Controller::new(egui::Context::default());
-        assert!(controller.set_choice(Choice::Closest).is_none());
-        assert!(controller.set_choice(Choice::All).is_none());
-        controller.finished = finished(true);
-        let all = controller.save(folder.path()).unwrap();
-        assert!(!controller.can_save());
-        assert_eq!(controller.set_choice(Choice::Closest).unwrap().len(), 1);
-        assert!(controller.can_save());
-        let closest = controller.save(folder.path()).unwrap();
-        assert_eq!(closest, folder.path().join("scan-closest.ply"));
-        let count = |path| fusion::read_ply(path).unwrap().len();
-        assert_eq!((count(&all), count(&closest)), (2, 1));
-        assert!(!controller.can_save());
-        assert!(controller.choose(Source::Scanner), "nothing would be lost");
-        assert!(controller.set_choice(Choice::All).is_none());
-    }
-
-    #[test]
-    fn both_files_of_a_scan_share_a_name() {
-        let folder = tempfile::tempdir().unwrap();
-        let mut controller = Controller::new(egui::Context::default());
-        let (all, closest) = (Choice::All, Choice::Closest);
-        let scans = [
-            ([all, closest], ["scan.ply", "scan-closest.ply"]),
-            ([closest, all], ["scan-2-closest.ply", "scan-2.ply"]),
-            ([all, closest], ["scan-3.ply", "scan-3-closest.ply"]),
-        ];
-        for (choices, names) in scans {
-            controller.finished = finished(true);
-            for (choice, name) in choices.into_iter().zip(names) {
-                controller.set_choice(choice);
-                let path = controller.save(folder.path()).unwrap();
-                assert_eq!(path, folder.path().join(name));
-            }
-        }
-        // Another program took the second name.
-        controller.finished = finished(true);
-        controller.set_choice(all);
-        controller.save(folder.path()).unwrap();
-        std::fs::write(folder.path().join("scan-4-closest.ply"), "other").unwrap();
-        controller.set_choice(closest);
-        let path = controller.save(folder.path()).unwrap();
-        assert!(!path.ends_with("scan-4-closest.ply"));
     }
 
     #[test]
@@ -835,10 +754,10 @@ mod tests {
         let mut controller = Controller::new(egui::Context::default());
         assert!(controller.save(folder.path()).is_err());
         for name in ["scan.ply", "scan-2.ply"] {
-            controller.finished = finished(true);
+            controller.unsaved = unsaved(true);
             let path = controller.save(folder.path()).unwrap();
             assert_eq!(path, folder.path().join(name));
-            assert_eq!(fusion::read_ply(&path).unwrap().len(), 2);
+            assert_eq!(fusion::read_ply(&path).unwrap().len(), 1);
             assert!(!controller.can_save() && controller.may_close());
         }
     }

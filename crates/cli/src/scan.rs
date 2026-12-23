@@ -4,7 +4,7 @@ use std::time::Instant;
 use anyhow::{Result, bail};
 use device::{RawFrame, ReadableFile};
 use recording::{Pace, SessionReader};
-use scanning::{Choice, Lines, Scan, ScanSettings, View, laser_sheet, load_rectifier};
+use scanning::{Lines, Scan, ScanSettings, View, laser_sheet, load_rectifier};
 
 use crate::frames::process_all;
 use crate::points::{print_error, save_cloud};
@@ -16,7 +16,6 @@ const PLATE_THICKNESS: f64 = 3.0;
 pub fn build_cloud(
     folder: &Path,
     mut settings: ScanSettings,
-    choice: Choice,
     board: Option<&Path>,
     save: &Path,
 ) -> Result<()> {
@@ -60,7 +59,7 @@ pub fn build_cloud(
             (p.z - height).abs()
         });
     }
-    let object = finished.object(&settings, choice);
+    let object = finished.object(&settings);
     println!("Done in {:.0} s", start.elapsed().as_secs_f64());
     if object.is_empty() {
         bail!("nothing on the plate; use --keep-all to save every point");

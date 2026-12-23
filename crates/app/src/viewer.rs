@@ -8,7 +8,7 @@ use eframe::egui::{self, Color32, PointerButton, RichText, Sense, Ui};
 use eframe::egui_wgpu::{self, RenderState, depth_format_from_bits};
 use fusion::{CloudPoint, Extent};
 use nalgebra::{Point3, Vector2};
-use scanning::{Choice, DistanceRange, FrameRate, MIN_MARKERS, MapMarker, Progress};
+use scanning::{DistanceRange, FrameRate, MIN_MARKERS, MapMarker, Progress};
 
 use crate::DEPTH_BITS;
 use crate::buttons::{Button, Remote};
@@ -53,8 +53,16 @@ pub struct Viewer {
     shows_markers: bool,
     camera_panel: CameraPanel,
     shows_cameras: bool,
+    tab: Tab,
     uploader: Uploader,
     graphics_card: String,
+}
+
+/// The parts of the side panel.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Scans,
+    Settings,
 }
 
 struct Shown {
@@ -107,6 +115,7 @@ impl Viewer {
             shows_markers: true,
             camera_panel: CameraPanel::default(),
             shows_cameras: true,
+            tab: Tab::Scans,
             uploader: Uploader::new(render, depth_format),
             graphics_card: render.adapter.get_info().name,
         };
@@ -216,16 +225,17 @@ impl Viewer {
                     let is_new = update.is_new_cloud;
                     self.show(&update.points, update.extent, update.markers, is_new)
                 }
-                Message::Opened(points) => self.complete(&points, Vec::new()),
                 Message::Complete {
-                    clouds, markers, ..
+                    points,
+                    extent,
+                    markers,
+                    ..
                 } => {
                     let markers = markers.into_iter().map(|position| MapMarker {
                         position,
                         is_in_view: false,
                     });
-                    let points = clouds.get(self.controller.choice());
-                    self.complete(points, markers.collect())
+                    self.complete(&points, extent, markers.collect())
                 }
                 Message::Lost(_) | Message::Failed(_) => Ok(()),
             };
@@ -269,9 +279,9 @@ impl Viewer {
     fn complete(
         &mut self,
         points: &[CloudPoint],
+        extent: Extent,
         markers: Vec<MapMarker>,
     ) -> Result<(), TooManyPoints> {
-        let extent = Extent::new(points.iter().map(|p| &p.position));
         if let Some(shown) = &self.shown {
             self.camera.follow(extent.center - shown.extent.center);
         }
@@ -280,6 +290,27 @@ impl Viewer {
 
     fn side_panel(&mut self, ui: &mut Ui) {
         ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            for (tab, name) in [(Tab::Scans, "Scans"), (Tab::Settings, "Settings")] {
+                let name = RichText::new(name).size(16.0);
+                ui.selectable_value(&mut self.tab, tab, name);
+            }
+        });
+        ui.separator();
+        match self.tab {
+            Tab::Scans => self.scans_tab(ui),
+            Tab::Settings => self.settings_tab(ui),
+        }
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            ui.add_space(6.0);
+            ui.label(RichText::new(&self.graphics_card).weak().small());
+            let help = "Mouse: left turns, right moves, wheel zooms";
+            ui.label(RichText::new(help).weak().small());
+        });
+    }
+
+    /// What to open or scan.
+    fn scans_tab(&mut self, ui: &mut Ui) {
         if ui.button("Refresh lists").clicked() {
             self.refresh();
         }
@@ -312,8 +343,12 @@ impl Viewer {
         if let Some(source) = chosen_source {
             self.choose(source);
         }
+        self.scanner_buttons(ui);
+    }
 
-        ui.separator();
+    /// How things look. Nothing here changes a scan or a saved file.
+    fn settings_tab(&mut self, ui: &mut Ui) {
+        ui.heading("Display");
         ui.label("View from");
         ui.horizontal(|ui| {
             for side in Side::ALL {
@@ -326,7 +361,7 @@ impl Viewer {
             self.show_all();
         }
         ui.add_space(6.0);
-        ui.label("Point size");
+        ui.label("Point size on screen");
         ui.add(
             egui::Slider::new(&mut self.dot_size, DOT_SIZES)
                 .logarithmic(true)
@@ -337,14 +372,6 @@ impl Viewer {
             self.show_all();
         }
         ui.checkbox(&mut self.shows_cameras, "Show camera images");
-        self.scanner_buttons(ui);
-
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            ui.add_space(6.0);
-            ui.label(RichText::new(&self.graphics_card).weak().small());
-            let help = "Mouse: left turns, right moves, wheel zooms";
-            ui.label(RichText::new(help).weak().small());
-        });
     }
 
     /// Stand-ins for the buttons on the scanner. They only send presses, as the
@@ -406,32 +433,37 @@ impl Viewer {
                 ui.ctx().request_repaint();
             }
             ui.separator();
-            if matches!(self.controller.source(), Some(Source::Recording(_))) {
-                ui.label("Object and laser lines as recorded");
-            } else {
-                ui.add_enabled_ui(phase == Phase::Ready, |ui| {
-                    self.surface_choice(ui);
-                    self.pattern_choice(ui);
-                });
-            }
-            let mut brightness = self.controller.brightness();
-            ui.label("Laser brightness");
-            if ui
-                .add(egui::Slider::new(&mut brightness, 1..=BRIGHTEST))
-                .changed()
-            {
-                self.controller.set_brightness(brightness);
+            // Only what makes a difference for the chosen source.
+            match self.controller.source() {
+                Some(Source::Scanner) => self.laser_choice(ui),
+                Some(Source::Recording(_)) => {
+                    ui.label("Object and laser as recorded");
+                }
+                None => {
+                    ui.label(RichText::new("Choose what to scan from").weak());
+                }
             }
         });
-        ui.horizontal_wrapped(|ui| {
-            self.range_choice(ui);
-            ui.separator();
-            self.point_choice(ui);
-        });
+        if self.controller.source().is_some() {
+            ui.horizontal_wrapped(|ui| self.range_choice(ui));
+        }
         if let Some(notice) = self.controller.notice() {
             ui.label(RichText::new(notice).color(WARNING).size(15.0));
         }
         ui.add_space(6.0);
+    }
+
+    fn laser_choice(&mut self, ui: &mut Ui) {
+        ui.add_enabled_ui(self.controller.phase() == Phase::Ready, |ui| {
+            self.surface_choice(ui);
+            self.pattern_choice(ui);
+        });
+        let mut brightness = self.controller.brightness();
+        ui.label("Laser brightness");
+        let slider = egui::Slider::new(&mut brightness, 1..=BRIGHTEST);
+        if ui.add(slider).changed() {
+            self.controller.set_brightness(brightness);
+        }
     }
 
     /// The distance filter.
@@ -452,29 +484,6 @@ impl Viewer {
         let chosen = DistanceRange::new(near, far);
         if chosen != current {
             self.controller.set_range(chosen);
-        }
-    }
-
-    /// All points, or only the closest views of every place.
-    fn point_choice(&mut self, ui: &mut Ui) {
-        let mut is_closest = self.controller.choice() == Choice::Closest;
-        let help = "Where a place was scanned from different distances, the far points \
-                    are left out, because they are less precise. It takes effect when the \
-                    scan is finished. You can switch then, and save both.";
-        let switch = ui.checkbox(&mut is_closest, "Only the closest points");
-        if !switch.on_hover_text(help).changed() {
-            return;
-        }
-        let choice = if is_closest {
-            Choice::Closest
-        } else {
-            Choice::All
-        };
-        if let Some(points) = self.controller.set_choice(choice) {
-            let markers = self.shown.as_ref().map(|s| s.markers.clone());
-            if let Err(error) = self.complete(&points, markers.unwrap_or_default()) {
-                self.controller.notify(error.to_string());
-            }
         }
     }
 

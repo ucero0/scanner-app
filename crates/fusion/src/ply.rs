@@ -13,6 +13,8 @@ pub struct CloudPoint {
     pub position: Point3<f32>,
     /// The frame of the recording it came from; 0 when unknown.
     pub frame: u32,
+    /// From the cameras to the point, in millimetres; 0 when unknown.
+    pub distance: f32,
 }
 
 #[derive(Debug, Error)]
@@ -32,7 +34,8 @@ pub fn write_ply(path: &Path, points: &[CloudPoint]) -> Result<(), PlyError> {
     write!(
         file,
         "ply\nformat binary_little_endian 1.0\ncomment millimetres\nelement vertex {}\n\
-         property float x\nproperty float y\nproperty float z\nproperty uint frame\nend_header\n",
+         property float x\nproperty float y\nproperty float z\nproperty uint frame\n\
+         property float distance\nend_header\n",
         points.len()
     )?;
     for point in points {
@@ -40,6 +43,7 @@ pub fn write_ply(path: &Path, points: &[CloudPoint]) -> Result<(), PlyError> {
             file.write_all(&value.to_le_bytes())?;
         }
         file.write_all(&point.frame.to_le_bytes())?;
+        file.write_all(&point.distance.to_le_bytes())?;
     }
     Ok(file.flush()?)
 }
@@ -82,6 +86,7 @@ struct Layout {
     stride: usize,
     position: [usize; 3],
     frame: Option<usize>,
+    distance: Option<usize>,
 }
 
 impl Layout {
@@ -90,6 +95,7 @@ impl Layout {
         let mut stride = 0;
         let mut position = [None; 3];
         let mut frame = None;
+        let mut distance = None;
         for line in header.lines() {
             let words: Vec<_> = line.split_whitespace().collect();
             match words[..] {
@@ -118,6 +124,7 @@ impl Layout {
                         None if name == "frame" && matches!(kind, "uint" | "uint32") => {
                             frame = Some(stride);
                         }
+                        None if name == "distance" && is_float => distance = Some(stride),
                         None => {}
                     }
                     stride += size_of_kind(kind)?;
@@ -133,14 +140,17 @@ impl Layout {
             stride,
             position: [x, y, z],
             frame,
+            distance,
         })
     }
 
     fn read(&self, point: &[u8]) -> CloudPoint {
         let bytes = |at: usize| [point[at], point[at + 1], point[at + 2], point[at + 3]];
+        let distance = self.distance.map(|at| f32::from_le_bytes(bytes(at)));
         CloudPoint {
             position: Point3::from(self.position.map(|at| f32::from_le_bytes(bytes(at)))),
             frame: self.frame.map_or(0, |at| u32::from_le_bytes(bytes(at))),
+            distance: distance.filter(|d| d.is_finite()).unwrap_or(0.0),
         }
     }
 }
@@ -163,6 +173,7 @@ mod tests {
         let point = |i: u32| CloudPoint {
             position: Point3::new(i as f32 * 0.1, -3.5, 1e-3 * i as f32),
             frame: i,
+            distance: 200.0 + i as f32,
         };
         (0..100).map(point).collect()
     }
@@ -194,6 +205,7 @@ mod tests {
         let expected = CloudPoint {
             position: Point3::new(1.0, 2.0, 3.0),
             frame: 0,
+            distance: 0.0,
         };
         assert_eq!(parse(&file).unwrap(), [expected], "one point is not finite");
     }

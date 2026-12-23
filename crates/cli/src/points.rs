@@ -118,6 +118,7 @@ fn save_points(path: Option<&Path>, points: &[Point3<f64>]) -> Result<()> {
         .map(|p| CloudPoint {
             position: p.cast(),
             frame: 0,
+            distance: 0.0,
         })
         .collect();
     save_cloud(path, &points)

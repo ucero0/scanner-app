@@ -141,7 +141,6 @@ dependencies = [
  "eframe",
  "fusion",
  "nalgebra",
- "rayon",
  "recording",
  "scanning",
  "tempfile",

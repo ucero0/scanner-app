@@ -8,7 +8,7 @@ use calibration::StereoCalibration;
 use clap::{Parser, Subcommand};
 use device::{ConnectError, ReadableFile, Scanner, find_scanners};
 use recon::ProfileSettings;
-use scanning::{Choice, Lines, ScanSettings};
+use scanning::{Lines, ScanSettings};
 use tracing_subscriber::EnvFilter;
 use tracking::MarkerSettings;
 
@@ -141,9 +141,6 @@ enum Command {
         /// Keep the plate and the background too
         #[arg(long)]
         keep_all: bool,
-        /// Leave out far views of a place where there are close ones
-        #[arg(long)]
-        closest: bool,
         /// Diameter of the bright part of a marker in millimetres
         #[arg(long, default_value_t = MarkerSettings::default().diameter)]
         diameter: f64,
@@ -239,7 +236,6 @@ fn main() -> Result<()> {
             board,
             above,
             keep_all,
-            closest,
             diameter,
             near,
             far,
@@ -259,12 +255,7 @@ fn main() -> Result<()> {
                 above,
                 keep_all,
             };
-            let choice = if closest {
-                Choice::Closest
-            } else {
-                Choice::All
-            };
-            scan::build_cloud(&folder, settings, choice, board.as_deref(), &save)
+            scan::build_cloud(&folder, settings, board.as_deref(), &save)
         }
         Command::Track {
             folder,
