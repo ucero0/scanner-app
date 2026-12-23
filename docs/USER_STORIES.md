@@ -27,7 +27,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-05, T-07, T-10 in progress |
 | [9. App interface](#epic-9-app-interface) | U-01 to U-09 | U-01 to U-06, U-09 in progress |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | ⬜ |
-| [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | 🔒 partly |
+| [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | H-01, H-02 in progress |
 | [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
 
 ## Milestones
@@ -179,6 +179,18 @@ As a user, I want to say whether an object is normal, dark or shiny, so that dar
 
   Surface is the number of 0.5 mm cubes with points in them. Widths and scatter hardly change, and every frame was tracked. So our app starts at **255 for dark objects in every mode**, where Revo Scan uses 193. More gain or exposure did not help clearly in shorter tests, and an exposure of 4000 lowers the rate to 76 frames/s. This is one object and one turn each, and for cross lines a shorter test showed no gain, so that difference is the least certain.
 - [ ] Faint lines also count in single-line mode. It still needs 40, because nothing confirms the line.
+- [x] The starting values suit each pattern. Revo Scan has nine sets, one per pattern and object (see [SCAN_MODES.md](SCAN_MODES.md), section 4), while ours depend only on the object. Compared on 2026-12-23 on a white bust standing on the black turntable plate, with nothing moving (`recordings/d7-*`, one second each, 12 frames measured). Average points per frame:
+
+  | Pattern and object type | Bust, ours | Bust, Revo Scan | Black plate, ours | Black plate, Revo Scan |
+  |---|---|---|---|---|
+  | Single, Normal | 220 | 214 | 90 | 87 |
+  | Parallel, Normal | 1,038 | 1,041 | 16 | 45 |
+  | Single, Dark | 307 | 327 | 286 | 72 |
+  | Parallel, Dark | 960 | 965 | 1,607 | 964 |
+  | Cross, Dark | 584 | 627 | 5,489 | 4,877 |
+
+  **Ours stay.** With Normal, the bust comes out the same: points repeat within about 0.01 mm with both. With Dark, ours finds more of the black plate with every pattern. A single line at 44 has more saturated pixels than at Revo Scan's 4 (576 against 21), but that made no measurable difference to the bust's points. Shiny was not compared, as there was no shiny object. This is one scene and one recording each.
+- [ ] A mixed scene is handled. With Dark and a single line, the white bust is overexposed: its points are rougher (0.039 mm) than with Revo Scan's weaker values (0.023 mm).
 - [ ] The brightness slider visibly changes the laser.
 
 ### D-08 🔨 P2: Know the scanner's temperature
@@ -521,17 +533,52 @@ As a user, I want to open my scan in SolidCraft with one click, so that I can tu
 
 ## Epic 11: Full-field HD and colour
 
-### H-01 🔒 P3: Start Full-field HD
-As a user, I want dense depth without laser lines.
-- [ ] The direct USB start-up sequence is worked out from `sdk.log` and confirmed.
+### H-01 🔨 P3: Start Full-field HD
+As a user, I want dense depth without laser lines, with and without the turntable.
+- [x] One frame arrives over USB without sending any setting (`scanner depth-frame`). On 2026-12-23 the first came after 14.4 seconds, then about two per second. All three had infrared images but **no depth**. The images show no light pattern, which is the likely reason.
+- [x] The direct USB start-up sequence gives depth every time, at 800x600 (`scanner depth-frame --small`). On 2026-12-23 all 9 small starts at exposure 1500 or more gave depth, about 8 frames per second, once the first frame was skipped. The sequence is in [SCAN_MODES.md](SCAN_MODES.md), section 5a. The user approved `0x483` (pause) and `0x481 1` (resume) that day. We did not test the small size without them, so we don't know whether they are needed.
+- [ ] The same at 1600x1200. Depth comes only for a short time after a fresh start of the video, which takes 14 seconds and happened after a change of size. In `h1-sync-full-6` it lasted 11 frames and then stopped by itself. The three fresh starts with the new commands gave depth (`h1-sync-full-2`, `-6` and `-8`); the five others gave almost none. Pause and resume don't cure this. Revo Scan triggers each shot at this size (`0x484 1`, not approved), which is probably the reason.
+- [ ] The first frame after the light goes on is left out. It has mixed settings and often no depth.
+- [ ] The light is seen to go off at the end. The usual off commands were sent; the user has not confirmed it for this mode.
+- [x] The brightness suits the object (`--brightness`, 1 to 10). These are the steps of "Exposure" in Revo Scan, which changes gain, `0xb07` and `0x488`, and leaves the real exposure at 3000. We pressed its buttons on 2026-12-23 and read each command in its log. Our start never sent the gain, so an old value stayed in the scanner. That is the likely reason why the white bust stayed mostly empty in our earlier tests; Revo Scan shows the same striped holes at step 10. Measured with our app at 800x600 (`h1-bright-*`), share of pixels with depth:
+
+  | Step | White bust | Black plate, front part |
+  |---|---|---|
+  | 1 | 92% | 0% |
+  | 2 | 94% | 0% |
+  | 4 | 95% | 4% |
+  | 7 | 92% | 25% |
+  | 10 | 60% | 38% |
+
+  Away from its edges, the bust is 99 to 100% filled at steps 1 to 4, and repeated frames differ by about 0.02 mm. The earlier tests with `--exposure` (`h1-small-exp-*`, `h1-still-*`) had an unknown gain, so they can't be compared.
+- [ ] If continuous frames are not good enough, single shots can be triggered. This needs new approved registers, so ask the user first.
+- [ ] Several shots are joined by markers, with the scanner or object moved between them.
+- [ ] The turntable turns a step, stops and waits for the shot, for one full turn.
+- [ ] Later: shots are joined without markers, by their shape and the turntable's angle (T-08). Decided on 2026-12-23: markers come first.
 - [ ] **Fallback:** load `3DCamera.dll` from the user's own Revo Scan installation, for this mode only.
 
-### H-02 🔒 P3: Decode the depth image
+What Revo Scan's log shows:
+- There are two kinds of HD, both with format `0x109`:
+  - **Continuous:** 800x600, about 7.8 frames per second, no trigger (9 sessions). This is probably the normal Full-field HD.
+  - **Single shots:** 1600x1200, with a trigger command (`0x484 1`) about once per second (13 sessions). Only two of these sessions (29 November and 1 December) are still covered by Revo Scan's app logs, and both used the turntable. On 1 December it took three shots per position, and colour video stopped meanwhile.
+- Continuous start, after the first frame: `0x707 200 600` → `0x483` → `0x904 0` → `0x702 800 600` → `0x481 1` → `0x488 0` → `0x483` → `0xa05 1` → `0x481 1` → `0xb07 14` → `0xb01 0` → `0xb05 0` → `0xb01 1` → `0x910 7000` → `0x911 3000` → `0xb07 14` → `0x707 200 400` → `0x705 5` → `0xa04 0` → `0xb04 1`. `0x702`, `0xa05`, `0x705` and `0xa04` go to `/dev/rk_preisp_1` and then `/dev/rk_preisp_2`. The gain `0x903 0x10` is set too. `0x702 800 600` is also sent in the 1600x1200 sessions, so it does not choose the image size. The video format opened at the start does that.
+- The first frame often takes 13 to 15 seconds after the video starts. In all but one of 22 starts, no register was set before it.
+
+### H-02 🔨 P3: Decode the depth image
 As a developer, I want depth in millimetres from format `0x109`. *Needs H-01.*
-- [ ] Depth scale 0.01 and the extra plane are confirmed.
+- [x] The layout is read from the SDK's code: depth, left and right infrared image, then the "original" left and right infrared images, which are the extra plane.
+- [x] The size and the places of the four infrared images are confirmed on real frames (`recordings/h1-frame-01`, 2026-12-23). `recordings/h1-frame-02` confirmed the depth part.
+- [x] The infrared images are already rectified: 21 markers lie on the same row in the left and right image (0.02 pixels apart on average). In 3D, with the scanner's own `Q` matrix, 20 of them lie on a flat plate within about 0.09 mm, measured with a rough one-off script. So markers can be used in this mode, but our marker code expects unrectified images. The "original" images are rectified too. They were darker without the light and are brighter with it.
+- [x] Depth scale 0.01 is confirmed. At 20 markers, 210 to 333 mm away, the depth map and our own distance from the two images typically differ by 0.14 mm (0.05%), more when farther away. Both use the same calibration, so this does not prove the size is right. One other marker was left out, 11.5 mm off, probably a wrong match.
+- [ ] Accuracy is compared with the laser modes on an object of known size. So far only the repeat noise is known, from 5 frames: about 0.01 mm on the white bust and 0.15 mm on the black plate, where 94% is filled.
+- [ ] We know whether the depth has real 1600x1200 detail. Revo Scan also sends `0x702 800 600`; Without that command, no 2x2 blocks are repeated, so it is not simply an enlarged image. Neighbouring pixels share noise, so the scanner smooths over a few pixels.
 
 ### H-03 ⬜ P3: Add colour
 As a user, I want colour from the RGB camera on my model.
+
+Revo Scan 6.4.5 offers colour only in its turntable mode (tried on 2026-12-23).
+- [ ] Every point gets a colour, saved in the PLY file.
+- [ ] The model gets an image texture. *Needs a mesh, M-03.*
 
 ## Epic 12: Release
 

@@ -9,13 +9,23 @@ use crate::{RawFrame, VideoFormat};
 
 pub const STEREO_WIDTH: usize = 1600;
 pub const STEREO_HEIGHT: usize = 1200;
-const IMAGE_BYTES: usize = STEREO_WIDTH * STEREO_HEIGHT;
-const HEADER_BYTES: usize = 100;
+pub(crate) const IMAGE_BYTES: usize = STEREO_WIDTH * STEREO_HEIGHT;
+pub(crate) const HEADER_BYTES: usize = 100;
 
 #[derive(Debug, Error, PartialEq, Eq)]
-#[error("a stereo frame should have {expected} bytes, but this one has {actual}", expected = 2 * IMAGE_BYTES)]
+#[error("a frame should have {expected} bytes, but this one has {actual}")]
 pub struct FrameSizeError {
+    pub expected: usize,
     pub actual: usize,
+}
+
+impl FrameSizeError {
+    pub(crate) fn check(data: &[u8], expected: usize) -> Result<&[u8], Self> {
+        let actual = data.len();
+        (actual == expected)
+            .then_some(data)
+            .ok_or(Self { expected, actual })
+    }
 }
 
 /// Borrows the two images and the header from a raw frame.
@@ -26,13 +36,7 @@ pub struct StereoFrame<'a> {
 
 impl<'a> StereoFrame<'a> {
     pub fn new(frame: &'a RawFrame) -> Result<Self, FrameSizeError> {
-        if frame.data.len() == 2 * IMAGE_BYTES {
-            Ok(Self { data: &frame.data })
-        } else {
-            Err(FrameSizeError {
-                actual: frame.data.len(),
-            })
-        }
+        FrameSizeError::check(&frame.data, 2 * IMAGE_BYTES).map(|data| Self { data })
     }
 
     /// The full-size format that carries stereo frames.
@@ -114,7 +118,10 @@ mod tests {
             let raw = raw(vec![0; size]);
             assert_eq!(
                 StereoFrame::new(&raw).unwrap_err(),
-                FrameSizeError { actual: size }
+                FrameSizeError {
+                    expected: 2 * IMAGE_BYTES,
+                    actual: size
+                }
             );
         }
     }

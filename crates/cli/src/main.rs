@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use calibration::StereoCalibration;
 use clap::{Parser, Subcommand};
-use device::{ConnectError, ReadableFile, Scanner, find_scanners};
+use device::{ConnectError, DepthSize, FullFieldBrightness, ReadableFile, Scanner, find_scanners};
 use recon::ProfileSettings;
 use scanning::{Lines, ScanSettings};
 use tracing_subscriber::EnvFilter;
@@ -14,6 +14,7 @@ use tracking::MarkerSettings;
 
 mod dots;
 mod frames;
+mod full_field;
 mod points;
 mod scan;
 mod temperature;
@@ -60,6 +61,25 @@ enum Command {
         every: u32,
         #[command(flatten)]
         camera: CameraArgs,
+    },
+    /// Save Full-field HD frames, where the scanner calculates the depth.
+    /// This turns the light on and changes scanner settings
+    DepthFrame {
+        /// New folder for the frames. Keep it out of Git
+        folder: PathBuf,
+        /// Number of frames to save
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=20))]
+        count: u32,
+        /// Use 800x600 instead of 1600x1200, as Revo Scan does for video
+        #[arg(long)]
+        small: bool,
+        /// Low for light objects, high for dark ones: 1 to 10, the same as
+        /// "Exposure" in Revo Scan
+        #[arg(long, default_value = "1", value_parser = parse_brightness)]
+        brightness: FullFieldBrightness,
+        /// Confirm that the laser may light up. Point it away from eyes first
+        #[arg(long)]
+        allow_laser: bool,
     },
     /// Measure how fast stereo frames arrive and whether any are lost
     Speed {
@@ -183,6 +203,11 @@ enum Command {
     },
 }
 
+fn parse_brightness(text: &str) -> Result<FullFieldBrightness, String> {
+    let step = text.parse().ok().and_then(FullFieldBrightness::new);
+    step.ok_or_else(|| "use a whole number from 1 to 10".into())
+}
+
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
@@ -198,6 +223,20 @@ fn main() -> Result<()> {
             every,
             camera,
         } => video::grab(&folder, count, every, &camera),
+        Command::DepthFrame {
+            folder,
+            count,
+            small,
+            brightness,
+            allow_laser,
+        } => {
+            let size = if small {
+                DepthSize::Small
+            } else {
+                DepthSize::Full
+            };
+            full_field::save_frames(&folder, count, size, brightness, allow_laser)
+        }
         Command::Speed { seconds, camera } => video::speed(seconds, &camera),
         Command::Record {
             folder,

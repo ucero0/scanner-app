@@ -376,6 +376,7 @@ dependencies = [
  "recording",
  "scanning",
  "serde_json",
+ "tempfile",
  "tracing-subscriber",
  "tracking",
  "turntable",

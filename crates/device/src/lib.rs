@@ -5,6 +5,7 @@
 //! ([`Setting`]). It must never accept free-form paths or shell text.
 
 mod conflict;
+mod depth_frame;
 mod laser;
 mod protocol;
 mod reader;
@@ -14,7 +15,8 @@ mod stereo_frame;
 mod temperature;
 mod video;
 
-pub use laser::{CommandError, LaserMode, LaserSetup, Surface};
+pub use depth_frame::{DepthFrame, DepthSize, InfraredImage};
+pub use laser::{CommandError, FullFieldBrightness, LaserMode, LaserSetup, Surface};
 pub use reader::ReadError;
 pub use scanner::{ConnectError, Scanner, ScannerInfo, find_scanners};
 pub use settings::{LaserPattern, RegisterWrite, Setting, SettingError};

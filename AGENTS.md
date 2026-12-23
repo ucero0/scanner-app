@@ -16,6 +16,7 @@ The `research/` folder is **not in Git**, because it holds decompiled code and t
 |---|---|
 | What to build, order, status, open questions | [docs/USER_STORIES.md](docs/USER_STORIES.md) |
 | Libraries, versions, project layout, technical rules | [docs/TECH_STACK.md](docs/TECH_STACK.md) |
+| Workflow, commands and data of each scan mode | [docs/SCAN_MODES.md](docs/SCAN_MODES.md) |
 | Optics, tracking and surface algorithms | [docs/ALGORITHMS.md](docs/ALGORITHMS.md) |
 | Everything known about the SDK and scanner | [research/RevoScan_SDK_Reference.md](research/RevoScan_SDK_Reference.md) (long: use the sections below) |
 | The turntable's Bluetooth protocol | [revoturntable](https://github.com/ucero0/revoturntable), `spec/protocol.yaml` |
@@ -102,6 +103,7 @@ Use the strongest check that is worth its cost:
 | Show the scanner's temperature (laser stays off) | `cargo run -p cli -- temperature` |
 | List video formats (laser stays off) | `cargo run -p cli -- formats` |
 | Measure, save images or record (**laser on**) | `cargo run --release -p cli -- speed`, `grab` or `record`, with `--allow-laser` |
+| Save Full-field HD frames with depth (**light on**, story H-01) | `cargo run --release -p cli -- depth-frame <new folder> --small --allow-laser` (without `--small`, 1600x1200 often has no depth) |
 | Make 3D points from a recording | `cargo run --release -p cli -- points <folder> --board <board images> --save scans/x.ply` |
 | Measure flatness on the board images | `cargo run --release -p cli -- board <folder>` |
 | Measure the calibration board's dot spacing | `cargo run --release -p cli -- dots <folder>` |

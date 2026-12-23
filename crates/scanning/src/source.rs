@@ -5,8 +5,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use device::{
-    LaserMode, LaserSetup, RawFrame, Scanner, StereoFrame, VideoCamera, VideoError, VideoStream,
-    video_formats,
+    DepthSize, FullFieldBrightness, LaserMode, LaserSetup, RawFrame, Scanner, StereoFrame,
+    VideoCamera, VideoError, VideoFormat, VideoStream, video_formats,
 };
 use recording::{FrameSource, RecordingError, SessionReader};
 
@@ -97,27 +97,52 @@ impl LaserCamera {
     /// **Turns the laser on**, even without a setup. A setup also changes
     /// the scanner's settings.
     pub fn start(setup: Option<LaserSetup>) -> Result<Self, ScanError> {
-        let_scanner_rest();
-        tracing::info!("opening the camera");
-        let format = video_formats(VideoCamera::Stereo)?
-            .into_iter()
-            .find(StereoFrame::is_format)
-            .ok_or(VideoError::UnsupportedFormat)?;
-        // Made first, so that the scanner also rests after a failed start.
-        let closed = Closed;
-        let mut camera = Self {
-            laser: None,
-            stream: VideoStream::start(VideoCamera::Stereo, &format)?,
-            _closed: closed,
-        };
+        let mut camera = Self::open(StereoFrame::is_format)?;
         camera.stream.next_frame(FIRST_FRAME_TIMEOUT)?;
         tracing::info!("the first frame arrived");
         if let Some(setup) = setup {
             camera.laser = Some(LaserMode::start(Scanner::connect()?, setup)?);
-            // Frames that arrived during set-up have mixed settings.
-            while camera.stream.next_frame(Duration::ZERO).is_ok() {}
+            camera.skip_waiting_frames();
         }
         Ok(camera)
+    }
+
+    /// Opens Full-field HD video without sending any setting (story H-01).
+    /// **The laser may light up**, as it does for stereo video. The first frame
+    /// is not awaited, because it often takes 13 to 15 seconds.
+    pub fn open_depth(size: DepthSize) -> Result<Self, ScanError> {
+        Self::open(|format| size.is_format(format))
+    }
+
+    /// **Turns the light on** for Full-field HD. Call it after the first frame.
+    pub fn light_full_field(&mut self, brightness: FullFieldBrightness) -> Result<(), ScanError> {
+        self.laser = Some(LaserMode::start_full_field(
+            Scanner::connect()?,
+            brightness,
+        )?);
+        self.skip_waiting_frames();
+        Ok(())
+    }
+
+    /// Frames that arrived during set-up have mixed settings.
+    fn skip_waiting_frames(&self) {
+        while self.stream.next_frame(Duration::ZERO).is_ok() {}
+    }
+
+    fn open(is_format: impl Fn(&VideoFormat) -> bool) -> Result<Self, ScanError> {
+        let_scanner_rest();
+        tracing::info!("opening the camera");
+        let format = video_formats(VideoCamera::Stereo)?
+            .into_iter()
+            .find(is_format)
+            .ok_or(VideoError::UnsupportedFormat)?;
+        // Made first, so that the scanner also rests after a failed start.
+        let closed = Closed;
+        Ok(Self {
+            laser: None,
+            stream: VideoStream::start(VideoCamera::Stereo, &format)?,
+            _closed: closed,
+        })
     }
 
     pub fn next_frame(&self, timeout: Duration) -> Result<RawFrame, VideoError> {

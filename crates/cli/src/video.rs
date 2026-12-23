@@ -33,14 +33,27 @@ pub struct CameraArgs {
 
 impl CameraArgs {
     fn check_laser_allowed(&self) -> Result<()> {
-        if !self.allow_laser {
-            bail!(
-                "opening the camera turns on the laser. Point the scanner away from \
-                 people, then add --allow-laser"
-            );
-        }
-        Ok(())
+        check_laser_allowed(self.allow_laser)
     }
+}
+
+pub fn check_laser_allowed(is_allowed: bool) -> Result<()> {
+    if !is_allowed {
+        bail!(
+            "opening the camera turns on the laser. Point the scanner away from \
+             people, then add --allow-laser"
+        );
+    }
+    Ok(())
+}
+
+/// Becomes true on Ctrl+C. Without this, Ctrl+C would end the program with the
+/// laser still on.
+pub fn watch_for_interrupt() -> Result<Arc<AtomicBool>> {
+    let interrupted = Arc::new(AtomicBool::new(false));
+    let flag = interrupted.clone();
+    ctrlc::set_handler(move || flag.store(true, Ordering::Relaxed))?;
+    Ok(interrupted)
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -86,10 +99,7 @@ struct Live {
 impl Live {
     fn start(args: &CameraArgs) -> Result<Self> {
         args.check_laser_allowed()?;
-        // Without this, Ctrl+C would end the program with the laser still on.
-        let interrupted = Arc::new(AtomicBool::new(false));
-        let flag = interrupted.clone();
-        ctrlc::set_handler(move || flag.store(true, Ordering::Relaxed))?;
+        let interrupted = watch_for_interrupt()?;
 
         let setup = |pattern: Pattern| LaserSetup::new(pattern.into(), args.object.into());
         let camera = LaserCamera::start(args.pattern.map(setup))?;
