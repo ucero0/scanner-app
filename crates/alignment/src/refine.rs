@@ -10,11 +10,11 @@ use crate::Alignment;
 use crate::surface::{Spot, Surface};
 
 /// How many spots each detail level uses.
-const SAMPLES: [usize; 3] = [2_000, 6_000, 20_000];
-const MAX_STEPS: usize = 40;
+pub(crate) const SAMPLES: [usize; 3] = [2_000, 6_000, 20_000];
+pub(crate) const MAX_STEPS: usize = 40;
 /// Each detail level is finished when a step moves the surface less than this,
 /// in millimetres.
-const STILL: [f64; 3] = [0.03, 0.005, 1e-4];
+pub(crate) const STILL: [f64; 3] = [0.03, 0.005, 1e-4];
 /// Pairs further apart than this many typical distances count less and less,
 /// up to not at all.
 const TOLERANCE: f64 = 5.0;
@@ -47,9 +47,17 @@ impl Pair {
         }
     }
 
+    pub fn moved(&self, motion: &Isometry3<f64>) -> Self {
+        Self {
+            spot: self.spot.moved(motion),
+            normal: motion * self.normal,
+            distance: self.distance,
+        }
+    }
+
     /// How the distance changes with a turn around `center`, scaled so that 1
     /// moves the surface by about 1 mm, and with a shift.
-    fn slope(&self, center: &nalgebra::Point3<f64>, radius: f64) -> Vector6<f64> {
+    pub fn slope(&self, center: &nalgebra::Point3<f64>, radius: f64) -> Vector6<f64> {
         let turn = (self.spot.position - center).cross(&self.normal) / radius;
         Vector6::new(
             turn.x,
@@ -69,15 +77,9 @@ pub(crate) fn step(
     center: &nalgebra::Point3<f64>,
     radius: f64,
 ) -> Option<(Isometry3<f64>, f64)> {
-    let limit = TOLERANCE * typical(pairs)?;
     let mut matrix = Matrix6::zeros();
     let mut side = Vector6::zeros();
-    for pair in pairs {
-        let share = pair.distance / limit;
-        if share.abs() >= 1.0 {
-            continue;
-        }
-        let weight = (1.0 - share * share).powi(2);
+    for (pair, weight) in pairs.iter().zip(weights(pairs)) {
         let slope = pair.slope(center, radius);
         matrix += slope * slope.transpose() * weight;
         side += slope * (pair.distance * weight);
@@ -85,12 +87,29 @@ pub(crate) fn step(
     // Keeps still what the shape does not decide.
     matrix += Matrix6::identity() * (1e-6 * pairs.len() as f64);
     let change = matrix.cholesky()?.solve(&side);
+    Some((movement(&change, center, radius), change.norm()))
+}
+
+/// The movement that belongs to a solution for [`Pair::slope`].
+pub(crate) fn movement(
+    change: &Vector6<f64>,
+    center: &nalgebra::Point3<f64>,
+    radius: f64,
+) -> Isometry3<f64> {
     let turn = Vector3::new(change[0], change[1], change[2]) / radius;
     let shift = Vector3::new(change[3], change[4], change[5]);
-    let motion = Translation3::from(center.coords + shift)
+    Translation3::from(center.coords + shift)
         * UnitQuaternion::from_scaled_axis(turn)
-        * Translation3::from(-center.coords);
-    Some((motion, change.norm()))
+        * Translation3::from(-center.coords)
+}
+
+/// How much each pair counts, from 0 to 1.
+pub(crate) fn weights(pairs: &[Pair]) -> impl Iterator<Item = f64> {
+    let limit = TOLERANCE * typical(pairs).unwrap_or(MIN_TYPICAL);
+    pairs.iter().map(move |pair| {
+        let share = (pair.distance / limit).abs().min(1.0);
+        (1.0 - share * share).powi(2)
+    })
 }
 
 /// The middle distance of all pairs. `None` without pairs.
@@ -183,7 +202,12 @@ fn slide(
     motion
 }
 
-fn pairs(spots: &[Spot], fixed: &Surface, motion: &Isometry3<f64>, level: usize) -> Vec<Pair> {
+pub(crate) fn pairs(
+    spots: &[Spot],
+    fixed: &Surface,
+    motion: &Isometry3<f64>,
+    level: usize,
+) -> Vec<Pair> {
     let pair = |spot: &Spot| {
         let spot = spot.moved(motion);
         let other = fixed.levels[level].nearest.find(&spot)?;

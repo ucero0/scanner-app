@@ -29,7 +29,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | ⬜ |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | H-01 to H-03 in progress |
 | [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
-| [13. Several positions](#epic-13-several-positions) | A-01 to A-09 | A-04 done, A-01 to A-03 and A-05 in progress |
+| [13. Several positions](#epic-13-several-positions) | A-01 to A-09 | A-01, A-02 and A-04 to A-06 done, A-03 in progress |
 
 ## Milestones
 
@@ -620,13 +620,13 @@ Often the piece must be moved to scan all of it. A project is then a tree: the p
 
 The speeds below are goals for a turntable object of about 300,000 points per scan.
 
-### A-01 🔨 P2: Fit two scans exactly
+### A-01 ✅ P2: Fit two scans exactly
 As a user, I want two roughly aligned scans to fit exactly.
 - [x] A bust scan that is moved on purpose returns to within 0.02 mm. Two real turns, one moved to 20 random places: at most 0.004 mm from the result without moving it. With 12 mm cut off opposite ends: 0.009 mm, with 20 mm: 0.012 mm (2026-12-23). That shows how repeatable it is, not whether the scans themselves are true.
 - [x] It takes less than 1 second: 0.5 to 0.7 s for 200,000 to 290,000 points each, including A-02 and A-03.
 - [x] It works with a really moved object, A-05.
 
-### A-02 🔨 P2: Find the rough position by shape
+### A-02 ✅ P2: Find the rough position by shape
 As a user, I want a scan of a moved object to find its place by itself.
 - [x] It works from any starting rotation: 60 of 60 random starts with the bust, and 12 of 12 with an invented shape.
 - [x] It never accepts a wrong place in our tests: bust on profile is refused.
@@ -646,16 +646,17 @@ As a user, I want to add, remove and list the scans of a part.
 - [x] Scans of the same position are placed by the markers on the plate, which also works for the aluminium profile. A scan of a moved part is placed by its shape.
 - [x] A scan is refused when the part was moved on the plate but the same position is named. The limit is 0.1 mm of difference between markers and shape. *Tested on 2026-12-23 with two pairs that stood still (0.05 mm) and one bust nudged by about 1 degree (0.20 mm).*
 
-### A-05 🔨 P2: Test with a moved object
+### A-05 ✅ P2: Test with a moved object
 As a user, I want one complete bust from a standing and a lying scan, including under the chin.
 - [x] The bust was laid down by hand, about 85 degrees, and scanned with one laser turn (2026-12-23, `a5-bust-lying-laser`). It found its place in 0.4 s. Against the standing laser scan it shares 85% of the surface, typically 0.017 mm apart; against the standing HD scan 84% and 0.027 mm.
 - [x] The chin, neck, eyes and the underside of the base are filled.
 - [x] Three scans agree with each other: going from lying to HD directly or over the standing laser scan gives the same place within typically 0.033 mm, at most 0.066 mm.
 - [x] Small holes behind the shoulders and in the back of the base are filled by a third position, lying on its face (2026-12-23, `a6-bust-face-laser`). It was placed by its shape in 0.8 s, 0.017 mm from the other scans.
 
-### A-06 ⬜ P2: Balance all positions
+### A-06 ✅ P2: Balance all positions
 As a user, I want small errors not to add up along the tree. *Needs A-04.*
-- [ ] With three or more positions, the last one fits as well as the first.
+- [x] With three or more positions, the last one fits as well as the first. *Every added scan adjusts all positions together; the first stays. Tested with five made-up views around an object, where errors that had added up went away. On the real bust with four positions (2026-12-23), all pairs fit within 0.004 mm as well as when aligned alone, and the worst place went from 0.048 to 0.038 mm off.*
+- [x] It stays fast: adding the fourth scan takes 1.2 s in total, of which the adjusting takes about 0.45 s.
 
 ### A-07 ⬜ P2: One clean cloud
 As a user, I want one cloud with even spacing, less noise and sharp edges. *Includes M-01 and M-02.*

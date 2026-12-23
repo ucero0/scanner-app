@@ -1,5 +1,6 @@
 //! Fits scans of a moved object together by their shape (stories A-01 to A-03).
 
+mod balance;
 mod nearest;
 mod refine;
 mod rough;
@@ -10,6 +11,7 @@ mod test_shapes;
 use nalgebra::Isometry3;
 use thiserror::Error;
 
+pub use balance::balance;
 pub use surface::Surface;
 
 use refine::Fit;

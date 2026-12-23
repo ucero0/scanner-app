@@ -140,6 +140,30 @@ fn a_moved_part_is_not_added_to_the_same_position() {
 }
 
 #[test]
+fn a_new_position_corrects_the_ones_before() {
+    let desk = Desk::new();
+    let mut project = Project::new(&desk.project());
+    let places = [
+        Isometry3::identity(),
+        motion([1.5, 0.3, 0.0], [5.0, 8.0, 30.0]),
+        motion([-0.9, 0.0, 0.7], [-4.0, 2.0, 25.0]),
+    ];
+    let names = ["one", "two", "three"];
+    for (name, at) in names.iter().zip(places).take(2) {
+        let scan = desk.scan(name, at, Isometry3::identity());
+        project.add(&scan, name, name).unwrap();
+    }
+    // As if the second one had been placed badly.
+    let nudge = motion([0.002, 0.0, 0.0], [0.05, 0.05, 0.0]);
+    project.tree.positions[1].to_part.0 = nudge * project.tree.positions[1].to_part.0;
+    let scan = desk.scan("three", places[2], Isometry3::identity());
+    project.add(&scan, "three", "three").unwrap();
+    for (position, at) in project.positions().iter().zip(places) {
+        assert!(error(&position.to_part.0, &at) < 0.02, "{position:?}");
+    }
+}
+
+#[test]
 fn removing_keeps_the_file_and_the_other_places() {
     let desk = Desk::new();
     let rest = Isometry3::identity();

@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use alignment::{AlignError, Alignment, Surface, align, drift, measure};
+use alignment::{AlignError, Alignment, Surface, align, balance, drift, measure};
 use fusion::{Cloud, ColoredPoint, PlyError, read_ply, write_colored_ply};
 use nalgebra::{Isometry3, Point3, Vector3};
 use rayon::prelude::*;
@@ -109,7 +109,8 @@ impl Project {
         &self.tree.positions
     }
 
-    /// Places a scan and copies it into the project. A `position` that exists
+    /// Places a scan, copies it into the project and adjusts all positions
+    /// together. A `position` that exists
     /// already means that the part was not moved on the plate since then. After
     /// an error the project is as before.
     pub fn add(&mut self, file: &Path, name: &str, position: &str) -> Result<Placed, ProjectError> {
@@ -145,6 +146,7 @@ impl Project {
         let copy = self.scan_path(&scan);
         make_folder(&self.folder.join(SCAN_FOLDER))?;
         fs::copy(file, &copy).map_err(|source| ProjectError::File { path: copy, source })?;
+        self.balance(&mut tree)?;
         self.save(tree)?;
         Ok(placed)
     }
@@ -254,6 +256,30 @@ impl Project {
         );
         let found = align(&moved?, &fixed?)?;
         Ok((found.motion, Placed::ByShape(found)))
+    }
+
+    /// Spreads the small errors over all positions. The first one stays.
+    fn balance(&self, tree: &mut Tree) -> Result<(), ProjectError> {
+        // The second one was just fitted to the first.
+        if tree.positions.len() < 3 {
+            return Ok(());
+        }
+        let surfaces = tree.positions.par_iter().map(|position| {
+            let clouds = position.scans.iter().map(|scan| {
+                let cloud = read(&self.scan_path(scan))?;
+                Ok((cloud, scan.to_position.0))
+            });
+            let clouds: Vec<_> = clouds.collect::<Result<_, ProjectError>>()?;
+            Ok(surface(
+                clouds.iter().map(|(cloud, motion)| (cloud, *motion)),
+            )?)
+        });
+        let surfaces: Vec<_> = surfaces.collect::<Result<_, ProjectError>>()?;
+        let motions: Vec<_> = tree.positions.iter().map(|p| p.to_part.0).collect();
+        for (position, motion) in tree.positions.iter_mut().zip(balance(&surfaces, &motions)) {
+            position.to_part = Motion(motion);
+        }
+        Ok(())
     }
 
     fn scan_path(&self, scan: &Scan) -> PathBuf {
