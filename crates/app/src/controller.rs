@@ -9,6 +9,7 @@ use anyhow::{Context, Result};
 use device::{LaserPattern, LaserSetup, Surface};
 use eframe::egui;
 use fusion::CloudPoint;
+use nalgebra::Point3;
 use scanning::{CameraImages, DistanceRange};
 
 use crate::buttons::{Button, Dial};
@@ -51,6 +52,7 @@ impl Question {
 
 struct Unsaved {
     points: Arc<Vec<CloudPoint>>,
+    markers: Vec<Point3<f32>>,
     name: String,
     /// A recording can be played again, but this scan can't be repeated.
     is_unique: bool,
@@ -292,7 +294,7 @@ impl Controller {
         let unsaved = self.unsaved.as_ref().context("there is nothing to save")?;
         std::fs::create_dir_all(folder)?;
         let path = free_name(folder, &unsaved.name);
-        fusion::write_ply(&path, &unsaved.points)?;
+        fusion::write_ply(&path, &unsaved.points, &unsaved.markers)?;
         self.unsaved = None;
         self.forget_question();
         self.notice = Some(format!("Saved {}", path.display()));
@@ -340,7 +342,10 @@ impl Controller {
                 return Some(message);
             }
             Message::Complete {
-                points, problem, ..
+                points,
+                markers,
+                problem,
+                ..
             } => {
                 // A question about closing the window is still open.
                 let question = self.asked.map(|q| q.text().to_owned());
@@ -348,6 +353,7 @@ impl Controller {
                 if let Some(source) = self.source.as_ref().filter(|_| !points.is_empty()) {
                     self.unsaved = Some(Unsaved {
                         points: points.clone(),
+                        markers: markers.clone(),
                         name: name(source),
                         is_unique: *source == Source::Scanner,
                     });
@@ -478,6 +484,7 @@ mod tests {
         };
         Some(Unsaved {
             points: Arc::new(vec![point]),
+            markers: vec![Point3::origin()],
             name: "scan".to_owned(),
             is_unique,
         })
@@ -650,7 +657,9 @@ mod tests {
         read_until(&mut controller, |c, _| c.phase() == Phase::Ready);
         assert!(controller.can_save() && !controller.is_laser_on());
         let folder = tempfile::tempdir().unwrap();
-        let points = fusion::read_ply(&controller.save(folder.path()).unwrap()).unwrap();
+        let points = fusion::read_ply(&controller.save(folder.path()).unwrap())
+            .unwrap()
+            .points;
         let places: Vec<Point3<f64>> = points.iter().map(|p| p.position.cast()).collect();
         // The cloud can be turned any way on the plate, so its ends show how
         // the line runs. A wrong place after a move would widen it.
@@ -758,7 +767,7 @@ mod tests {
             controller.unsaved = unsaved(true);
             let path = controller.save(folder.path()).unwrap();
             assert_eq!(path, folder.path().join(name));
-            assert_eq!(fusion::read_ply(&path).unwrap().len(), 1);
+            assert_eq!(fusion::read_ply(&path).unwrap().points.len(), 1);
             assert!(!controller.can_save() && controller.may_close());
         }
     }

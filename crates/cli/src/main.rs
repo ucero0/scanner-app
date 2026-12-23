@@ -17,6 +17,7 @@ mod dots;
 mod frames;
 mod full_field;
 mod points;
+mod project;
 mod scan;
 mod shots;
 mod temperature;
@@ -25,6 +26,7 @@ mod turn_scan;
 mod turntable_control;
 mod video;
 
+use crate::project::ProjectAction;
 use turn_scan::TurnScanArgs;
 use turntable_control::TurntableAction;
 use video::CameraArgs;
@@ -218,6 +220,11 @@ enum Command {
         #[arg(long, value_name = "FILE")]
         save: Option<PathBuf>,
     },
+    /// Keep the scans of one part together, each in its place. Needs no scanner
+    Project {
+        #[command(subcommand)]
+        action: ProjectAction,
+    },
     /// Follow the movement of a turntable or the scanner in a recording
     Track {
         folder: PathBuf,
@@ -367,6 +374,7 @@ fn main() -> Result<()> {
             )
         }
         Command::Align { fixed, moved, save } => align::align(&fixed, &moved, save.as_deref()),
+        Command::Project { action } => project::perform(action),
         Command::Track {
             folder,
             diameter,

@@ -140,19 +140,24 @@ impl Fit {
     pub fn finish(&self, moved: &Surface, fixed: &Surface) -> Alignment {
         let finest = SAMPLES.len() - 1;
         let motion = slide(moved, fixed, self.motion, finest, SAMPLES[finest]);
-        let pairs = pairs(&some(&moved.spots, SAMPLES[finest]), fixed, &motion, finest);
-        let pairs: Vec<_> = pairs
-            .into_iter()
-            .filter(|p| p.distance.abs() < SHARED)
-            .collect();
-        let back = motion.inverse();
-        let shares = [shared(moved, fixed, &motion), shared(fixed, moved, &back)];
-        Alignment {
-            motion,
-            overlap: f64::midpoint(shares[0], shares[1]),
-            error: typical(&pairs).unwrap_or(f64::INFINITY),
-            support: support(&pairs, &(motion * moved.center), moved.radius),
-        }
+        measure(moved, fixed, motion)
+    }
+}
+
+pub(crate) fn measure(moved: &Surface, fixed: &Surface, motion: Isometry3<f64>) -> Alignment {
+    let finest = SAMPLES.len() - 1;
+    let pairs = pairs(&some(&moved.spots, SAMPLES[finest]), fixed, &motion, finest);
+    let pairs: Vec<_> = pairs
+        .into_iter()
+        .filter(|p| p.distance.abs() < SHARED)
+        .collect();
+    let back = motion.inverse();
+    let shares = [shared(moved, fixed, &motion), shared(fixed, moved, &back)];
+    Alignment {
+        motion,
+        overlap: f64::midpoint(shares[0], shares[1]),
+        error: typical(&pairs).unwrap_or(f64::INFINITY),
+        support: support(&pairs, &(motion * moved.center), moved.radius),
     }
 }
 

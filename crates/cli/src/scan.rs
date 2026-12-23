@@ -69,9 +69,10 @@ pub fn build_cloud(
     if object.is_empty() {
         bail!("nothing on the plate; use --keep-all to save every point");
     }
+    let saved_markers: Vec<_> = finished.markers.iter().map(|m| m.cast()).collect();
     let Some((calibration, stops)) = photos else {
         println!("Saving {} points", object.len());
-        return save_cloud(save, &object);
+        return save_cloud(save, &object, &saved_markers);
     };
     let markers = &finished.markers;
     let colored = color_with_photos(&object, markers, &stops, &calibration, &settings.markers)?;
@@ -86,7 +87,7 @@ pub fn build_cloud(
         colored.strays, colored.unseen
     );
     println!("Saving {} coloured points", colored.points.len());
-    write_colored_ply(save, &colored.points)
+    write_colored_ply(save, &colored.points, &saved_markers)
         .with_context(|| format!("could not write {}", save.display()))?;
     println!("Saved {}", save.display());
     Ok(())

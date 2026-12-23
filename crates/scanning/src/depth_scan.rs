@@ -93,7 +93,8 @@ pub struct Stop {
 pub struct JoinedShots {
     pub points: Vec<ColoredPoint>,
     pub placement: Placement,
-    pub markers: usize,
+    /// Every marker found, moved to the plate.
+    pub markers: Vec<Point3<f64>>,
 }
 
 /// Finds the markers of every stop and their common map.
@@ -146,7 +147,11 @@ pub fn join_shots(
     }
     Ok(JoinedShots {
         points: blender.finish(),
-        markers: scan.markers().len(),
+        markers: scan
+            .markers()
+            .iter()
+            .map(|m| placement.plate.from_map * m)
+            .collect(),
         placement,
     })
 }

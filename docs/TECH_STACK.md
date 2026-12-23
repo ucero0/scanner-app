@@ -99,6 +99,7 @@ scanner-app/
 │  ├─ tracking/     scanner position, marker map, refinement
 │  ├─ scanning/     frames to one cloud, afterwards or live
 │  ├─ alignment/    fits scans of a moved object together
+│  ├─ project/      the scans of one part, as a tree on disk
 │  ├─ fusion/       merging, mesh, export
 │  ├─ cli/          test and diagnostic commands
 │  └─ app/          windows and 3D view

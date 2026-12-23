@@ -91,7 +91,7 @@ pub fn join(folder: &Path, above: f64) -> Result<()> {
         "Placed {} of {} stops with {} markers",
         joined.placement.tracked(),
         stops.len(),
-        joined.markers
+        joined.markers.len()
     );
     for (stop, error) in (1..).zip(&joined.placement.marker_errors) {
         match error {
@@ -100,7 +100,8 @@ pub fn join(folder: &Path, above: f64) -> Result<()> {
         }
     }
     let path = folder.join(RESULT);
-    write_colored_ply(&path, &joined.points)
+    let markers: Vec<_> = joined.markers.iter().map(|m| m.cast()).collect();
+    write_colored_ply(&path, &joined.points, &markers)
         .with_context(|| format!("could not write {}", path.display()))?;
     println!(
         "Saved {} coloured points to {} in {:.1} s",

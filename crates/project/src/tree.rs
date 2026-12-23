@@ -1,0 +1,108 @@
+//! The tree of a part, as it is saved: the part, its positions, and the scans
+//! of each position (story A-04).
+
+use nalgebra::{Isometry3, Quaternion, Translation3, UnitQuaternion};
+use serde::{Deserialize, Serialize};
+
+pub const VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tree {
+    pub version: u32,
+    /// Counts up and never goes back, so that no file name is used twice.
+    pub next_file: u32,
+    #[serde(default, rename = "position")]
+    pub positions: Vec<Position>,
+}
+
+/// One way in which the part stood on the plate.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Position {
+    pub name: String,
+    /// Moves points of this position to the part.
+    pub to_part: Motion,
+    #[serde(rename = "scan")]
+    pub scans: Vec<Scan>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Scan {
+    pub name: String,
+    /// In the project's folder for scans.
+    pub file: String,
+    /// Moves the points in the file to its position.
+    pub to_position: Motion,
+}
+
+/// A turn and a shift, in a form that reads back exactly.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "SavedMotion", into = "SavedMotion")]
+pub struct Motion(pub Isometry3<f64>);
+
+#[derive(Serialize, Deserialize)]
+struct SavedMotion {
+    /// A quaternion: x, y, z and w.
+    turn: [f64; 4],
+    /// In millimetres.
+    shift: [f64; 3],
+}
+
+impl From<Motion> for SavedMotion {
+    fn from(Motion(motion): Motion) -> Self {
+        Self {
+            turn: motion.rotation.coords.into(),
+            shift: motion.translation.vector.into(),
+        }
+    }
+}
+
+impl TryFrom<SavedMotion> for Motion {
+    type Error = &'static str;
+
+    fn try_from(saved: SavedMotion) -> Result<Self, Self::Error> {
+        let turn = Quaternion::from_vector(saved.turn.into());
+        let is_turn = (turn.norm() - 1.0).abs() < 1e-6;
+        if !is_turn || !saved.shift.iter().all(|v| v.is_finite()) {
+            return Err("a movement is damaged");
+        }
+        Ok(Self(Isometry3::from_parts(
+            Translation3::from(saved.shift),
+            UnitQuaternion::new_unchecked(turn),
+        )))
+    }
+}
+
+impl Default for Tree {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            next_file: 1,
+            positions: Vec::new(),
+        }
+    }
+}
+
+impl Tree {
+    /// Every scan with the movement that brings its points to the part.
+    pub fn scans(&self) -> impl Iterator<Item = (&Scan, Isometry3<f64>)> {
+        self.positions.iter().flat_map(|position| {
+            let to_part = position.to_part.0;
+            let scans = position.scans.iter();
+            scans.map(move |scan| (scan, to_part * scan.to_position.0))
+        })
+    }
+
+    /// Takes a scan out, and its position too when nothing else is in it. The
+    /// others keep their places.
+    pub fn remove(&mut self, name: &str) -> Option<Scan> {
+        let (place, index) = self.positions.iter().enumerate().find_map(|(place, p)| {
+            let index = p.scans.iter().position(|scan| scan.name == name)?;
+            Some((place, index))
+        })?;
+        let scan = self.positions[place].scans.remove(index);
+        if self.positions[place].scans.is_empty() {
+            self.positions.remove(place);
+        }
+        Some(scan)
+    }
+}

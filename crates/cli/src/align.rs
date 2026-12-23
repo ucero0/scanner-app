@@ -32,7 +32,8 @@ pub fn align(fixed: &Path, moved: &Path, save: Option<&Path>) -> Result<()> {
 }
 
 fn read(path: &Path) -> Result<Vec<CloudPoint>> {
-    read_ply(path).with_context(|| format!("could not read {}", path.display()))
+    let cloud = read_ply(path).with_context(|| format!("could not read {}", path.display()))?;
+    Ok(cloud.points)
 }
 
 fn surface(points: &[CloudPoint]) -> Result<Surface, AlignError> {
@@ -55,7 +56,7 @@ fn places(result: &Result<Alignment, AlignError>) -> &[Alignment] {
     }
 }
 
-fn describe(place: &Alignment) {
+pub fn describe(place: &Alignment) {
     println!(
         "Turned by {:.2} degrees; shared surface {:.0}%, typically {:.3} mm apart; \
          held in place by {:.1}% of it",
@@ -83,7 +84,7 @@ fn save_both(
         color: MOVED_COLOR,
         to_scanner: motion * p.to_scanner,
     });
-    write_colored_ply(path, &fixed.chain(moved).collect::<Vec<_>>())
+    write_colored_ply(path, &fixed.chain(moved).collect::<Vec<_>>(), &[])
         .with_context(|| format!("could not write {}", path.display()))?;
     println!("Saved {}", path.display());
     Ok(())

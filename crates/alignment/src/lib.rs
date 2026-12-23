@@ -87,6 +87,25 @@ pub fn refine(
     check(Fit::new(moved, fixed, start).finish(moved, fixed))
 }
 
+/// How well `moved` fits after this movement, without moving it any further.
+pub fn measure(moved: &Surface, fixed: &Surface, motion: &Isometry3<f64>) -> Alignment {
+    refine::measure(moved, fixed, *motion)
+}
+
+/// How far the shape would move `moved` away from this movement, across the
+/// surface and in millimetres. A tenth of the surface moves further. Movements along the surface don't count, because
+/// on a shape that can slide only noise decides them.
+pub fn drift(moved: &Surface, fixed: &Surface, motion: &Isometry3<f64>) -> f64 {
+    let fitted = Fit::new(moved, fixed, motion).finish(moved, fixed).motion;
+    let across = moved.spots.iter().map(|spot| {
+        let (from, to) = (spot.moved(motion), spot.moved(&fitted));
+        (to.position - from.position).dot(&from.normal).abs()
+    });
+    let mut across: Vec<_> = across.collect();
+    across.sort_by(f64::total_cmp);
+    across[across.len() * 9 / 10]
+}
+
 fn check(alignment: Alignment) -> Result<Alignment, AlignError> {
     if alignment.overlap < MIN_OVERLAP {
         Err(AlignError::TooLittleShared(Box::new(alignment)))
@@ -165,6 +184,21 @@ mod tests {
                 "{i}: {found:?}"
             );
         }
+    }
+
+    #[test]
+    fn only_a_movement_that_changes_the_surface_is_drift() {
+        let turn = motion(Vector3::z() * 0.05, Vector3::zeros());
+        let shift = motion(Vector3::zeros(), Vector3::x() * 0.4);
+        let drift_of = |points: &Points, by: &Isometry3<f64>| {
+            let [one, two] = halves(points);
+            drift(&surface(&one), &surface(&two), by)
+        };
+        assert!(drift_of(&lump(), &Isometry3::identity()) < 0.02);
+        assert!(drift_of(&lump(), &turn) > 0.2);
+        // Turning a vase around its axis changes nothing, but shifting it does.
+        assert!(drift_of(&vase(), &turn) < 0.05);
+        assert!(drift_of(&vase(), &shift) > 0.2);
     }
 
     #[test]

@@ -78,7 +78,7 @@ fn save_colored(
 
     let colored = calibration.color_shot(raw, photo)?;
     let path = folder.join("colored.ply");
-    write_colored_ply(&path, &colored.points)
+    write_colored_ply(&path, &colored.points, &[])
         .with_context(|| format!("could not write {}", path.display()))?;
     println!(
         "Saved {} coloured points to {}; the photo does not show {} others",

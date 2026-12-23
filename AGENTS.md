@@ -114,6 +114,7 @@ Use the strongest check that is worth its cost:
 | Join a turntable recording into one cloud | `cargo run --release -p cli -- scan <folder> --board <board images> --save scans/x.ply` |
 | Colour a laser turn with the photos of a turn-scan (the object must not move on the plate in between) | `cargo run --release -p cli -- scan <laser recording> --photos <turn-scan folder> --save scans/x.ply` |
 | Fit a scan of a moved object to another one by its shape | `cargo run --release -p cli -- align <fixed.ply> <moved.ply> --save scans/both.ply` |
+| Keep the scans of one part together (each new scan is aligned, `combined.ply` has all) | `cargo run --release -p cli -- project add <project folder> <scan.ply> --position standing`, or `project list` and `project remove <project folder> <name>` |
 | Show the turntable's version and position (nothing moves) | `cargo run -p cli -- turntable info` |
 | Move the turntable (**it moves**) | `cargo run -p cli -- turntable`, with `turn <degrees>`, `back`, `tilt <degrees>`, `level` or `stop` |
 | Open the window with the 3D view | `cargo run --release -p app`, optionally with a PLY file or a recording to play. **Laser on** if "Scanner" is chosen and started |

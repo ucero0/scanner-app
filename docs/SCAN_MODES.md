@@ -544,7 +544,7 @@ Commands for firmware, recovery, network, region code and writing files are forb
 | Question | How to find out |
 |---|---|
 | Are Revo Scan's values for shiny metal better than ours? | Compare both on a shiny object |
-| Why does the scanner sometimes send no video and then leave USB for a while? Seen twice on 2026-12-23: about 4 minutes after closing Revo Scan, and when laser video was opened right after a full HD turn. It came back by itself both times | Open laser video after HD again, once directly and once after a pause |
+| Why does the scanner stop sending video? Seen three times on 2026-12-23: once about 4 minutes after closing Revo Scan, and both times when laser video was opened right after a full HD turn. The first two times it left USB and came back by itself. The third time it stayed on USB for 5 minutes, but still sent no video and no longer answered commands | The app already continues the paused depth video after HD (`0x481 1`), so that alone isn't the cause. Compare with what Revo Scan sends between HD and laser |
 | Can the table turn slowly during HD? | Compare a slow turn with a still table |
 | What do `0x488`, `0x48d` and `0xb07` really do? | Change one at a time and compare the images |
 | Does the HD light go off at the end? | Look at the scanner after a test |

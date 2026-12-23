@@ -122,11 +122,12 @@ fn save_points(path: Option<&Path>, points: &[Point3<f64>]) -> Result<()> {
             to_scanner: Vector3::zeros(),
         })
         .collect();
-    save_cloud(path, &points)
+    save_cloud(path, &points, &[])
 }
 
-pub fn save_cloud(path: &Path, points: &[CloudPoint]) -> Result<()> {
-    write_ply(path, points).with_context(|| format!("could not write {}", path.display()))?;
+pub fn save_cloud(path: &Path, points: &[CloudPoint], markers: &[Point3<f32>]) -> Result<()> {
+    write_ply(path, points, markers)
+        .with_context(|| format!("could not write {}", path.display()))?;
     println!("Saved {}", path.display());
     Ok(())
 }
