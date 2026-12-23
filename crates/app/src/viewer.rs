@@ -168,7 +168,7 @@ impl Viewer {
 
     fn choose(&mut self, source: Source) {
         if self.controller.choose(source) {
-            self.clear();
+            self.make_room();
         }
     }
 
@@ -179,17 +179,35 @@ impl Viewer {
     }
 
     fn show_new_scan(&mut self) {
-        // Whoever starts a scan wants to see it, not the part.
-        self.shows_part = false;
-        self.clear();
+        self.make_room();
         self.turntable.scan_started(self.controller.source());
+    }
+
+    /// Whoever wants a new scan wants to see it, and not the part or what
+    /// became of the scan before.
+    fn make_room(&mut self) {
+        self.shows_part = false;
+        self.part.forget_notice();
+        if self.card == Some(Card::AddScan) {
+            self.card = None;
+        }
+        self.clear();
     }
 
     fn save(&mut self) {
         match self.controller.save(&library::home(Kind::Scan)) {
+            Ok(path) if self.part.add_saved(path.clone()) => {
+                self.refresh();
+                // It is in the part now, and the view is free for the next one.
+                self.clear();
+                self.shows_part = true;
+            }
             Ok(path) => {
                 self.refresh();
-                self.part.suggest(path.clone());
+                let place = path.display();
+                self.controller.warn(format!(
+                    "Saved {place}, but the part is busy. Add it later with Add Scan."
+                ));
                 self.path = Some(path);
             }
             Err(error) => self.controller.warn(format!("Could not save: {error:#}")),
@@ -266,7 +284,7 @@ impl Viewer {
 
     fn run(&mut self, command: Command, context: &egui::Context) {
         match command {
-            Command::ChooseScanner => self.choose(Source::Scanner),
+            Command::NewScan => self.choose(Source::Scanner),
             Command::Start if self.controller.phase() == Phase::Paused => self.controller.resume(),
             Command::Start => self.start(),
             Command::Pause => self.controller.pause(),
@@ -365,7 +383,6 @@ impl Viewer {
         let phase = self.controller.phase();
         let is_ready = phase == Phase::Ready;
         let source = self.controller.source();
-        let is_scanner = source == Some(&Source::Scanner);
         let start = if phase == Phase::Paused {
             "Resume"
         } else {
@@ -376,11 +393,9 @@ impl Viewer {
         let press = |button, label, icon| Tool::new(Command::Press(button), label, icon);
         vec![
             Group {
-                name: "Source",
+                name: "Prepare",
                 tools: vec![
-                    Tool::new(Command::ChooseScanner, "Scanner", "scanner")
-                        .enabled(is_ready)
-                        .on(is_scanner),
+                    Tool::new(Command::NewScan, "New Scan", "new_scan").enabled(is_ready),
                     self.card_tool(Card::Scan, "Laser Settings", "settings")
                         .enabled(source.is_some()),
                 ],
@@ -783,7 +798,7 @@ impl Viewer {
             (Phase::Ready, _) if self.controller.is_loading() => "Loading...",
             (Phase::Ready, Some(_)) => "Press Start to scan",
             (Phase::Ready, None) if self.path.is_some() => "There are no points to show",
-            (Phase::Ready, None) => "Choose Scanner above, or open something in the Browser",
+            (Phase::Ready, None) => "Press New Scan above, or open something in the Browser",
         }
     }
 
@@ -867,6 +882,16 @@ impl eframe::App for Viewer {
         self.react_to_buttons();
         self.receive(ui.ctx());
         self.part.receive(&self.uploader);
+        match self.part.take_added() {
+            // The part can be a new one.
+            Some(true) => self.refresh(),
+            // The form has the scan, and three points can place it.
+            Some(false) => {
+                self.shows_part = true;
+                self.card = Some(Card::AddScan);
+            }
+            None => {}
+        }
         let is_closing = ui.input(|i| i.viewport().close_requested());
         if is_closing && !self.controller.may_close() {
             ui.ctx()

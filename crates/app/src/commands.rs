@@ -5,11 +5,13 @@ use crate::camera::Side;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    ChooseScanner,
+    /// Empties the view for the next scan with the scanner.
+    NewScan,
     /// Also continues a paused scan.
     Start,
     Pause,
     Stop,
+    /// Saves the scan and adds it to the part, or to a new one.
     Save,
     Press(Button),
     UseTurntable,

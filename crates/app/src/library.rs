@@ -89,6 +89,18 @@ pub fn free_name(folder: &Path, name: &str) -> PathBuf {
     names.find(|path| !path.exists()).unwrap_or(first)
 }
 
+/// A folder for a part that does not exist yet: part-1, part-2 and so on.
+pub fn free_part(folder: &Path) -> PathBuf {
+    let mut number = 1;
+    loop {
+        let part = folder.join(format!("part-{number}"));
+        if !part.exists() {
+            return part;
+        }
+        number += 1;
+    }
+}
+
 /// The laser images among the recordings. Their folder names contain the date,
 /// so the last one is the newest.
 pub fn laser_images(recordings: &Path) -> Option<PathBuf> {
@@ -118,6 +130,16 @@ mod tests {
             .collect();
         assert_eq!(names, ["new", "old"]);
         assert!(list(&folder.path().join("missing"), Kind::Scan).is_err());
+    }
+
+    #[test]
+    fn a_new_part_never_gets_the_folder_of_another_one() {
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(free_part(folder.path()), folder.path().join("part-1"));
+        for name in ["part-1", "part-3"] {
+            fs::create_dir(folder.path().join(name)).unwrap();
+        }
+        assert_eq!(free_part(folder.path()), folder.path().join("part-2"));
     }
 
     #[test]

@@ -108,6 +108,10 @@ impl Desk {
         self.notice.as_ref()
     }
 
+    pub fn forget_notice(&mut self) {
+        self.notice = None;
+    }
+
     pub fn warn(&mut self, problem: String) {
         self.notice = Some(Notice::Problem(problem));
     }
@@ -115,6 +119,23 @@ impl Desk {
     /// Opens a part, or starts an empty one that is written with its first
     /// scan. Returns whether it began.
     pub fn open(&mut self, folder: PathBuf) -> bool {
+        self.open_and(folder, |part, report| {
+            show(part, report).map(|()| String::new())
+        })
+    }
+
+    /// Starts a new part with its first scan. Returns whether it began.
+    pub fn create(&mut self, folder: PathBuf, scan: NewScan) -> bool {
+        self.open_and(folder, |part, report| {
+            perform(part, Task::Add(scan), report)
+        })
+    }
+
+    fn open_and(
+        &mut self,
+        folder: PathBuf,
+        work: impl FnOnce(&mut Part, Report) -> Result<String> + Send + 'static,
+    ) -> bool {
         if self.is_working() {
             return false;
         }
@@ -124,12 +145,12 @@ impl Desk {
         self.merge = None;
         self.folder = Some(folder.clone());
         self.run(move |report| {
-            let part = match Part::open(&folder) {
+            let mut part = match Part::open(&folder) {
                 Err(PartError::NoPart(_)) => Part::new(&folder),
                 Err(error) => return (None, Err(error.into())),
                 Ok(part) => part,
             };
-            let result = show(&part, report).map(|()| String::new());
+            let result = work(&mut part, report);
             (Some(part), result)
         });
         true
@@ -548,6 +569,13 @@ mod tests {
         desk.start(Task::DeleteMerge);
         assert!(matches!(finish(&mut desk)[..], [News::Merged(None)]));
         assert_eq!(desk.merge(), None);
+
+        desk.close();
+        assert!(desk.create(file("made"), new("a")));
+        let news = finish(&mut desk);
+        assert!(matches!(news.first(), Some(News::Added)));
+        assert_eq!(scan_names(&news), ["a"]);
+        assert!(file("made").join("project.toml").exists());
 
         desk.close();
         std::fs::write(file("part").join("project.toml"), "damaged").unwrap();

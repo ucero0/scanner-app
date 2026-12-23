@@ -42,7 +42,12 @@ pub fn show(ui: &mut Ui, bar: Rect, document: &str, can_save: bool) -> Option<Co
         );
         x = name.right() + GAP;
         ui.add_enabled_ui(can_save, |ui| {
-            if button(ui, square(x, BUTTON), "save", "Save the new scan") {
+            if button(
+                ui,
+                square(x, BUTTON),
+                "save",
+                "Save the new scan and add it to the part",
+            ) {
                 command = Some(Command::Save);
             }
         });

@@ -176,7 +176,7 @@ impl Controller {
             return false;
         }
         let Some(source) = self.source.clone() else {
-            self.warn("Choose the scanner or a recording first".to_owned());
+            self.warn("Press New Scan or choose a recording first".to_owned());
             return false;
         };
         if !self.may_discard() {

@@ -710,6 +710,9 @@ As a user, I want a part to be built as in SolidCraft: scans are its bodies, and
 - [x] The timeline has SolidCraft's marker. Dragging it back shows the part as it was then: later steps are faded and kept, a merged part is separate scans again, and before Align Origin it lies as its first scan did. *Seen in the real window with a copy of a bust with three scans, at steps 2, 4 and 5 of 5 (2026-12-23). Only the view goes back, so changing the part moves the marker to the end, and it isn't saved. In SolidCraft new steps go in at the marker.*
 - [x] Dragging the marker forward to the end brings the merged body back in the real window (2026-12-23).
 - [x] Scans are one flat list, in the tree, the commands and the file. The positions they were sorted into are gone, because SolidCraft's point clouds have none and both apps may be joined one day. *`project.toml` has version 2 with a list of `[[scan]]`; a number, `setup`, remembers which scans the markers join, so that balancing keeps them together. Older parts open as before and are saved in the new form with their next change, which older versions of the app can't read.*
+- [x] "Save" also adds the scan to the open part, or starts a new one (`part-1` and so on). *Tried in the real window with recordings of a standing and a lying bust, which made one part, 0.017 mm apart (2026-12-23). A scan that finds no place, tried with a profile, is saved all the same, and "Add Scan" opens with it, ready for "Click 3 Points".*
+- [x] The button "Scanner" is called "New Scan", because it empties the view for the next one. *It asks first when the last scan is not saved.*
+- [ ] Saving into a part is tried with the scanner itself.
 - [ ] A scan that was slid along itself on the plate is noticed. *A shape that can slide, such as a profile without its ends, can't show this, so the window says that its place is only right if the part was not moved.*
 - [ ] The merge can also give a clean mesh. *Needs M-03.*
 

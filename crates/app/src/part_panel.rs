@@ -95,6 +95,8 @@ pub struct PartPanel {
     chosen: Option<PathBuf>,
     name: String,
     spacing: f32,
+    /// A scan is being added now.
+    is_adding: bool,
     clicking: Option<Clicking>,
     rolled_back: Option<RolledBack>,
 }
@@ -116,6 +118,7 @@ impl PartPanel {
             chosen: None,
             name: String::new(),
             spacing: Spacing::default().millimetres(),
+            is_adding: false,
             clicking: None,
             rolled_back: None,
         }
@@ -166,6 +169,10 @@ impl PartPanel {
         self.desk.notice()
     }
 
+    pub fn forget_notice(&mut self) {
+        self.desk.forget_notice();
+    }
+
     pub fn open(&mut self, folder: PathBuf) {
         if self.desk.open(folder) {
             self.forget_view();
@@ -184,6 +191,42 @@ impl PartPanel {
         let name = file.file_stem().unwrap_or_default();
         self.name = name.to_string_lossy().into_owned();
         self.chosen = Some(file);
+    }
+
+    /// Adds a scan that was just saved, to a new part when none is open.
+    /// Returns `false` when the part is busy.
+    pub fn add_saved(&mut self, file: PathBuf) -> bool {
+        self.suggest(file);
+        let Some(scan) = self.new_scan() else {
+            return false;
+        };
+        if self.is_free() {
+            self.add(scan);
+            return true;
+        }
+        let is_new = !self.is_open();
+        let folder = library::free_part(&library::home(Kind::Part));
+        if is_new && self.desk.create(folder, scan) {
+            self.forget_view();
+            self.is_adding = true;
+            return true;
+        }
+        false
+    }
+
+    fn add(&mut self, scan: NewScan) {
+        self.start(Task::Add(scan));
+        self.is_adding = true;
+    }
+
+    /// Once after every try to add a scan: whether it is in the part now.
+    pub fn take_added(&mut self) -> Option<bool> {
+        if !self.is_adding || self.desk.is_working() {
+            return None;
+        }
+        self.is_adding = false;
+        // Only a scan that was added is no longer suggested.
+        Some(self.chosen.is_none())
     }
 
     pub fn take_out(&mut self, scan: String) {
@@ -554,7 +597,7 @@ impl PartPanel {
             let button = ui_kit::button(ui, "Add and Align", Button::Enabled(scan.is_some()));
             let is_clicked = button.on_hover_text(help).clicked();
             if let (true, Some(scan)) = (is_clicked, scan.clone()) {
-                self.start(Task::Add(scan));
+                self.add(scan);
             }
             let help = "When it finds no place by itself: click the same three \
                         places on the new scan and on the part.";
