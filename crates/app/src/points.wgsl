@@ -5,22 +5,23 @@ struct View {
     matrix: mat4x4<f32>,
     // Width and height of the view in pixels.
     size: vec2<f32>,
-    // Heights with the first and last colour, in millimetres.
-    heights: vec2<f32>,
-    // Pixels covered by a dot at a distance of 1 mm.
-    dot_size: f32,
-    // Smallest dot in pixels, so that distant points stay visible.
-    min_dot_size: f32,
     // Diameter of a marker in millimetres.
     marker_size: f32,
     // Distant markers are drawn larger than they are, to stay visible: this
     // much for every millimetre of distance.
     marker_growth: f32,
-    // How to colour points. The last value is 0 for their height, 1 for their own
-    // colour and 2 for the colour in the first three.
+    // How to colour points. The last value is 0 for their own colour, 1 for the
+    // colour in the first three and 2 for the ramp.
     paint: vec4<f32>,
-    // Direction to the viewer, where the light comes from.
+    // Positions with the first and last colour in millimetres, along which axis,
+    // and the diameter of a dot in pixels.
+    ramp: vec4<f32>,
+    // Direction to the viewer, where the light comes from. The last value is 0
+    // without shade.
     light: vec4<f32>,
+    // Only points between these are drawn.
+    lowest: vec4<f32>,
+    highest: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -41,17 +42,15 @@ struct Dot {
     @location(1) color: vec3<f32>,
 }
 
-// From low to high: blue, green, yellow, orange.
-fn height_color(height: f32) -> vec3<f32> {
-    let blue = vec3<f32>(0.275, 0.412, 0.784);
-    let green = vec3<f32>(0.196, 0.686, 0.627);
-    let yellow = vec3<f32>(0.882, 0.824, 0.373);
-    let orange = vec3<f32>(0.941, 0.510, 0.235);
-    let range = max(view.heights.y - view.heights.x, 0.001);
-    let place = clamp((height - view.heights.x) / range, 0.0, 1.0) * 3.0;
-    let low = mix(blue, green, clamp(place, 0.0, 1.0));
-    let middle = mix(low, yellow, clamp(place - 1.0, 0.0, 1.0));
-    return mix(middle, orange, clamp(place - 2.0, 0.0, 1.0));
+// The colours of SolidCraft's ramp, from low to high: blue, cyan, green, yellow
+// and red. `RAMP` in cloud_look.rs is the same.
+fn ramp_color(place: f32) -> vec3<f32> {
+    var colors = array<vec3<f32>, 5>(
+        vec3(40.0, 70.0, 200.0), vec3(30.0, 170.0, 230.0), vec3(60.0, 200.0, 90.0),
+        vec3(240.0, 220.0, 60.0), vec3(230.0, 70.0, 50.0));
+    let part = clamp(place, 0.0, 1.0) * 4.0;
+    let first = min(u32(part), 3u);
+    return mix(colors[first], colors[first + 1u], part - f32(first)) / 255.0;
 }
 
 @vertex
@@ -63,20 +62,25 @@ fn place_dot(
 ) -> Dot {
     let corner = vec2<f32>(f32(index & 1u), f32(index >> 1u)) * 2.0 - 1.0;
     let center = view.matrix * vec4<f32>(position, 1.0);
-    // After projection, w is the distance from the camera.
-    let pixels = max(view.dot_size / center.w, view.min_dot_size);
+    let pixels = max(view.ramp.w, 1.0);
     var point: Dot;
     point.position = center + vec4<f32>(corner * pixels / view.size * center.w, 0.0, 0.0);
-    point.corner = corner;
+    if any(position < view.lowest.xyz) || any(position > view.highest.xyz) {
+        // All corners in one place outside the view, so nothing is drawn.
+        point.position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    }
+    // A disc of under two pixels would lose its middle, so that is a square.
+    point.corner = corner * select(1.0, 0.0, pixels < 2.0);
     if view.paint.w < 0.5 {
-        point.color = height_color(position.z);
-    } else if view.paint.w < 1.5 {
         point.color = color.rgb;
-    } else {
+    } else if view.paint.w < 1.5 {
         point.color = view.paint.rgb;
+    } else {
+        let range = max(view.ramp.y - view.ramp.x, 0.001);
+        point.color = ramp_color((position[u32(view.ramp.z)] - view.ramp.x) / range);
     }
     // Without a direction there is no shade.
-    if length(normal.xyz) > 0.5 {
+    if view.light.w > 0.5 && length(normal.xyz) > 0.5 {
         let facing = max(dot(normalize(normal.xyz), view.light.xyz), 0.0);
         point.color *= mix(SIDE_LIGHT, 1.0, facing);
     }
@@ -116,10 +120,8 @@ fn place_marker(
 
 @fragment
 fn paint_dot(point: Dot) -> @location(0) vec4<f32> {
-    let edge = dot(point.corner, point.corner);
-    if edge > 1.0 {
+    if dot(point.corner, point.corner) > 1.0 {
         discard;
     }
-    // Darker edges make neighbouring dots easier to tell apart.
-    return vec4<f32>(point.color * (1.0 - 0.45 * edge), 1.0);
+    return vec4<f32>(point.color, 1.0);
 }

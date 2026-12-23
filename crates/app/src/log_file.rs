@@ -9,7 +9,7 @@ use tracing_subscriber::EnvFilter;
 
 use crate::library::{self, Kind};
 
-const FOLDER: &str = "logs";
+pub const FOLDER: &str = "logs";
 const NAME: &str = "scanner.log";
 const OLD_NAME: &str = "scanner-old.log";
 /// A larger log is set aside at the start, replacing the one before it.

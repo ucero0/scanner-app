@@ -1,9 +1,10 @@
-# Runs every check that needs no scanner: format, lint and tests.
+# Runs every check that needs no scanner: format, lint and tests. The code of
+# others in vendor/ is built, but not formatted or linted.
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $steps = @(
-    @('fmt', '--all', '--check'),
-    @('clippy', '--workspace', '--all-targets', '--locked', '--', '-D', 'warnings'),
+    @('fmt', '--check'),
+    @('clippy', '--workspace', '--all-targets', '--no-deps', '--locked', '--', '-D', 'warnings'),
     @('test', '--workspace', '--locked')
 )
 foreach ($step in $steps) {

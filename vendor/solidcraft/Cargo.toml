@@ -1,0 +1,72 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["solidcore"]
+
+[workspace.package]
+version = "0.70.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.98"
+authors = ["SolidCraft contributors"]
+repository = "https://github.com/bherbruck/solidcraft"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+too_many_arguments = "allow"
+type_complexity = "allow"
+# `!(x > tol)` is our idiom for "not a usable number" (NaN-safe).
+neg_cmp_op_on_partial_ord = "allow"
+# `eprintln!` and `eprint!` panic when stderr is a pipe whose reader has closed, which an agent
+# running `solidcraft mcp` (and the app that one starts) can leave behind (#10111). Write through
+# `solidcraft_geom::note!` (`solidcraft_engine::note!`), which ignores a failed write. Tests are
+# exempt (clippy.toml `allow-print-in-tests`); examples and build scripts allow it at the top.
+print_stderr = "deny"
+
+# Dev builds keep line tables only, so backtraces still name file:line. Full debug info made the
+# app binary 4.9 GB and every relink slow. For a debugger, override it:
+# `CARGO_PROFILE_DEV_DEBUG=2`.
+
+[workspace.dependencies]
+solidcraft-icon-svg = { path = "crates/icon-svg" }
+solidcraft-ui-intent = { path = "crates/ui-intent" }
+solidcraft-panel-layout = { path = "crates/panel-layout" }
+solidcraft-ui-registry = { path = "crates/ui-registry" }
+solidcraft-color = { path = "crates/color" }
+solidcraft-ui-text = { path = "crates/ui-text" }
+solidcraft-ui-kit-macros = { path = "crates/ui-kit-macros" }
+solidcraft-theme = { path = "crates/theme" }
+solidcraft-viewport = { path = "crates/viewport" }
+solidcraft-viewport-egui = { path = "crates/viewport-egui" }
+solidcraft-viewport-gpu = { path = "crates/viewport-gpu" }
+solidcraft-window-gpu = { path = "crates/window-gpu" }
+solidcraft-space-mouse = { path = "crates/space-mouse" }
+cad-values = { path = "solidcore/crates/cad-values" }
+cad-mesh = { path = "solidcore/crates/cad-mesh" }
+cad-geom = { path = "solidcore/crates/cad-geom" }
+thiserror = "2"
+serde = { version = "1", features = ["derive", "rc"] }
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+schemars = "1.2"
+log = "0.4"
+image = { version = "0.25", default-features = false, features = ["png", "hdr"] }
+flate2 = "1.1"
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+egui = { version = "0.38", features = ["default_fonts"] }
+web-time = "1"
+egui-wgpu = "0.38"
+wgpu = { version = "30", default-features = false, features = ["std", "wgsl"] }
+pollster = "0.4"
+arboard = { version = "3.6", default-features = false }
+egui-winit = { version = "0.38", default-features = false }
+muda = { version = "0.21.2", default-features = false }
+sys-locale = "0.3.2"
+unicode-bidi = "0.3"
+winit = { version = "0.30", default-features = false }

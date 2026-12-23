@@ -3,3 +3,4 @@
 *.bin binary
 *.ply binary
 *.stl binary
+*.ttf binary

@@ -7,14 +7,11 @@ use std::thread;
 
 use anyhow::{Context, Result};
 use eframe::egui;
-use fusion::{Cloud, CloudPoint, Extent, normals};
+use fusion::{Cloud, CloudPoint, Extent};
 use project::{Match, Placed, Position, Project, ProjectError, Spacing};
 use rayon::prelude::*;
 
-use crate::cloud_view::Dot;
-
-/// For points without a colour of their own.
-const NO_COLOR: [u8; 3] = [200; 3];
+use crate::scene::Drawing;
 
 /// A scan to add.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,17 +29,11 @@ pub enum Task {
     Merge(Spacing),
 }
 
-/// Points ready for the graphics card.
-pub struct Drawing {
-    pub dots: Vec<Dot>,
-    pub extent: Extent,
-}
-
 pub enum News {
     /// Every scan by name, in its place.
     Scans(Vec<(String, Drawing)>),
-    /// The merged cloud and about how far apart its points are, in millimetres.
-    Clean(Drawing, f32),
+    /// The merged cloud.
+    Clean(Drawing),
     /// A scan that is not in the project yet, to click on.
     ToClick(NewScan, Drawing),
     /// The scan is in the project now.
@@ -158,7 +149,7 @@ impl Desk {
             let cloud = fusion::read_ply(&scan.file)
                 .with_context(|| format!("could not open {}", scan.file.display()));
             let result = cloud.map(|cloud| {
-                report(News::ToClick(scan, drawing(&cloud, 0.0)));
+                report(News::ToClick(scan, Drawing::new(&cloud, 0.0)));
                 String::new()
             });
             (project, result)
@@ -277,7 +268,7 @@ fn show(project: &Project, report: Report) -> Result<()> {
     match project.combined() {
         Ok(Some(cloud)) => {
             let spacing = spacing_of(&cloud);
-            report(News::Clean(drawing(&cloud, spacing), spacing));
+            report(News::Clean(Drawing::new(&cloud, spacing)));
         }
         // It can be made again at any time.
         Ok(None) | Err(_) => merge(project, Spacing::default(), report)?,
@@ -288,7 +279,7 @@ fn show(project: &Project, report: Report) -> Result<()> {
 fn show_scans(project: &Project, report: Report) -> Result<()> {
     let scans = project.placed_scans()?;
     let drawings = scans.into_par_iter();
-    let drawings = drawings.map(|scan| (scan.name, drawing(&scan.cloud, 0.0)));
+    let drawings = drawings.map(|scan| (scan.name, Drawing::new(&scan.cloud, 0.0)));
     report(News::Scans(drawings.collect()));
     Ok(())
 }
@@ -313,29 +304,16 @@ fn merge(project: &Project, spacing: Spacing, report: Report) -> Result<()> {
         markers: Vec::new(),
     };
     let spacing = spacing.millimetres();
-    report(News::Clean(drawing(&cloud, spacing), spacing));
+    report(News::Clean(Drawing::new(&cloud, spacing)));
     Ok(())
 }
 
 /// Roughly the distance between the points, from how thinly they cover an object
-/// of this size. It only decides the shade and the size of the dots.
+/// of this size. It only decides the shade.
 fn spacing_of(cloud: &Cloud) -> f32 {
     let extent = Extent::new(cloud.points.iter().map(|p| &p.position));
     let area = 4.0 * std::f32::consts::PI * extent.radius.powi(2);
     (area / cloud.points.len().max(1) as f32).sqrt()
-}
-
-fn drawing(cloud: &Cloud, spacing: f32) -> Drawing {
-    let normals = normals(cloud, spacing);
-    let dots = cloud.points.par_iter().zip(normals).enumerate();
-    let dots = dots.map(|(i, (point, normal))| {
-        let color = cloud.colors.as_ref().map_or(NO_COLOR, |colors| colors[i]);
-        Dot::new(point.position.into(), color, normal)
-    });
-    Drawing {
-        dots: dots.collect(),
-        extent: Extent::new(cloud.points.iter().map(|p| &p.position)),
-    }
 }
 
 /// An error with its causes, to be read by the user.
@@ -422,7 +400,7 @@ mod tests {
         let news = finish(&mut desk);
         assert_eq!(scan_names(&news), ["a", "b"]);
         assert!(matches!(news.first(), Some(News::Added)));
-        assert!(matches!(news.last(), Some(News::Clean(d, _)) if d.dots.len() > 1000));
+        assert!(matches!(news.last(), Some(News::Clean(d)) if d.dots.len() > 1000));
         assert!(matches!(
             desk.notice(),
             Some(Notice::Done(text)) if text.starts_with("Added b, placed by its shape")

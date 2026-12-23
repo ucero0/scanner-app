@@ -21,6 +21,7 @@ The `research/` folder is **not in Git**, because it holds decompiled code and t
 | Everything known about the SDK and scanner | [research/RevoScan_SDK_Reference.md](research/RevoScan_SDK_Reference.md) (long: use the sections below) |
 | The turntable's Bluetooth protocol | [revoturntable](https://github.com/ucero0/revoturntable), `spec/protocol.yaml` |
 | Extension setting IDs | [research/RevoScan_Extension_IDs.md](research/RevoScan_Extension_IDs.md) |
+| SolidCraft's interface kit, which our window uses (don't change it) | [vendor/README.md](vendor/README.md) |
 | Raw evidence: decompiled code, extracted tables | `research/re-work/` (over 7,000 files: search it, don't read it whole) |
 
 Useful sections of the SDK reference:
@@ -61,7 +62,7 @@ The turntable moves real objects:
 - **Separate facts from guesses.** Almost nothing in the reference has been tested on hardware. When a test confirms or disproves something, correct the reference and say how it was tested.
 - **Don't guess unknowns** such as unconfirmed direction values. Test them, or list them as open.
 - **Keep versions as listed** in `docs/TECH_STACK.md`. In particular `wgpu` stays at 30, as `eframe` 0.38 requires it. Update the doc if a version changes.
-- **Keep code origin clean.** No Revopoint DLLs or pasted decompiled code. No code from CloudClean, which has no licence; its protocol facts are fine.
+- **Keep code origin clean.** No Revopoint DLLs or pasted decompiled code. No code from CloudClean, which has no licence; its protocol facts are fine. SolidCraft's code is fine, but not its icons, logo or name.
 - **Keep recordings out of OneDrive and Git**, apart from short test extracts. Raw video is about 20 GB per minute.
 - **Protect private data.** Don't publish the scanner's serial number, calibration or logs.
 

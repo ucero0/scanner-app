@@ -442,7 +442,7 @@ As a user, I want left and right live images with detected lines and markers dra
 - [x] It changes nothing in the scan: that recording was played with no frame skipped, and `scanner scan` still gives the same file, byte for byte.
 - [x] After a scan, the last images stay and are labelled as such.
 - [ ] Find out what gives 20 to 30 tiny false markers together at the bottom of the right image, around frame 2,160 of `m4-object-01`. The finished scan still has its usual 30 markers.
-- [ ] The "Show camera images" switch, resizing and Pause are tried in the real window.
+- [ ] The "Camera Images" switch and resizing are tried in the real window.
 - [ ] It is tried with the scanner itself.
 
 ### U-03 🔨 P1: Live 3D view
@@ -451,11 +451,11 @@ As a user, I want points to appear as I scan, and to rotate, pan and zoom.
 - [x] The graphics card has room to spare: 200,000 points could be drawn about 2,500 times a second and 5 million over 300 times (RTX 2070 SUPER, 2026-12-21). The screen's own rate is the limit, which was 30 Hz on the 4K screen.
 - [x] Points appear while a recording plays at its original speed. `m4-object-01` (50 s, 4,391 frames): no frame skipped, points ready for drawing typically 17 ms after their frame (95% within 29 ms), about one of eight processor cores busy, and the final cloud is byte for byte the one from `scanner scan` (2026-12-21).
 - [x] Points appear while the scanner itself is running (2026-12-21).
-- [x] Markers are drawn too, as flat discs on the plate: green when the scanner sees them now, gray otherwise, with both counts and a "Show markers" switch. Tried with `m4-object-01`, including the switch, Pause and Stop (2026-12-23).
+- [x] Markers are drawn too, as flat discs on the plate: green when the scanner sees them now, gray otherwise, with both counts and a "Markers" switch. Tried with `m4-object-01`, including the switch, Pause and Stop (2026-12-23).
 - [x] Markers are tried with the scanner itself: 5 to 18 in view while tracking, 24 found in total (2026-12-23).
 - [x] Tracking comes back by itself. In that test the user moved the scanner and no marker was in view for about 12 s; what was scanned afterwards lines up.
 - [ ] Display stays smooth and never slows capture. (Reading has its own thread: frames that don't fit in the queue are skipped, counted and shown. None were skipped in 48 s with the scanner; a long scan is still to be tried.)
-- [x] The display settings have their own tab in the side panel: view, point size on screen, markers and camera images. They never change a scan.
+- [x] The display settings have their own tab: view, markers, camera images, grid and theme. They never change a scan.
 - [x] The window shows only settings that make a difference: laser settings for the scanner, the distance filter for the scanner and recordings, and neither for a saved scan.
 
 ### U-04 🔨 P1: Distance guide
@@ -480,7 +480,7 @@ As a user, I want a clear signal when tracking is lost.
 As a user, I want to continue my work later.
 - [ ] A crash loses at most the last few seconds of scanning.
 - [ ] A project screen lists saved scans with name, date and preview image, and opens one with a click.
-- [ ] The list appears without waiting for previews, and loading never freezes the window. (So far: the window lists the files in `scans` and loads them in the background; the Project tab lists the projects in `projects` by name. There are no previews yet.)
+- [ ] The list appears without waiting for previews, and loading never freezes the window. (So far: the window lists the files in `scans` and loads them in the background; the Browser lists the projects in `projects` by name. There are no previews yet.)
 - [ ] Projects and recordings can be dropped onto the window from Arke or File Explorer. (PLY files and recordings: built, dropping not tried yet.)
 - [ ] The Windows file window is only a backup, never needed for everyday use.
 
@@ -502,6 +502,26 @@ As a user, I want to control the app with the play, M, + and − buttons on the 
 - [x] Play starts, pauses and continues. M chooses what + and − change: zoom or laser brightness. Revo Scan describes the same choices for M; it can also switch laser lines, which needs X-03 first.
 - [ ] We find out how the scanner reports its buttons. In Revo Scan, the play button runs the same start and pause code as its window. Its library looks for a second USB data channel (HID), but this scanner showed only one.
 - [ ] The real buttons send their presses to the queue.
+
+### U-10 🔨 P2: SolidCraft's look
+As a user, I want the app to look and work like SolidCraft, so that a later move there is easy. *The app stays a program of its own.*
+- [x] The window uses SolidCraft's own interface kit, colours and typeface, dark and light, with our own icons, because theirs may only be used in SolidCraft. *Tried in the real window with a saved scan, a project and a recording (2026-12-23).*
+- [x] It is laid out the same: title bar, ribbon with tabs, Browser tree over the 3D view, compass, tool bar at the bottom and cards on the right.
+- [x] The Browser holds the open scan, the project with its clean cloud, positions and scans, and all saved scans, recordings and projects. Each cloud has an eye, a point count and a menu, and a double click edits it.
+- [x] Point clouds look the same: round dots with a fixed size in pixels, coloured by the file, one colour, height, X or Y, with SolidCraft's colour ramp. The automatic range leaves out the lowest and highest 2%. Filters hide points outside a range, and hidden points can't be clicked. *The numbers are checked by tests.*
+- [x] "LASER ON", Pause, Stop and "Stop Turntable" have a strip above everything else, because another ribbon tab would hide the buttons.
+- [x] Playing `a6-bust-face-laser` still used all 88 frames per second.
+- [ ] It is tried with the scanner and the turntable: "LASER ON", "Stop Turntable" and closing the window during a scan.
+
+*Different from SolidCraft on purpose:* the surface is shaded, because fine details are hard to see without it (a switch turns it off), and the clean cloud starts with dots of 4 pixels instead of 2, because it has fewer points.
+
+### U-11 🔨 P2: SolidCraft's mouse controls
+As a user, I want the same mouse controls as in SolidCraft.
+- [x] Four of its presets can be chosen: Fusion (the standard, as there), SolidWorks, Onshape and Blender. Ctrl and the left button always orbit. *Tests check the direction of each movement.*
+- [x] The wheel zooms at the pointer, and what is under it stays there.
+- [x] The compass turns the view, looks along an axis, and at a second click from the other side. The bar at the bottom has orbit, pan, zoom, fit and home.
+- [x] The preset, theme and grid are remembered, in `logs/window.toml`.
+- [ ] The presets with the middle and right buttons are tried with a real mouse.
 
 ## Epic 10: Fusion and mesh
 
@@ -669,7 +689,7 @@ As a user, I want one cloud with even spacing, less noise and sharp edges. *Incl
 
 ### A-08 ✅ P2: The tree in the window
 As a user, I want to add, hide, align and colour scans in the window.
-- [x] The Project tab lists the positions and their scans. I can add a scan, take one out, hide it, switch to the clean cloud, and colour by scan, height or photo. *Tried on 2026-12-23 with a copy of the bust project. The work runs in the background. Creating a project was only tested without a window, and dropping its folder on the window not at all.*
+- [x] The window lists the positions and their scans. I can add a scan, take one out, hide it, switch to the clean cloud, and colour by scan, height or photo. *Tried on 2026-12-23 with a copy of the bust project. The work runs in the background. Creating a project was only tested without a window, and dropping its folder on the window not at all.*
 - [x] When the shape is not enough, I click three matching points on both scans. *Tried with the bust on its face: rough clicks on two corners of the base and an ear gave the same fit as the automatic way, typically 0.019 mm apart. In tests with made-up shapes, clicks off by about 1.4 mm also decide between two possible places and join scans that share less than half of their surface; less than 20% is refused. A shape that can slide, such as the profile without its ends, is still refused, because clicks are not exact enough (A-09).*
 
 ### A-09 ⬜ P2: Markers on the object

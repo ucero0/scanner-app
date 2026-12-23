@@ -33,19 +33,6 @@ pub enum Side {
     Right,
 }
 
-impl Side {
-    pub const ALL: [Self; 4] = [Self::Corner, Self::Top, Self::Front, Self::Right];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Corner => "Corner",
-            Self::Top => "Top",
-            Self::Front => "Front",
-            Self::Right => "Right",
-        }
-    }
-}
-
 impl Camera {
     /// Shows a whole sphere.
     pub fn around(center: Point3<f32>, radius: f32) -> Self {
@@ -89,16 +76,57 @@ impl Camera {
 
     /// Moves so that the target stays under the mouse.
     pub fn shift(&mut self, mouse: Vector2<f32>, view_height: f32) {
-        let millimetres = 2.0 * self.distance * (FIELD_OF_VIEW / 2.0).tan() / view_height;
-        let forward = -self.direction();
-        let right = forward.cross(&Vector3::z()).normalize();
-        let up = right.cross(&forward);
-        self.target += (up * mouse.y - right * mouse.x) * millimetres;
+        self.target -= self.across(mouse, view_height);
     }
 
+    /// Positive scrolling comes closer.
     pub fn zoom(&mut self, scroll: f32) {
+        self.zoom_at(scroll, Vector2::zeros(), 1.0);
+    }
+
+    /// Zooms so that what is under the mouse stays there. `mouse` starts at the
+    /// middle of the view.
+    pub fn zoom_at(&mut self, scroll: f32, mouse: Vector2<f32>, view_height: f32) {
+        let before = self.across(mouse, view_height);
         let distance = self.distance * (-scroll * ZOOM_SPEED).exp();
         self.distance = distance.clamp(*DISTANCES.start(), *DISTANCES.end());
+        self.target += before - self.across(mouse, view_height);
+    }
+
+    /// A way on the screen as a way in space, at the distance of the target.
+    fn across(&self, screen: Vector2<f32>, view_height: f32) -> Vector3<f32> {
+        let millimetres = 2.0 * self.distance * (FIELD_OF_VIEW / 2.0).tan() / view_height;
+        let [right, up] = self.right_and_up();
+        (right * screen.x - up * screen.y) * millimetres
+    }
+
+    /// Directions of the screen in space, of length one.
+    pub fn right_and_up(&self) -> [Vector3<f32>; 2] {
+        let back = self.direction();
+        let right = Vector3::z().cross(&back).normalize();
+        [right, back.cross(&right)]
+    }
+
+    /// Looks at the object from this side, or from the opposite one when it
+    /// already does.
+    pub fn look_along(&mut self, from: Vector3<f32>) {
+        let is_there = self.direction().dot(&from) > 0.9999;
+        let from = if is_there { -from } else { from };
+        self.pitch = from.z.clamp(-1.0, 1.0).asin().clamp(-MAX_PITCH, MAX_PITCH);
+        self.yaw = if from.xy().norm() > 0.01 {
+            from.y.atan2(from.x)
+        } else {
+            // From above or below, y points up on the screen.
+            -FRAC_PI_2 * from.z.signum()
+        };
+    }
+
+    pub fn target(&self) -> Point3<f32> {
+        self.target
+    }
+
+    pub fn distance(&self) -> f32 {
+        self.distance
     }
 
     /// One step for a button. Negative steps zoom out.
@@ -144,6 +172,7 @@ impl Camera {
 mod tests {
     use super::*;
 
+    const SIDES: [Side; 4] = [Side::Corner, Side::Top, Side::Front, Side::Right];
     const CENTER: Point3<f32> = Point3::new(10.0, -20.0, 5.0);
 
     fn on_screen(camera: &Camera, point: Point3<f32>) -> Vector3<f32> {
@@ -153,7 +182,7 @@ mod tests {
 
     #[test]
     fn the_whole_sphere_is_visible_from_every_side() {
-        for side in Side::ALL {
+        for side in SIDES {
             let mut camera = Camera::around(CENTER, 30.0);
             camera.look_from(side);
             let middle = on_screen(&camera, CENTER);
@@ -182,8 +211,25 @@ mod tests {
     }
 
     #[test]
+    fn an_axis_of_the_compass_shows_its_side_and_then_the_opposite_one() {
+        for axis in [Vector3::x(), Vector3::y(), Vector3::z()] {
+            let mut camera = Camera::around(CENTER, 30.0);
+            camera.look_along(axis);
+            assert!(camera.direction().dot(&axis) > 0.99, "{axis}");
+            camera.look_along(axis);
+            assert!(camera.direction().dot(&axis) < -0.99, "{axis}");
+        }
+        for side in [1.0, -1.0] {
+            let mut camera = Camera::around(CENTER, 30.0);
+            camera.look_along(Vector3::z() * side);
+            let p = on_screen(&camera, CENTER + Vector3::y() * 8.0);
+            assert!(p.y > 0.1 && p.x.abs() < 1e-3, "y is up: {p}");
+        }
+    }
+
+    #[test]
     fn shifting_follows_the_mouse() {
-        for side in Side::ALL {
+        for side in SIDES {
             let mut camera = Camera::around(CENTER, 30.0);
             camera.look_from(side);
             // A tenth of the view to the right, and a fifth down.

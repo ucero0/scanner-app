@@ -1,0 +1,21 @@
+{
+  "color.copy": "Click to copy color values",
+  "color.edit": "Click to edit color",
+  "color.hex": "Hex",
+  "color.hex_help": "Enter #rrggbb or #rrggbbaa; six digits preserve opacity",
+  "color.hex_hint": "#rrggbb",
+  "color.hue": "Hue",
+  "color.recent": "Recent colors",
+  "color.recent_help": "Colors you pick in any color field appear here",
+  "color.saturation_value": "Saturation and value",
+  "color.selected": "Selected color",
+  "ui.activate": "Activate",
+  "ui.active_component": "Shown now",
+  "ui.clear": "Clear",
+  "ui.close": "Close",
+  "ui.collapse": "Collapse",
+  "ui.expand": "Expand",
+  "ui.hide": "Hide",
+  "ui.show": "Show",
+  "ui.view_compass_tip": "View from {axis}. Click again to reverse. Drag to orbit."
+}

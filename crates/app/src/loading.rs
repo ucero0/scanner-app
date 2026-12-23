@@ -9,7 +9,7 @@ use std::thread::{self, JoinHandle};
 use anyhow::Result;
 use device::{LaserSetup, ReadableFile, Scanner};
 use eframe::egui;
-use fusion::{CloudPoint, Extent};
+use fusion::{Cloud, CloudPoint};
 use nalgebra::Point3;
 use recording::{Pace, SessionReader};
 use scanning::{
@@ -18,6 +18,7 @@ use scanning::{
 };
 
 use crate::library::{Kind, find_folder, laser_images};
+use crate::scene::Drawing;
 
 /// Where a new scan comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,7 +35,7 @@ pub enum Message {
     /// The complete cloud.
     Complete {
         points: Arc<Vec<CloudPoint>>,
-        extent: Extent,
+        drawing: Drawing,
         /// Empty for a saved scan whose file has only points.
         markers: Vec<Point3<f32>>,
         /// Why it ended earlier than planned.
@@ -75,7 +76,7 @@ impl Job {
         let (messages, _) = run(context, move |_| {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             match fusion::read_ply(&path) {
-                Ok(cloud) => complete(cloud.points, cloud.markers, None),
+                Ok(cloud) => complete(cloud, None),
                 Err(error) => Message::Failed(format!("Could not open {name}: {error}")),
             }
         });
@@ -133,10 +134,10 @@ impl Job {
                 };
                 match work(&control, report) {
                     Ok(scanned) => {
-                        let (points, problem) = (scanned.points.len(), &scanned.problem);
+                        let (points, problem) = (scanned.cloud.points.len(), &scanned.problem);
                         let range = control.range();
                         tracing::info!(points, ?range, ?problem, "scan finished");
-                        complete(scanned.points, scanned.markers, scanned.problem)
+                        complete(scanned.cloud, scanned.problem)
                     }
                     Err(error) => {
                         tracing::warn!("no scan: {error:#}");
@@ -192,22 +193,17 @@ fn run(
     (messages, thread)
 }
 
-fn complete(
-    points: Vec<CloudPoint>,
-    markers: Vec<Point3<f32>>,
-    problem: Option<String>,
-) -> Message {
+fn complete(cloud: Cloud, problem: Option<String>) -> Message {
     Message::Complete {
-        extent: Extent::new(points.iter().map(|p| &p.position)),
-        points: Arc::new(points),
-        markers,
+        drawing: Drawing::new(&cloud, 0.0),
+        points: Arc::new(cloud.points),
+        markers: cloud.markers,
         problem,
     }
 }
 
 struct Scanned {
-    points: Vec<CloudPoint>,
-    markers: Vec<Point3<f32>>,
+    cloud: Cloud,
     problem: Option<String>,
 }
 
@@ -269,8 +265,11 @@ fn calculate<S: LiveSource>(
         interrupted,
     } = run_live(&mut source, &rectifier, &settings, control, report)?;
     Ok(Scanned {
-        points: finished.object(&settings),
-        markers: finished.markers.iter().map(|m| m.cast()).collect(),
+        cloud: Cloud {
+            points: finished.object(&settings),
+            colors: None,
+            markers: finished.markers.iter().map(|m| m.cast()).collect(),
+        },
         problem: interrupted.map(|error| format!("The scan ended early: {error}")),
     })
 }

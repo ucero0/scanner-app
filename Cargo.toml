@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Copied libraries with their own settings (vendor/README.md).
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -39,6 +41,23 @@ recording = { path = "crates/recording" }
 scanning = { path = "crates/scanning" }
 tracking = { path = "crates/tracking" }
 turntable = { path = "crates/turntable" }
+
+# SolidCraft's interface kit (vendor/README.md).
+solidcraft-theme = { path = "vendor/solidcraft/crates/theme" }
+solidcraft-ui-kit = { path = "vendor/solidcraft/crates/ui-kit" }
+solidcraft-ui-text = { path = "vendor/solidcraft/crates/ui-text" }
+
+# The kit needs SolidCraft's changed egui and winit.
+[patch.crates-io]
+ecolor = { path = "vendor/egui/crates/ecolor" }
+eframe = { path = "vendor/egui/crates/eframe" }
+egui = { path = "vendor/egui/crates/egui" }
+egui-wgpu = { path = "vendor/egui/crates/egui-wgpu" }
+egui-winit = { path = "vendor/egui/crates/egui-winit" }
+emath = { path = "vendor/egui/crates/emath" }
+epaint = { path = "vendor/egui/crates/epaint" }
+epaint_default_fonts = { path = "vendor/egui/crates/epaint_default_fonts" }
+winit = { path = "vendor/winit" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

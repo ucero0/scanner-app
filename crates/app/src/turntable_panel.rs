@@ -1,9 +1,11 @@
 //! Controls for the turntable, and its part in a scan (story T-10).
 
-use eframe::egui::{self, RichText, Ui};
+use eframe::egui::{self, Ui};
+use solidcraft_ui_kit::{self as ui_kit, Button, Slider};
 use turntable::{Remote, State, Status, TiltAngle, TiltSpeed, TurnAngle, TurnSpeed};
 
 use crate::controller::{Controller, Phase};
+use crate::forms;
 use crate::loading::Source;
 use crate::table_scan::{FULL_TURN, Step, TableScan};
 
@@ -47,25 +49,25 @@ impl TurntablePanel {
         }
     }
 
-    /// Belongs next to the scan buttons, because it changes what they do.
-    pub fn use_choice(&mut self, ui: &mut Ui, phase: Phase) {
-        let choice = egui::Checkbox::new(&mut self.is_used, "Use turntable");
-        let choice = ui.add_enabled(phase == Phase::Ready, choice).on_hover_text(
-            "Start also turns the table, once around, as soon as the scanner sees the \
-                 markers. Pause and Stop also stop it, and the scan ends after the full turn.",
-        );
-        if choice.changed() && self.is_used {
+    pub fn is_used(&self) -> bool {
+        self.is_used
+    }
+
+    pub fn use_or_not(&mut self) {
+        self.is_used = !self.is_used;
+        if self.is_used {
             self.connect_if_needed();
         }
-        if self.is_used {
-            match self.remote.as_ref().map(Remote::status) {
-                Some(Status::Connecting) => ui.weak("connecting..."),
-                Some(Status::Connected(_)) => ui.weak("connected"),
-                Some(Status::Ended(_)) | None => {
-                    ui.colored_label(ui.visuals().warn_fg_color, "not connected")
-                }
-            };
-        }
+    }
+
+    /// For the status bar, while a scan would use the table.
+    pub fn connection(&self) -> Option<(&'static str, bool)> {
+        self.is_used
+            .then(|| match self.remote.as_ref().map(Remote::status) {
+                Some(Status::Connecting) => ("Turntable: connecting...", true),
+                Some(Status::Connected(_)) => ("Turntable connected", true),
+                Some(Status::Ended(_)) | None => ("Turntable not connected", false),
+            })
     }
 
     /// Keeps the table and the scan together. `tracked` counts the frames of
@@ -124,33 +126,29 @@ impl TurntablePanel {
         }
     }
 
-    /// Always in the same place while the table moves, whichever tab is open.
-    pub fn stop_button(&self, ui: &mut Ui) {
-        let is_moving = self.state().is_some_and(|s| s.is_turning || s.is_tilting);
-        if let (true, Some(remote)) = (is_moving, &self.remote) {
-            let text = RichText::new("Stop turntable").size(16.0);
-            if ui
-                .add(egui::Button::new(text).min_size(egui::vec2(96.0, 34.0)))
-                .clicked()
-            {
-                remote.stop();
-            }
+    pub fn is_moving(&self) -> bool {
+        self.state().is_some_and(|s| s.is_turning || s.is_tilting)
+    }
+
+    pub fn stop(&self) {
+        if let Some(remote) = &self.remote {
+            remote.stop();
         }
     }
 
-    pub fn ui(&mut self, ui: &mut Ui) {
-        ui.heading("Turntable");
+    /// The rows of the card.
+    pub fn rows(&mut self, ui: &mut Ui) {
         let status = self.remote.as_ref().map(Remote::status);
         match status {
             None => self.connect_button(ui),
             Some(Status::Connecting) => {
-                ui.label("Looking for the turntable...");
-                if ui.button("Cancel").clicked() {
+                forms::note(ui, "Looking for the turntable...");
+                if ui_kit::button(ui, "Cancel", Button::Normal).clicked() {
                     self.remote = None;
                 }
             }
             Some(Status::Ended(problem)) => {
-                ui.label(RichText::new(problem).color(ui.visuals().warn_fg_color));
+                forms::warning(ui, &problem);
                 self.connect_button(ui);
             }
             Some(Status::Connected(state)) => self.controls(ui, &state),
@@ -169,89 +167,97 @@ impl TurntablePanel {
     }
 
     fn connect_button(&mut self, ui: &mut Ui) {
-        if ui.button("Connect").clicked() {
+        if ui_kit::button(ui, "Connect", Button::Primary).clicked() {
             self.connect_if_needed();
         }
-        let help = "For Revopoint's dual-axis turntable, over Bluetooth. Close Revo Scan first. \
-                    Connecting doesn't move it.";
-        ui.label(RichText::new(help).weak());
+        forms::note(
+            ui,
+            "For Revopoint's dual-axis turntable, over Bluetooth. Close Revo Scan first. \
+             Connecting doesn't move it.",
+        );
     }
 
     fn controls(&mut self, ui: &mut Ui, state: &State) {
-        ui.label(position(state));
+        let turn = if state.is_turning {
+            "turning".to_owned()
+        } else {
+            degrees(state.turn_angle)
+        };
+        ui_kit::value_row(ui, "Turned To", &turn);
+        ui_kit::value_row(ui, "Tilted To", &degrees(state.tilt_angle));
         if let Some(problem) = &state.problem {
-            ui.label(RichText::new(problem).color(ui.visuals().warn_fg_color));
+            forms::warning(ui, problem);
         }
-        ui.add_space(6.0);
         // During such a scan, only Stop makes sense.
         ui.add_enabled_ui(self.scan.is_none(), |ui| {
-            ui.label("Seconds for one full turn");
-            ui.add(egui::Slider::new(&mut self.turn_seconds, TurnSpeed::LIMITS).logarithmic(true));
-            ui.add_enabled_ui(!state.is_turning, |ui| self.turn_buttons(ui));
-            ui.add_enabled_ui(!state.is_tilting, |ui| self.tilt_buttons(ui));
+            ui.add_enabled_ui(!state.is_turning, |ui| self.turn_rows(ui));
+            ui.add_enabled_ui(!state.is_tilting, |ui| self.tilt_rows(ui));
         });
-        ui.separator();
-        if ui.button("Disconnect").clicked() {
+        if ui_kit::button(ui, "Disconnect", Button::Normal).clicked() {
             self.remote = None;
             // A new connection knows nothing about the old turn.
             self.scan = None;
         }
     }
 
-    fn turn_buttons(&mut self, ui: &mut Ui) {
-        ui.add_space(6.0);
-        ui.strong("Turn");
-        ui.horizontal(|ui| {
-            let limits = 0.1..=*TurnAngle::LIMITS.end();
-            ui.add(
-                egui::DragValue::new(&mut self.angle)
-                    .range(limits)
-                    .suffix("°"),
-            );
-            if ui.button("Turn +").clicked() {
-                self.turn(self.angle);
-            }
-            if ui.button("Turn −").clicked() {
-                self.turn(-self.angle);
-            }
+    fn turn_rows(&mut self, ui: &mut Ui) {
+        ui_kit::section_heading(ui, "Turn");
+        let seconds = Slider {
+            format: |seconds| format!("{seconds:.0} s"),
+            logarithmic: true,
+            ..Slider::default()
+        };
+        ui_kit::row(ui, "Time per Turn", |ui| {
+            ui_kit::slider(ui, &mut self.turn_seconds, TurnSpeed::LIMITS, seconds)
         });
-        ui.horizontal(|ui| {
-            if ui.button("Full turn").clicked() {
-                self.turn(FULL_TURN);
+        ui_kit::row(ui, "Angle", |ui| {
+            let limits = 0.1..=*TurnAngle::LIMITS.end();
+            let field = egui::DragValue::new(&mut self.angle);
+            ui.add(field.range(limits).suffix("°"))
+        });
+        let (mut turn, mut goes_back) = (None, false);
+        ui.horizontal_wrapped(|ui| {
+            for (name, degrees) in [
+                ("Turn +", self.angle),
+                ("Turn −", -self.angle),
+                ("Full Turn", FULL_TURN),
+            ] {
+                if ui_kit::button(ui, name, Button::Normal).clicked() {
+                    turn = Some(degrees);
+                }
             }
             let help = "The shorter way to where the table was when switched on";
-            let button = ui.button("Back to 0°").on_hover_text(help);
-            if let (true, Some(remote), Ok(speed)) = (
-                button.clicked(),
-                &mut self.remote,
-                TurnSpeed::new(self.turn_seconds),
-            ) {
-                remote.turn_back(speed);
-            }
+            let button = ui_kit::button(ui, "Back to 0°", Button::Normal);
+            goes_back = button.on_hover_text(help).clicked();
         });
-    }
-
-    fn turn(&mut self, degrees: f64) {
+        let Some(remote) = &mut self.remote else {
+            return;
+        };
         // The sliders only offer valid values.
-        if let (Some(remote), Ok((angle, speed))) =
-            (&mut self.remote, turn_values(degrees, self.turn_seconds))
-        {
+        if let Some(Ok((angle, speed))) = turn.map(|t| turn_values(t, self.turn_seconds)) {
             remote.turn(angle, speed);
+        } else if let (true, Ok(speed)) = (goes_back, TurnSpeed::new(self.turn_seconds)) {
+            remote.turn_back(speed);
         }
     }
 
-    fn tilt_buttons(&mut self, ui: &mut Ui) {
-        ui.add_space(6.0);
-        ui.strong("Tilt");
-        ui.label(RichText::new("Objects can slide off a tilted plate.").weak());
-        ui.add(egui::Slider::new(&mut self.tilt, TiltAngle::LIMITS).suffix("°"));
-        ui.label("Tilt speed (smaller is faster)");
-        ui.add(egui::Slider::new(&mut self.tilt_seconds, TiltSpeed::LIMITS));
+    fn tilt_rows(&mut self, ui: &mut Ui) {
+        ui_kit::section_heading(ui, "Tilt");
+        forms::note(ui, "Objects can slide off a tilted plate.");
+        let angle = Slider {
+            format: degrees,
+            ..Slider::default()
+        };
+        ui_kit::row(ui, "Tilt", |ui| {
+            ui_kit::slider(ui, &mut self.tilt, TiltAngle::LIMITS, angle)
+        });
+        ui_kit::row(ui, "Slowness", |ui| {
+            let limits = TiltSpeed::LIMITS;
+            ui_kit::slider(ui, &mut self.tilt_seconds, limits, Slider::default())
+        });
         ui.horizontal(|ui| {
-            let (tilt, level) = (
-                ui.button("Tilt to this").clicked(),
-                ui.button("Level").clicked(),
-            );
+            let tilt = ui_kit::button(ui, "Tilt to This", Button::Normal).clicked();
+            let level = ui_kit::button(ui, "Level", Button::Normal).clicked();
             // The sliders only offer valid values.
             if let (Some(remote), Ok(angle), Ok(speed)) = (
                 &self.remote,
@@ -283,11 +289,6 @@ fn turn_values(
     Ok((TurnAngle::new(degrees)?, TurnSpeed::new(seconds)?))
 }
 
-fn position(state: &State) -> String {
-    let turn = if state.is_turning {
-        "turning".to_owned()
-    } else {
-        format!("{:.1}°", state.turn_angle)
-    };
-    format!("Connected. Turn: {turn}, tilt: {:.1}°", state.tilt_angle)
+fn degrees(angle: f64) -> String {
+    format!("{angle:.1}°")
 }

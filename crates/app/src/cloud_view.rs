@@ -9,7 +9,8 @@ use fusion::CloudPoint;
 use nalgebra::{Matrix4, Vector3};
 use thiserror::Error;
 
-const MIN_DOT_PIXELS: f32 = 1.5;
+use crate::cloud_look::{Axis, Paint, Style};
+
 const MIN_MARKER_PIXELS: f32 = 6.0;
 /// Corners of a dot, and of a disc with 32 sides as in points.wgsl.
 const DOT_VERTICES: u32 = 4;
@@ -75,27 +76,6 @@ impl Dot {
 impl From<&CloudPoint> for Dot {
     fn from(point: &CloudPoint) -> Self {
         Self::new(point.position.into(), [255; 3], Vector3::zeros())
-    }
-}
-
-/// Where the colour of a cloud's points comes from.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Paint {
-    Height,
-    /// The colours of the points themselves.
-    Own,
-    /// One colour for all: red, green and blue from 0 to 1.
-    Same([f32; 3]),
-}
-
-impl Paint {
-    /// As `paint` in points.wgsl.
-    fn code(self) -> [f32; 4] {
-        match self {
-            Self::Height => [0.0; 4],
-            Self::Own => [0.0, 0.0, 0.0, 1.0],
-            Self::Same([red, green, blue]) => [red, green, blue, 2.0],
-        }
     }
 }
 
@@ -171,13 +151,36 @@ impl Uploader {
 struct View {
     matrix: [[f32; 4]; 4],
     size: [f32; 2],
-    heights: [f32; 2],
-    dot_size: f32,
-    min_dot_size: f32,
     marker_size: f32,
     marker_growth: f32,
     paint: [f32; 4],
+    ramp: [f32; 4],
     light: [f32; 4],
+    lowest: [f32; 4],
+    highest: [f32; 4],
+}
+
+impl View {
+    /// Fills in the part that belongs to one cloud.
+    fn with_style(mut self, style: &Style) -> Self {
+        let axis = |axis: Axis| f32::from(axis as u8);
+        (self.paint, self.ramp) = match style.paint {
+            Paint::Own => ([0.0; 4], [0.0; 4]),
+            Paint::Same(color) => {
+                let [red, green, blue] = color.map(|c| f32::from(c) / 255.0);
+                ([red, green, blue, 1.0], [0.0; 4])
+            }
+            Paint::Along(along, [low, high]) => {
+                ([0.0, 0.0, 0.0, 2.0], [low, high, axis(along), 0.0])
+            }
+        };
+        self.ramp[3] = style.dot_pixels;
+        self.light[3] = f32::from(u8::from(style.is_shaded));
+        for (i, [low, high]) in style.kept.into_iter().enumerate() {
+            (self.lowest[i], self.highest[i]) = (low, high);
+        }
+        self
+    }
 }
 
 // The graphics card refuses other sizes when the window opens.
@@ -317,7 +320,7 @@ pub enum Place {
 /// One picture of clouds and markers.
 pub struct Picture {
     pub place: Place,
-    pub clouds: Vec<(Cloud, Paint)>,
+    pub clouds: Vec<(Cloud, Style)>,
     /// Few enough to send again for every picture.
     pub markers: Vec<MarkerDot>,
     pub matrix: Matrix4<f32>,
@@ -325,10 +328,7 @@ pub struct Picture {
     pub light: Vector3<f32>,
     /// Width and height in pixels.
     pub size: [f32; 2],
-    /// Heights with the first and last colour, in millimetres.
-    pub heights: [f32; 2],
-    /// Diameters in millimetres.
-    pub dot_size: f32,
+    /// Diameter in millimetres.
     pub marker_size: f32,
     /// Pixels covered by 1 mm at a distance of 1 mm.
     pub magnification: f32,
@@ -346,19 +346,17 @@ impl CallbackTrait for Picture {
         let Some(renderer) = resources.get_mut::<Renderer>() else {
             return Vec::new();
         };
-        let view = |paint: Paint| View {
+        let view = View {
             matrix: self.matrix.into(),
             size: self.size,
-            heights: self.heights,
-            dot_size: self.dot_size * self.magnification,
-            min_dot_size: MIN_DOT_PIXELS,
             marker_size: self.marker_size,
             marker_growth: MIN_MARKER_PIXELS / (self.marker_size * self.magnification),
-            paint: paint.code(),
             light: self.light.push(0.0).into(),
+            ..View::zeroed()
         };
-        let clouds = self.clouds.iter().map(|(cloud, paint)| {
-            let group = renderer.points.bind(device, queue, &view(*paint));
+        let clouds = self.clouds.iter().map(|(cloud, style)| {
+            let view = view.with_style(style);
+            let group = renderer.points.bind(device, queue, &view);
             (cloud.clone(), group)
         });
         let clouds = clouds.collect();
@@ -370,7 +368,7 @@ impl CallbackTrait for Picture {
                 mapped_at_creation: false,
             });
             queue.write_buffer(&buffer, 0, bytemuck::cast_slice(&self.markers));
-            let group = renderer.markers.bind(device, queue, &view(Paint::Own));
+            let group = renderer.markers.bind(device, queue, &view);
             (buffer, group, self.markers.len() as u32)
         });
         let ready = Ready { clouds, markers };

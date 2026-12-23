@@ -1,20 +1,36 @@
 //! Desktop window and 3D view (epic 9).
 
+mod browser_panel;
 mod buttons;
 mod camera;
 mod camera_panel;
+mod cloud_card;
+mod cloud_look;
 mod cloud_view;
+mod commands;
 mod controller;
 mod distance_gauge;
 #[cfg(test)]
 mod fake_scanner;
+mod forms;
 mod library;
 mod loading;
 mod log_file;
+mod look;
+mod mouse;
+mod navigation;
 mod picking;
+mod preferences;
 mod project_desk;
 mod project_panel;
+mod ribbon;
+mod scan_card;
+mod scan_scene;
+mod scan_strip;
+mod scene;
+mod status_bar;
 mod table_scan;
+mod title_bar;
 mod tracking_warning;
 mod turntable_panel;
 mod viewer;
@@ -36,7 +52,9 @@ fn main() -> Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([640.0, 400.0]),
+            .with_min_inner_size([900.0, 560.0])
+            // title_bar.rs draws the bar instead of Windows.
+            .with_decorations(false),
         depth_buffer: DEPTH_BITS,
         ..Default::default()
     };

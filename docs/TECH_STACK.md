@@ -12,7 +12,7 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). The methods
 | First scan mode | **Single-line laser** | No ambiguity about which line is which |
 | Ways to scan | **Turntable and handheld** | Same marker tracking for both. Turntable first, because single-line mode is enough for it |
 | Audience | **Personal use, on this PC** (2026-12-21) | Practical choices win over a commercial look or wide hardware support |
-| Interface | **`egui`** | Simplest way to show live 3D |
+| Interface | **`egui`** with SolidCraft's interface kit | Simplest way to show live 3D, and close to SolidCraft for a possible move there |
 | Revopoint DLLs | **Not used** | Possible exception: Full-field HD (story H-01) |
 
 ## Core tools
@@ -50,7 +50,9 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). The methods
 
 | Need | Library | Version | Notes |
 |---|---|---|---|
-| Window and controls | `eframe` / `egui` | 0.38.1 | Simple and suited to live data |
+| Window and controls | `eframe` / `egui` | 0.38.1 | Simple and suited to live data. SolidCraft's changed copy in `vendor/`, with `winit` 0.30.13, because the kit needs it |
+| Ribbon, tree, cards, theme | SolidCraft's `ui-kit`, `theme` and `ui-text` | 0.70.0 | Copied to `vendor/`, see [its README](../vendor/README.md). MIT or Apache 2.0 |
+| Typefaces | IBM Plex Sans and Mono | – | In `crates/app/fonts/`. SIL Open Font Licence |
 | 3D view | `wgpu` | **30.x** | Shares the GPU with processing |
 | Opening files | Our own project screen | – | Main way to open scans (U-06) |
 | Picking files elsewhere | Arke's integration API, version 1 | Arke 0.14.1 | Optional (U-08). JSON through `arke.exe --api`: `open`, `state`, `search`. [Documentation](https://github.com/Koimsurai/Arke/blob/HEAD/docs/integration.md) |
@@ -103,6 +105,7 @@ scanner-app/
 │  ├─ fusion/       merging, mesh, export
 │  ├─ cli/          test and diagnostic commands
 │  └─ app/          windows and 3D view
+├─ vendor/          SolidCraft's interface kit with its egui, unchanged
 └─ testdata/        short recordings and synthetic images
 ```
 
@@ -130,7 +133,7 @@ flowchart LR
 4. **Development outside OneDrive.** Raw recording is about 20 GB per minute. Drive A: had 494 GB free, C: 441 GB and B: 213 GB on 2026-12-21.
 5. **Arke stays optional.** The app only exchanges messages with it, uses none of its code (AGPL licence), and works without it.
 6. **CAD work belongs in SolidCraft.** Our app ends at a clean, correctly sized mesh or point cloud (M-07). It aligns scans of the same part with each other (epic 13), but not with a CAD model. SolidCraft stays optional too.
-7. **Reused code keeps its notices.** Anything taken from an Apache 2.0 project such as SolidCore keeps its licence and attribution files.
+7. **Reused code keeps its notices.** Anything taken from an Apache 2.0 project such as SolidCore keeps its licence and attribution files. SolidCraft's code may be used, but not its name, logo or icons.
 8. **Clean code origin.** No Revopoint DLLs, no pasted decompiled code, and no CloudClean code, since it has no licence. We use protocol facts and write our own implementation.
 
 ## Alternatives not chosen
