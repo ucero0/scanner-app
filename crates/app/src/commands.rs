@@ -16,18 +16,19 @@ pub enum Command {
     StopTurntable,
     /// Opens a card, or closes it when it is open.
     Toggle(Card),
-    CloseProject,
+    ClosePart,
     /// Puts the part on zero along its own axes, or back to those of its first scan.
     AlignOrigin,
     ResetOrigin,
-    /// Only the scans of the project, or only its clean cloud.
+    /// Only the scans of the part, or only its merged body.
     ShowPartScans,
-    ShowCleanCloud,
+    ShowMergedBody,
     LookFrom(Side),
     Fit,
     ToggleMarkers,
     ToggleCameras,
     ToggleGrid,
+    ToggleOrigin,
     ToggleTheme,
 }
 
@@ -36,20 +37,20 @@ pub enum Command {
 pub enum Card {
     Scan,
     Turntable,
-    NewProject,
+    NewPart,
     AddScan,
     Merge,
-    Cloud(CloudId),
+    Body(BodyId),
     Preferences,
 }
 
-/// A point cloud on screen.
+/// A body: a point cloud on screen.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum CloudId {
+pub enum BodyId {
     /// The new or opened scan.
     Scan,
-    /// All scans of the project in one.
-    Clean,
-    /// A scan of the project, by name.
-    Part(String),
+    /// All scans of the part in one.
+    Merged,
+    /// A scan of the part, by name.
+    OfPart(String),
 }

@@ -1,4 +1,4 @@
-//! Finds saved scans, recordings and projects on disk.
+//! Finds saved scans, recordings and parts on disk.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ const LASER_IMAGES: &str = "laserPlane/imgD3";
 pub enum Kind {
     Scan,
     Recording,
-    Project,
+    Part,
 }
 
 impl Kind {
@@ -26,14 +26,14 @@ impl Kind {
         if path.join("session.toml").is_file() {
             return Some(Self::Recording);
         }
-        project::is_project(path).then_some(Self::Project)
+        part::is_part(path).then_some(Self::Part)
     }
 
     pub fn folder(self) -> &'static str {
         match self {
             Self::Scan => "scans",
             Self::Recording => "recordings",
-            Self::Project => "projects",
+            Self::Part => "projects",
         }
     }
 }

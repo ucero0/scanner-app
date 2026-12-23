@@ -2,14 +2,14 @@
 
 use eframe::egui::{self, Color32, Rect, Ui};
 use fusion::Extent;
-use nalgebra::Point3;
+use nalgebra::{Isometry3, Point3};
 use scanning::{MapMarker, Update};
 
 use crate::camera::{Camera, Side};
 use crate::cloud_look::{Axis, CloudLook, Coloring};
 use crate::cloud_view::{Dot, MarkerDot, Place, TooManyPoints, Uploader};
 use crate::mouse::Mouse;
-use crate::scene::{Drawing, Scene, Shown, wants_everything};
+use crate::scene::{Drawing, Guides, Scene, Shown, wants_everything};
 
 /// Markers that the scanner sees now, and all others.
 pub const IN_VIEW: Color32 = Color32::from_rgb(60, 225, 75);
@@ -19,6 +19,8 @@ pub struct ScanScene {
     pub shown: Option<Shown>,
     pub markers: Vec<MapMarker>,
     pub is_cloud_visible: bool,
+    /// The eye of the folder that the cloud is in.
+    pub is_folder_visible: bool,
     pub are_markers_visible: bool,
     pub camera: Camera,
     /// Keeps a growing cloud in view, until the user moves the camera.
@@ -31,6 +33,7 @@ impl ScanScene {
             shown: None,
             markers: Vec::new(),
             is_cloud_visible: true,
+            is_folder_visible: true,
             are_markers_visible: true,
             camera: Camera::around(Point3::origin(), 50.0),
             follows: true,
@@ -42,6 +45,7 @@ impl ScanScene {
         self.shown = None;
         self.markers.clear();
         self.is_cloud_visible = true;
+        self.is_folder_visible = true;
         self.follows = true;
         self.camera.look_from(Side::Corner);
     }
@@ -105,7 +109,8 @@ impl ScanScene {
     }
 
     fn visible_cloud(&self) -> Option<&Shown> {
-        let shown = self.shown.as_ref().filter(|_| self.is_cloud_visible);
+        let is_visible = self.is_cloud_visible && self.is_folder_visible;
+        let shown = self.shown.as_ref().filter(|_| is_visible);
         shown.filter(|shown| !shown.cloud.is_empty())
     }
 
@@ -141,7 +146,7 @@ impl ScanScene {
         ui: &mut Ui,
         area: Rect,
         mouse: Mouse,
-        shows_grid: bool,
+        guides: Guides,
         is_scanning: bool,
     ) -> egui::Response {
         let markers = self.visible_markers().iter();
@@ -149,7 +154,8 @@ impl ScanScene {
             place: Place::Main,
             clouds: self.visible_cloud().into_iter().collect(),
             markers: markers.map(|m| marker_dot(m, is_scanning)).collect(),
-            shows_grid,
+            placement: Isometry3::identity(),
+            guides,
             mouse,
         };
         let mut camera = self.camera;

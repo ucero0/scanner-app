@@ -196,7 +196,7 @@ const DRAWINGS: &[(&str, &str, &str)] = &[
         "<svg><circle cx='14' cy='42' r='5' fill='#a0a0a0'/><circle cx='24' cy='26' r='5' fill='#4090e0'/><circle cx='32' cy='44' r='5' fill='#4090e0'/><circle cx='40' cy='18' r='5' fill='#4090e0'/><circle cx='46' cy='36' r='5' fill='#a0a0a0'/><circle cx='54' cy='24' r='4' fill='#a0a0a0'/><circle cx='20' cy='54' r='4' fill='#a0a0a0'/><circle cx='44' cy='54' r='4' fill='#4090e0'/></svg>",
     ),
     (
-        "clean",
+        "merged",
         "app",
         "<svg><path d='M8 44C16 24 26 18 34 20C44 22 50 30 56 44Z' fill='#4090e0'/><circle cx='16' cy='52' r='3.5' fill='currentColor'/><circle cx='28' cy='52' r='3.5' fill='currentColor'/><circle cx='40' cy='52' r='3.5' fill='currentColor'/><circle cx='52' cy='52' r='3.5' fill='currentColor'/><circle cx='10' cy='30' r='3.5' fill='currentColor'/><circle cx='18' cy='18' r='3.5' fill='currentColor'/><circle cx='48' cy='18' r='3.5' fill='currentColor'/></svg>",
     ),
@@ -204,11 +204,6 @@ const DRAWINGS: &[(&str, &str, &str)] = &[
         "part",
         "app",
         "<svg><path d='M32 6L55 19L32 32L9 19Z' fill='#a0a0a0'/><path d='M9 19L32 32L32 58L9 45Z' fill='#4090e0'/><path d='M55 19L32 32L32 58L55 45Z' fill='#2070c0'/></svg>",
-    ),
-    (
-        "position",
-        "app",
-        "<svg><path d='M14 52L50 52' fill='none' stroke='currentColor' stroke-width='6'/><path d='M20 12L44 12L44 46L20 46Z' fill='#4090e0'/></svg>",
     ),
     (
         "recording",
@@ -284,6 +279,26 @@ const DRAWINGS: &[(&str, &str, &str)] = &[
         "grid",
         "app",
         "<svg><path d='M8 20L56 20M8 44L56 44M20 8L20 56M44 8L44 56' fill='none' stroke='currentColor' stroke-width='4'/></svg>",
+    ),
+    (
+        "axes",
+        "app",
+        "<svg><path d='M24 40L24 8' fill='none' stroke='#4090e0' stroke-width='5'/><path d='M24 40L56 40' fill='none' stroke='#d05050' stroke-width='5'/><path d='M24 40L8 56' fill='none' stroke='currentColor' stroke-width='5'/></svg>",
+    ),
+    (
+        "origin_point",
+        "app",
+        "<svg><circle cx='32' cy='32' r='14' fill='#4090e0'/><circle cx='32' cy='32' r='6' fill='currentColor'/></svg>",
+    ),
+    (
+        "axis",
+        "app",
+        "<svg><path d='M10 54L54 10' fill='none' stroke='#4090e0' stroke-width='6'/></svg>",
+    ),
+    (
+        "plane",
+        "app",
+        "<svg><path d='M20 16L58 16L44 48L6 48Z' fill='#4090e0'/></svg>",
     ),
     (
         "theme",

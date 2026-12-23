@@ -1,10 +1,12 @@
-//! The tree of a part, as it is saved: the part, its positions, and the scans
-//! of each position (story A-04).
+//! A part as it is saved: its scans in one flat list, each with the movement
+//! that puts it in its place (stories A-04 and A-11).
 
 use nalgebra::{Isometry3, Quaternion, Translation3, UnitQuaternion};
 use serde::{Deserialize, Serialize};
 
-pub const VERSION: u32 = 1;
+use crate::Spacing;
+
+pub const VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tree {
@@ -15,27 +17,32 @@ pub struct Tree {
     /// first scan decides where zero is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_axes: Option<Motion>,
-    #[serde(default, rename = "position")]
-    pub positions: Vec<Position>,
+    /// Joins all scans into one body. `None` while they are separate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge: Option<Merge>,
+    /// In the order in which they were added.
+    #[serde(default, rename = "scan")]
+    pub scans: Vec<Scan>,
 }
 
-/// One way in which the part stood on the plate.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Position {
-    pub name: String,
-    /// Moves points of this position to the part.
-    pub to_part: Motion,
-    #[serde(rename = "scan")]
-    pub scans: Vec<Scan>,
+/// The feature that joins all scans into one clean body, like SolidCraft's
+/// Combine. It is calculated again whenever the scans change.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct Merge {
+    /// In millimetres.
+    pub spacing: Spacing,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Scan {
     pub name: String,
-    /// In the project's folder for scans.
+    /// In the part's folder for scans.
     pub file: String,
-    /// Moves the points in the file to its position.
-    pub to_position: Motion,
+    /// Scans with the same number saw the part at the same place on the plate.
+    /// The markers join them, so they only move together.
+    pub setup: u32,
+    /// Moves the points in the file to the part.
+    pub to_part: Motion,
 }
 
 /// A turn and a shift, in a form that reads back exactly.
@@ -82,19 +89,32 @@ impl Default for Tree {
             version: VERSION,
             next_file: 1,
             to_axes: None,
-            positions: Vec::new(),
+            merge: None,
+            scans: Vec::new(),
         }
     }
 }
 
 impl Tree {
-    /// Every scan with the movement that brings its points to the part.
-    pub fn scans(&self) -> impl Iterator<Item = (&Scan, Isometry3<f64>)> {
-        self.positions.iter().flat_map(|position| {
-            let to_part = position.to_part.0;
-            let scans = position.scans.iter();
-            scans.map(move |scan| (scan, to_part * scan.to_position.0))
-        })
+    /// The scans of every setup, in the order of their first scans.
+    pub fn setups(&self) -> Vec<Vec<&Scan>> {
+        let mut setups: Vec<Vec<&Scan>> = Vec::new();
+        for scan in &self.scans {
+            match setups.iter_mut().find(|s| s[0].setup == scan.setup) {
+                Some(setup) => setup.push(scan),
+                None => setups.push(vec![scan]),
+            }
+        }
+        setups
+    }
+
+    /// For a scan that no markers join to the others.
+    pub fn new_setup(&self) -> u32 {
+        self.scans
+            .iter()
+            .map(|s| s.setup)
+            .max()
+            .map_or(1, |n| n + 1)
     }
 
     /// The movement from the part to where it is shown and exported.
@@ -103,20 +123,14 @@ impl Tree {
             .map_or_else(Isometry3::identity, |motion| motion.0)
     }
 
-    /// Takes a scan out, and its position too when nothing else is in it. The
-    /// others keep their places.
+    /// Takes a scan out. The others keep their places.
     pub fn remove(&mut self, name: &str) -> Option<Scan> {
-        let (place, index) = self.positions.iter().enumerate().find_map(|(place, p)| {
-            let index = p.scans.iter().position(|scan| scan.name == name)?;
-            Some((place, index))
-        })?;
-        let scan = self.positions[place].scans.remove(index);
-        if self.positions[place].scans.is_empty() {
-            self.positions.remove(place);
-        }
-        if self.positions.is_empty() {
+        let index = self.scans.iter().position(|scan| scan.name == name)?;
+        let scan = self.scans.remove(index);
+        if self.scans.is_empty() {
             // The next first scan can lie anywhere.
             self.to_axes = None;
+            self.merge = None;
         }
         Some(scan)
     }

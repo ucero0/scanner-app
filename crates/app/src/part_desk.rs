@@ -1,4 +1,4 @@
-//! Works on a project on another thread, so that the window never freezes
+//! Works on a part on another thread, so that the window never freezes
 //! (story A-08). It draws nothing.
 
 use std::path::{Path, PathBuf};
@@ -8,7 +8,8 @@ use std::thread;
 use anyhow::{Context, Result};
 use eframe::egui;
 use fusion::{Cloud, CloudPoint, Extent};
-use project::{Base, Evidence, Match, OwnAxes, Placed, Position, Project, ProjectError, Spacing};
+use nalgebra::Isometry3;
+use part::{Base, Evidence, Match, Merge, OwnAxes, Part, PartError, Placed, Scan};
 use rayon::prelude::*;
 
 use crate::notice::Notice;
@@ -19,7 +20,6 @@ use crate::scene::Drawing;
 pub struct NewScan {
     pub file: PathBuf,
     pub name: String,
-    pub position: String,
 }
 
 #[derive(Debug)]
@@ -27,7 +27,9 @@ pub enum Task {
     Add(NewScan),
     AddByPoints(NewScan, [Match; 3]),
     Remove(String),
-    Merge(Spacing),
+    /// Joins all scans into one body, or changes how.
+    Merge(Merge),
+    DeleteMerge,
     /// Puts the part on zero along its own axes (story A-10).
     AlignOrigin,
     /// Back to the axes of the first scan.
@@ -37,11 +39,11 @@ pub enum Task {
 pub enum News {
     /// Every scan by name, in its place.
     Scans(Vec<(String, Drawing)>),
-    /// The merged cloud.
-    Clean(Drawing),
-    /// A scan that is not in the project yet, to click on.
+    /// `None` when the scans are separate bodies.
+    Merged(Option<Drawing>),
+    /// A scan that is not in the part yet, to click on.
     ToClick(NewScan, Drawing),
-    /// The scan is in the project now.
+    /// The scan is in the part now.
     Added,
     /// The part has other axes, so all clouds that follow are in new places.
     Turned,
@@ -50,17 +52,18 @@ pub enum News {
 enum Message {
     News(News),
     /// The last one. The text says what was done.
-    Done(Option<Project>, Result<String>),
+    Done(Option<Part>, Result<String>),
 }
 
 pub struct Desk {
     context: egui::Context,
     folder: Option<PathBuf>,
     /// Away while a thread works on it.
-    project: Option<Project>,
+    part: Option<Part>,
     /// As they were before the running work.
-    positions: Vec<Position>,
-    has_own_axes: bool,
+    scans: Vec<Scan>,
+    own_axes: Option<Isometry3<f64>>,
+    merge: Option<Merge>,
     work: Option<Receiver<Message>>,
     notice: Option<Notice>,
 }
@@ -70,9 +73,10 @@ impl Desk {
         Self {
             context,
             folder: None,
-            project: None,
-            positions: Vec::new(),
-            has_own_axes: false,
+            part: None,
+            scans: Vec::new(),
+            own_axes: None,
+            merge: None,
             work: None,
             notice: None,
         }
@@ -86,13 +90,18 @@ impl Desk {
         self.work.is_some()
     }
 
-    pub fn positions(&self) -> &[Position] {
-        &self.positions
+    /// In the order in which they were added.
+    pub fn scans(&self) -> &[Scan] {
+        &self.scans
     }
 
-    /// Whether the part has its own axes, and not those of its first scan.
-    pub fn has_own_axes(&self) -> bool {
-        self.has_own_axes
+    /// Moves the part from the axes of its first scan to its own.
+    pub fn own_axes(&self) -> Option<Isometry3<f64>> {
+        self.own_axes
+    }
+
+    pub fn merge(&self) -> Option<Merge> {
+        self.merge
     }
 
     pub fn notice(&self) -> Option<&Notice> {
@@ -103,31 +112,33 @@ impl Desk {
         self.notice = Some(Notice::Problem(problem));
     }
 
-    /// Opens a project, or starts an empty one that is written with its first
+    /// Opens a part, or starts an empty one that is written with its first
     /// scan. Returns whether it began.
     pub fn open(&mut self, folder: PathBuf) -> bool {
         if self.is_working() {
             return false;
         }
-        self.project = None;
-        self.positions.clear();
+        self.part = None;
+        self.scans.clear();
+        self.own_axes = None;
+        self.merge = None;
         self.folder = Some(folder.clone());
         self.run(move |report| {
-            let project = match Project::open(&folder) {
-                Err(ProjectError::NoProject(_)) => Project::new(&folder),
+            let part = match Part::open(&folder) {
+                Err(PartError::NoPart(_)) => Part::new(&folder),
                 Err(error) => return (None, Err(error.into())),
-                Ok(project) => project,
+                Ok(part) => part,
             };
-            let result = show(&project, report).map(|()| String::new());
-            (Some(project), result)
+            let result = show(&part, report).map(|()| String::new());
+            (Some(part), result)
         });
         true
     }
 
     pub fn close(&mut self) {
         if !self.is_working() {
-            self.project = None;
-            self.positions.clear();
+            self.part = None;
+            self.scans.clear();
             self.folder = None;
             self.notice = None;
         }
@@ -137,21 +148,21 @@ impl Desk {
         if self.is_working() {
             return;
         }
-        let Some(mut project) = self.project.take() else {
+        let Some(mut part) = self.part.take() else {
             return;
         };
         self.run(move |report| {
-            let result = perform(&mut project, task, report);
-            (Some(project), result)
+            let result = perform(&mut part, task, report);
+            (Some(part), result)
         });
     }
 
-    /// Reads a scan to click on. The project stays as it is.
+    /// Reads a scan to click on. The part stays as it is.
     pub fn prepare_clicks(&mut self, scan: NewScan) {
         if self.is_working() {
             return;
         }
-        let project = self.project.take();
+        let part = self.part.take();
         self.run(move |report| {
             let cloud = fusion::read_ply(&scan.file)
                 .with_context(|| format!("could not open {}", scan.file.display()));
@@ -159,7 +170,7 @@ impl Desk {
                 report(News::ToClick(scan, Drawing::new(&cloud, 0.0)));
                 String::new()
             });
-            (project, result)
+            (part, result)
         });
     }
 
@@ -167,15 +178,16 @@ impl Desk {
     pub fn next_news(&mut self) -> Option<News> {
         match self.work.as_ref()?.try_recv() {
             Ok(Message::News(news)) => return Some(news),
-            Ok(Message::Done(project, result)) => {
-                let positions = project.as_ref().map(|p| p.positions().to_vec());
-                self.positions = positions.unwrap_or_default();
-                self.has_own_axes = project.as_ref().is_some_and(Project::has_own_axes);
-                if project.is_none() {
+            Ok(Message::Done(part, result)) => {
+                let scans = part.as_ref().map(|p| p.scans().to_vec());
+                self.scans = scans.unwrap_or_default();
+                self.own_axes = part.as_ref().and_then(Part::own_axes);
+                self.merge = part.as_ref().and_then(Part::merge);
+                if part.is_none() {
                     // It could not be opened, so another one can be chosen.
                     self.folder = None;
                 }
-                self.project = project;
+                self.part = part;
                 self.notice = match result {
                     Ok(text) => (!text.is_empty()).then_some(Notice::Done(text)),
                     Err(error) => Some(Notice::Problem(sentence(&error))),
@@ -183,10 +195,10 @@ impl Desk {
             }
             Err(TryRecvError::Empty) => return None,
             Err(TryRecvError::Disconnected) => {
-                self.project = None;
-                self.positions.clear();
+                self.part = None;
+                self.scans.clear();
                 self.folder = None;
-                self.warn("The calculations stopped early. Open the project again.".to_owned());
+                self.warn("The calculations stopped early. Open the part again.".to_owned());
             }
         }
         self.work = None;
@@ -195,20 +207,20 @@ impl Desk {
 
     fn run(
         &mut self,
-        work: impl FnOnce(Report) -> (Option<Project>, Result<String>) + Send + 'static,
+        work: impl FnOnce(Report) -> (Option<Part>, Result<String>) + Send + 'static,
     ) {
         let (sender, messages): (Sender<Message>, _) = channel();
         let context = self.context.clone();
         thread::spawn(move || {
             // Nobody listens any more when the window has closed.
-            let (project, result) = work(&|news| {
+            let (part, result) = work(&|news| {
                 _ = sender.send(Message::News(news));
                 context.request_repaint();
             });
             if let Err(error) = &result {
-                tracing::warn!("project: {error:#}");
+                tracing::warn!("part: {error:#}");
             }
-            _ = sender.send(Message::Done(project, result));
+            _ = sender.send(Message::Done(part, result));
             drop(sender);
             context.request_repaint();
         });
@@ -219,51 +231,46 @@ impl Desk {
 
 type Report<'a> = &'a dyn Fn(News);
 
-fn perform(project: &mut Project, task: Task, report: Report) -> Result<String> {
-    let (done, spacing) = match task {
-        Task::Add(NewScan {
-            file,
-            name,
-            position,
-        }) => {
-            let placed = project.add(&file, &name, &position)?;
+fn perform(part: &mut Part, task: Task, report: Report) -> Result<String> {
+    let done = match task {
+        Task::Add(NewScan { file, name }) => {
+            let placed = part.add(&file, &name)?;
             report(News::Added);
-            (added(&name, &placed), Spacing::default())
+            added(&name, &placed)
         }
-        Task::AddByPoints(scan, matches) => {
-            let NewScan {
-                file,
-                name,
-                position,
-            } = scan;
-            let placed = project.add_by_points(&file, &name, &position, &matches)?;
+        Task::AddByPoints(NewScan { file, name }, matches) => {
+            let placed = part.add_by_points(&file, &name, &matches)?;
             report(News::Added);
-            (added(&name, &placed), Spacing::default())
+            added(&name, &placed)
         }
         Task::Remove(name) => {
-            let kept = project.remove(&name)?;
-            let done = format!("Removed {name}. Its file is kept: {}", kept.display());
-            (done, Spacing::default())
+            let kept = part.remove(&name)?;
+            format!("Removed {name}. Its file is kept: {}", kept.display())
         }
         Task::AlignOrigin => {
-            let found = project.align_axes()?;
+            let found = part.align_axes()?;
             report(News::Turned);
-            (describe_origin(&found), Spacing::default())
+            describe_origin(&found)
         }
         Task::ResetOrigin => {
-            project.reset_axes()?;
+            part.reset_axes()?;
             report(News::Turned);
-            let done = "The part has the origin of its first scan again.".to_owned();
-            (done, Spacing::default())
+            "The part has the origin of its first scan again.".to_owned()
         }
-        Task::Merge(spacing) => {
-            merge(project, spacing, report)?;
+        Task::Merge(merge) => {
+            part.set_merge(merge)?;
+            rebuild(part, report)?;
             return Ok(String::new());
+        }
+        Task::DeleteMerge => {
+            part.delete_merge()?;
+            report(News::Merged(None));
+            return Ok("The scans are separate bodies again.".to_owned());
         }
     };
     // The change is saved, so its text must not get lost with an error.
-    show_scans(project, report)
-        .and_then(|()| merge(project, spacing, report))
+    show_scans(part, report)
+        .and_then(|()| rebuild(part, report))
         .with_context(|| format!("{done} But the view is not up to date"))?;
     Ok(done)
 }
@@ -296,35 +303,49 @@ fn added(name: &str, placed: &Placed) -> String {
         Placed::ByPoints(fit) => ("your points and its shape".to_owned(), fit),
     };
     let (shared, error) = (fit.overlap * 100.0, fit.error);
-    format!(
+    let place = format!(
         "Added {name}, placed by {how}: {shared:.0}% of the surface is shared, typically \
          {error:.3} mm apart."
-    )
+    );
+    if matches!(placed, Placed::ByMarkers(..)) && fit.can_slide() {
+        return format!(
+            "{place} This is only right if the part was not moved on the plate: its shape can't \
+             confirm it."
+        );
+    }
+    place
 }
 
-fn show(project: &Project, report: Report) -> Result<()> {
-    show_scans(project, report)?;
-    match project.combined() {
+fn show(part: &Part, report: Report) -> Result<()> {
+    show_scans(part, report)?;
+    if part.merge().is_none() {
+        report(News::Merged(None));
+        return Ok(());
+    }
+    match part.merged_body() {
         Ok(Some(cloud)) => {
             let spacing = spacing_of(&cloud);
-            report(News::Clean(Drawing::new(&cloud, spacing)));
+            report(News::Merged(Some(Drawing::new(&cloud, spacing))));
         }
         // It can be made again at any time.
-        Ok(None) | Err(_) => merge(project, Spacing::default(), report)?,
+        Ok(None) | Err(_) => rebuild(part, report)?,
     }
     Ok(())
 }
 
-fn show_scans(project: &Project, report: Report) -> Result<()> {
-    let scans = project.placed_scans()?;
+fn show_scans(part: &Part, report: Report) -> Result<()> {
+    let scans = part.placed_scans()?;
     let drawings = scans.into_par_iter();
     let drawings = drawings.map(|scan| (scan.name, Drawing::new(&scan.cloud, 0.0)));
     report(News::Scans(drawings.collect()));
     Ok(())
 }
 
-fn merge(project: &Project, spacing: Spacing, report: Report) -> Result<()> {
-    let (_, points) = project.combine(spacing)?;
+fn rebuild(part: &Part, report: Report) -> Result<()> {
+    let (Some((_, points)), Some(feature)) = (part.rebuild()?, part.merge()) else {
+        report(News::Merged(None));
+        return Ok(());
+    };
     let (points, colors) = points
         .into_iter()
         .map(|p| {
@@ -342,8 +363,8 @@ fn merge(project: &Project, spacing: Spacing, report: Report) -> Result<()> {
         colors: Some(colors),
         markers: Vec::new(),
     };
-    let spacing = spacing.millimetres();
-    report(News::Clean(Drawing::new(&cloud, spacing)));
+    let spacing = feature.spacing.millimetres();
+    report(News::Merged(Some(Drawing::new(&cloud, spacing))));
     Ok(())
 }
 
@@ -367,7 +388,8 @@ fn sentence(error: &anyhow::Error) -> String {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use nalgebra::{Isometry3, Point3, Vector3};
+    use nalgebra::{Point3, Vector3};
+    use part::{Alignment, Spacing};
 
     use super::*;
 
@@ -434,16 +456,29 @@ mod tests {
     }
 
     #[test]
-    fn a_project_is_made_changed_and_opened_again() {
+    fn a_place_that_only_the_markers_show_is_not_shown_as_sure() {
+        let fit = |support| Alignment {
+            motion: Isometry3::identity(),
+            overlap: 0.9,
+            error: 0.02,
+            support,
+        };
+        let text = |support| added("a", &Placed::ByMarkers(9, fit(support)));
+        assert!(text(0.001).contains("only right if the part was not moved"));
+        assert!(!text(0.2).contains("only right"));
+        assert!(!added("a", &Placed::ByShape(fit(0.2))).contains("only right"));
+    }
+
+    #[test]
+    fn a_part_is_made_changed_and_opened_again() {
         let folder = tempfile::tempdir().unwrap();
         let file = |name: &str| folder.path().join(name);
         let lying = Isometry3::new(Vector3::new(5.0, 8.0, 30.0), Vector3::new(1.5, 0.3, 0.0));
         save_lump(&file("a.ply"), Isometry3::identity(), |z| z > -0.8);
         save_lump(&file("b.ply"), lying, |z| z < 0.8);
-        let new = |name: &str, position: &str| NewScan {
+        let new = |name: &str| NewScan {
             file: file(&format!("{name}.ply")),
             name: name.to_owned(),
-            position: position.to_owned(),
         };
         let mut desk = Desk::new(egui::Context::default());
         assert!(desk.open(file("part")));
@@ -451,43 +486,51 @@ mod tests {
         assert!(!file("part").join("project.toml").exists());
         desk.start(Task::AlignOrigin);
         assert!(finish(&mut desk).is_empty());
-        let problem = Notice::Problem("The project has no scans yet.".to_owned());
+        let problem = Notice::Problem("The part has no scans yet.".to_owned());
         assert_eq!(desk.notice(), Some(&problem));
 
-        desk.start(Task::Add(new("a", "standing")));
+        desk.start(Task::Add(new("a")));
         assert!(!desk.open(file("other")), "busy");
         assert_eq!(scan_names(&finish(&mut desk)), ["a"]);
-        desk.start(Task::Add(new("b", "lying")));
-        assert_eq!(desk.positions().len(), 1, "still shown while it works");
+        desk.start(Task::Add(new("b")));
+        assert_eq!(desk.scans().len(), 1, "still shown while it works");
         let news = finish(&mut desk);
         assert_eq!(scan_names(&news), ["a", "b"]);
         assert!(matches!(news.first(), Some(News::Added)));
-        assert!(matches!(news.last(), Some(News::Clean(d)) if d.dots.len() > 1000));
+        assert!(matches!(news.last(), Some(News::Merged(None))), "separate");
         assert!(matches!(
             desk.notice(),
             Some(Notice::Done(text)) if text.starts_with("Added b, placed by its shape")
         ));
-        assert_eq!(desk.positions().len(), 2);
+        assert_eq!(desk.scans().len(), 2);
+
+        let merge = Merge {
+            spacing: Spacing::new(0.5).unwrap(),
+        };
+        desk.start(Task::Merge(merge));
+        let news = finish(&mut desk);
+        assert!(matches!(&news[..], [News::Merged(Some(d))] if d.dots.len() > 1000));
+        assert_eq!(desk.merge(), Some(merge));
 
         // A failure changes nothing and says why.
-        desk.start(Task::Add(new("b", "lying")));
+        desk.start(Task::Add(new("b")));
         assert!(finish(&mut desk).is_empty());
         let problem = Notice::Problem("There is already a scan called b.".to_owned());
         assert_eq!(desk.notice(), Some(&problem));
-        assert_eq!(desk.positions().len(), 2);
+        assert_eq!(desk.scans().len(), 2);
 
         for (task, has_own_axes) in [(Task::AlignOrigin, true), (Task::ResetOrigin, false)] {
             desk.start(task);
             let news = finish(&mut desk);
             assert!(matches!(
                 news[..],
-                [News::Turned, News::Scans(_), News::Clean(_)]
+                [News::Turned, News::Scans(_), News::Merged(Some(_))]
             ));
-            assert_eq!(desk.has_own_axes(), has_own_axes);
+            assert_eq!(desk.own_axes().is_some(), has_own_axes);
             assert!(matches!(desk.notice(), Some(Notice::Done(_))));
         }
 
-        desk.prepare_clicks(new("b", "side"));
+        desk.prepare_clicks(new("b"));
         assert!(matches!(finish(&mut desk)[..], [News::ToClick(..)]));
         desk.start(Task::Remove("a".to_owned()));
         assert_eq!(scan_names(&finish(&mut desk)), ["b"]);
@@ -496,6 +539,10 @@ mod tests {
         assert!(desk.open(file("part")));
         assert_eq!(scan_names(&finish(&mut desk)), ["b"]);
         assert_eq!(desk.notice(), None);
+        assert_eq!(desk.merge(), Some(merge), "keeps its spacing");
+        desk.start(Task::DeleteMerge);
+        assert!(matches!(finish(&mut desk)[..], [News::Merged(None)]));
+        assert_eq!(desk.merge(), None);
 
         desk.close();
         std::fs::write(file("part").join("project.toml"), "damaged").unwrap();

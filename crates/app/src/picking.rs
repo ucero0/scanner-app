@@ -2,7 +2,7 @@
 //! A-08).
 
 use nalgebra::{Matrix4, Point3, Vector2};
-use project::Match;
+use part::Match;
 use rayon::prelude::*;
 
 /// How close to a point a click must be, in points of the screen.
@@ -47,7 +47,7 @@ pub fn on_screen(
 pub enum Side {
     /// The scan that is being added.
     New,
-    /// The project.
+    /// The part.
     Part,
 }
 

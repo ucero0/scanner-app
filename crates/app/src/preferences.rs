@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use crate::library::{self, Kind};
 use crate::log_file;
 use crate::mouse::Preset;
+use crate::origin::OriginEyes;
+use crate::scene::Guides;
 
 const NAME: &str = "window.toml";
 
@@ -19,6 +21,8 @@ pub struct Preferences {
     pub mouse: Preset,
     pub is_dark: bool,
     pub shows_grid: bool,
+    pub shows_origin: bool,
+    pub origin_eyes: OriginEyes,
 }
 
 impl Default for Preferences {
@@ -27,6 +31,8 @@ impl Default for Preferences {
             mouse: Preset::default(),
             is_dark: true,
             shows_grid: true,
+            shows_origin: true,
+            origin_eyes: OriginEyes::default(),
         }
     }
 }
@@ -54,6 +60,13 @@ impl Preferences {
         })
     }
 
+    pub fn guides(&self) -> Guides {
+        Guides {
+            grid: self.shows_grid,
+            origin: self.shows_origin.then_some(self.origin_eyes),
+        }
+    }
+
     pub fn save(&self) -> Result<()> {
         let file = file();
         let text = toml::to_string(self)?;
@@ -67,6 +80,7 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::origin::OriginItem;
 
     #[test]
     fn choices_survive_and_damage_does_not_stop_the_window() {
@@ -74,6 +88,8 @@ mod tests {
             mouse: Preset::Blender,
             is_dark: false,
             shows_grid: false,
+            shows_origin: false,
+            origin_eyes: OriginEyes::default().with(OriginItem::XY, true),
         };
         let text = toml::to_string(&chosen).unwrap();
         assert_eq!(Preferences::read(&text), chosen);

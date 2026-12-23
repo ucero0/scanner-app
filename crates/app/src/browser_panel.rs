@@ -12,9 +12,25 @@ use solidcraft_ui_kit::frame::Side;
 use solidcraft_ui_kit::menu::Item as MenuItem;
 use solidcraft_ui_kit::{Container, Row, SHELL_GAP, Surface};
 
-use crate::commands::CloudId;
+use crate::commands::BodyId;
+use crate::origin::OriginItem;
+use crate::preferences::Preferences;
 
 pub const WIDTH: f32 = 250.0;
+
+/// The two things that the 3D view can show. Each has its own origin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Owner {
+    Scan,
+    Part,
+}
+
+/// What was done to the bodies of a part. Each can be deleted again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Feature {
+    AlignOrigin,
+    Merge,
+}
 
 /// What a line of the tree stands for.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -22,39 +38,48 @@ pub enum Item {
     /// The new or opened scan with its points and markers.
     Scan,
     Markers,
-    Cloud(CloudId),
-    /// The open project.
+    Origin(Owner),
+    OriginPart(Owner, OriginItem),
+    /// The folder of all bodies. It hides them without closing their eyes.
+    Bodies(Owner),
+    Body(BodyId),
+    /// In the timeline, not in the tree.
+    Feature(Feature),
+    /// The open part.
     Part,
-    Position(String),
     SavedScans,
     SavedScan(PathBuf),
     Recordings,
     Recording(PathBuf),
-    Projects,
-    Project(PathBuf),
+    SavedParts,
+    SavedPart(PathBuf),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Open,
-    EditCloud,
+    EditBody,
+    EditFeature,
+    DeleteFeature,
     /// Hides the other clouds.
     ShowOnly,
-    AddToProject,
+    AddToPart,
     TakeOut,
-    CloseProject,
+    ClosePart,
     Refresh,
 }
 
 impl Action {
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Open => "Open",
-            Self::EditCloud => "Edit",
+            Self::EditBody => "Edit",
+            Self::EditFeature => "Edit Feature",
+            Self::DeleteFeature => "Delete",
             Self::ShowOnly => "Show Only This",
-            Self::AddToProject => "Add to Project",
-            Self::TakeOut => "Take Out of the Project",
-            Self::CloseProject => "Close Project",
+            Self::AddToPart => "Add to Part",
+            Self::TakeOut => "Take Out of the Part",
+            Self::ClosePart => "Close Part",
             Self::Refresh => "Refresh",
         }
     }
@@ -62,10 +87,10 @@ impl Action {
     fn icon(self) -> &'static str {
         match self {
             Self::Open => "open",
-            Self::EditCloud => "settings",
+            Self::EditBody | Self::EditFeature => "settings",
             Self::ShowOnly => "eye",
-            Self::AddToProject => "add_scan",
-            Self::TakeOut | Self::CloseProject => "close",
+            Self::AddToPart => "add_scan",
+            Self::DeleteFeature | Self::TakeOut | Self::ClosePart => "close",
             Self::Refresh => "refresh",
         }
     }
@@ -82,7 +107,9 @@ pub struct Line {
     pub folds: Option<bool>,
     /// Whether it is visible, for things in the 3D view.
     pub eye: Option<bool>,
-    /// Whether the 3D view shows it now, for the scan and the project.
+    /// Hidden together with the folder that it is in.
+    pub is_dimmed: bool,
+    /// Whether the 3D view shows it now, for the scan and the part.
     pub is_shown: Option<bool>,
     pub color: Option<Color32>,
     pub count: String,
@@ -98,6 +125,7 @@ impl Line {
             icon,
             folds: None,
             eye: None,
+            is_dimmed: false,
             is_shown: None,
             color: None,
             count: String::new(),
@@ -121,9 +149,11 @@ pub enum Choice {
     /// A double click.
     Open(Item),
     Eye(Item, bool),
-    /// The round button in front of the scan and the project.
+    /// The round button in front of the scan and the part.
     Show(Item),
     Menu(Item, Action),
+    /// The marker of the timeline goes behind so many steps.
+    RollTo(usize),
 }
 
 #[derive(Default)]
@@ -185,7 +215,7 @@ impl BrowserPanel {
                         label: &line.label,
                         name: true,
                         selected: selected == Some(id),
-                        dim: line.eye == Some(false),
+                        dim: line.is_dimmed || line.eye == Some(false),
                         radio: line.is_shown,
                         count: &line.count,
                         ..Default::default()
@@ -218,7 +248,8 @@ impl BrowserPanel {
             }
             Event::Open(id) => {
                 let line = find(id)?;
-                if let Some(is_open) = line.folds {
+                // The merged body has a form, although it has its scans below it.
+                if let (Some(is_open), false) = (line.folds, matches!(line.item, Item::Body(_))) {
                     self.folds.toggle(&line.key(), is_open);
                     return None;
                 }
@@ -236,7 +267,33 @@ impl BrowserPanel {
     }
 }
 
-fn menu_items(actions: &[Action]) -> Vec<MenuItem> {
+/// The Origin folder with the same lines as in SolidCraft.
+pub fn origin_lines(owner: Owner, preferences: &Preferences) -> impl Iterator<Item = Line> {
+    let is_shown = preferences.shows_origin;
+    let eyes = preferences.origin_eyes;
+    let folder = Line {
+        folds: Some(false),
+        eye: Some(is_shown),
+        ..Line::new(Item::Origin(owner), 1, "Origin", "axes")
+    };
+    let items = OriginItem::ALL.into_iter().map(move |item| Line {
+        eye: Some(eyes.is_open(item)),
+        is_dimmed: !is_shown,
+        ..Line::new(Item::OriginPart(owner, item), 2, item.name(), item.icon())
+    });
+    std::iter::once(folder).chain(items)
+}
+
+/// The folder that holds the bodies of a scan or a part.
+pub fn bodies_line(owner: Owner, is_shown: bool) -> Line {
+    Line {
+        folds: Some(true),
+        eye: Some(is_shown),
+        ..Line::new(Item::Bodies(owner), 1, "Bodies", "folder")
+    }
+}
+
+pub fn menu_items(actions: &[Action]) -> Vec<MenuItem> {
     let items = actions
         .iter()
         .map(|a| MenuItem::action(a.name(), a.name(), a.icon()));
@@ -274,8 +331,8 @@ mod tests {
         let scan = |name: &str| Line::new(Item::SavedScan(name.into()), 1, name, "point");
         vec![
             folder(Item::Part, 0, true),
-            folder(Item::Position("a".into()), 1, false),
-            Line::new(Item::Cloud(CloudId::Part("b".into())), 2, "b", "point"),
+            folder(Item::Bodies(Owner::Part), 1, false),
+            Line::new(Item::Body(BodyId::OfPart("b".into())), 2, "b", "point"),
             folder(Item::SavedScans, 0, true),
             scan("one"),
             scan("two"),
@@ -304,9 +361,29 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_origin_keeps_the_eyes_of_its_items() {
+        let lines = |shows_origin| {
+            let preferences = Preferences {
+                shows_origin,
+                ..Preferences::default()
+            };
+            origin_lines(Owner::Part, &preferences).collect::<Vec<_>>()
+        };
+        let (shown, hidden) = (lines(true), lines(false));
+        let labels: Vec<_> = shown.iter().map(|l| l.label.as_str()).collect();
+        assert_eq!(labels, ["Origin", "O", "X", "Y", "Z", "XY", "XZ", "YZ"]);
+        assert_eq!(shown[0].folds, Some(false), "closed at first");
+        assert_eq!((shown[0].eye, hidden[0].eye), (Some(true), Some(false)));
+        for (shown, hidden) in shown.iter().zip(&hidden).skip(1) {
+            assert_eq!(shown.eye, hidden.eye);
+            assert!(!shown.is_dimmed && hidden.is_dimmed);
+        }
+    }
+
+    #[test]
     fn events_name_the_thing_that_was_meant() {
         let mut lines = tree();
-        lines[4].menu = vec![Action::Open, Action::AddToProject];
+        lines[4].menu = vec![Action::Open, Action::AddToPart];
         let id = lines[4].id();
         let mut panel = BrowserPanel::default();
         let item = lines[4].item.clone();
@@ -319,12 +396,9 @@ mod tests {
             action: name.to_owned(),
             params: None,
         };
-        let expected = Choice::Menu(item, Action::AddToProject);
-        assert_eq!(
-            panel.react(action("Add to Project"), &lines),
-            Some(expected)
-        );
-        assert_eq!(panel.react(action("Close Project"), &lines), None);
+        let expected = Choice::Menu(item, Action::AddToPart);
+        assert_eq!(panel.react(action("Add to Part"), &lines), Some(expected));
+        assert_eq!(panel.react(action("Close Part"), &lines), None);
         assert_eq!(panel.react(Event::Open(7), &lines), None, "gone meanwhile");
     }
 }

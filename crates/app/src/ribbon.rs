@@ -13,17 +13,17 @@ const MENU_WIDTH: f32 = 200.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Scan,
-    Project,
+    Part,
     View,
 }
 
 impl Tab {
-    const ALL: [Self; 3] = [Self::Scan, Self::Project, Self::View];
+    const ALL: [Self; 3] = [Self::Scan, Self::Part, Self::View];
 
     fn name(self) -> &'static str {
         match self {
             Self::Scan => "Scan",
-            Self::Project => "Project",
+            Self::Part => "Part",
             Self::View => "View",
         }
     }

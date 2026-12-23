@@ -457,6 +457,9 @@ As a user, I want points to appear as I scan, and to rotate, pan and zoom.
 - [x] Tracking comes back by itself. In that test the user moved the scanner and no marker was in view for about 12 s; what was scanned afterwards lines up.
 - [ ] Display stays smooth and never slows capture. (Reading has its own thread: frames that don't fit in the queue are skipped, counted and shown. None were skipped in 48 s with the scanner; a long scan is still to be tried.)
 - [x] The display settings have their own tab: view, markers, camera images, grid and theme. They never change a scan.
+- [x] The origin shows as in SolidCraft: a dot at zero with the x, y and z axes in red, green and blue, as large on screen from any distance. Unlike there, points don't hide it, because zero is mostly under or inside the part. *Seen in the real window with a saved scan and a copy of a project (2026-12-23).*
+- [x] The "Origin" switch in the View tab and the eyes of the origin and of the "Bodies" folder are tried in the real window (2026-12-23).
+- [ ] The "Origin" switch in Preferences is tried in the real window.
 - [x] The window shows only settings that make a difference: laser settings for the scanner, the distance filter for the scanner and recordings, and neither for a saved scan.
 
 ### U-04 🔨 P1: Distance guide
@@ -508,7 +511,8 @@ As a user, I want to control the app with the play, M, + and − buttons on the 
 As a user, I want the app to look and work like SolidCraft, so that a later move there is easy. *The app stays a program of its own.*
 - [x] The window uses SolidCraft's own interface kit, colours and typeface, dark and light, with our own icons, because theirs may only be used in SolidCraft. *Tried in the real window with a saved scan, a project and a recording (2026-12-23).*
 - [x] It is laid out the same: title bar, ribbon with tabs, Browser tree over the 3D view, compass, tool bar at the bottom and cards on the right.
-- [x] The Browser holds the open scan, the project with its clean cloud, positions and scans, and all saved scans, recordings and projects. Each cloud has an eye, a point count and a menu, and a double click edits it.
+- [x] The Browser holds the open scan, the part with its merged body and scans, and all saved scans, recordings and projects. Each cloud has an eye, a point count and a menu, and a double click edits it.
+- [x] A scan and a part are built like a part there: an Origin folder with the point, axes and planes and a Bodies folder, with eyes as there. *SolidCraft keeps point clouds in a folder of their own; ours are the bodies. Seen in the real window (2026-12-23). The planes are hidden at first, because they would tint the points.*
 - [x] Point clouds look the same: round dots with a fixed size in pixels, coloured by the file, one colour, height, X or Y, with SolidCraft's colour ramp. The automatic range leaves out the lowest and highest 2%. Filters hide points outside a range, and hidden points can't be clicked. *The numbers are checked by tests.*
 - [x] "LASER ON", Pause, Stop and "Stop Turntable" have a strip above everything else, because another ribbon tab would hide the buttons.
 - [x] Playing `a6-bust-face-laser` still used all 88 frames per second.
@@ -638,7 +642,7 @@ As a developer, I want the licences of all libraries checked before sharing the 
 
 ## Epic 13: Several positions
 
-Often the piece must be moved to scan all of it. A project is then a tree: the part, its positions, and the scans of each position. Every branch keeps only its movement, so the original points never change. Scans of one position already fit together by the plate's markers. Positions are aligned by the object itself, without the plate.
+Often the piece must be moved to scan all of it. A part keeps its scans in one flat list, like the point clouds in SolidCraft. Each scan has only its own movement, so the original points never change. Scans between which the part stood still fit together by the plate's markers. After it was moved, scans are aligned by the object itself, without the plate.
 
 The speeds below are goals for a turntable object of about 300,000 points per scan.
 
@@ -665,8 +669,8 @@ As a user, I want to be told when the shape can't show the right place.
 As a user, I want to add, remove and list the scans of a part.
 - [x] A project reopens with the same result, without reading recordings again. *It keeps a copy of each scan's PLY file and the movements in `project.toml`.*
 - [x] No original point is ever changed. *A removed scan goes to the folder `removed`.*
-- [x] Scans of the same position are placed by the markers on the plate, which also works for the aluminium profile. A scan of a moved part is placed by its shape.
-- [x] A scan is refused when the part was moved on the plate but the same position is named. The limit is 0.1 mm of difference between markers and shape. *Tested on 2026-12-23 with two pairs that stood still (0.05 mm) and one bust nudged by about 1 degree (0.20 mm).*
+- [x] Nobody has to say how the part stood. A scan is placed by the markers on the plate when they are recognised and the shape agrees, which also works for the aluminium profile. Otherwise it is placed by its shape. *Tried with real scans of the bust and the profile, each added twice (2026-12-23).*
+- [x] The markers are not trusted when the part was moved on the plate. The limit is 0.1 mm of difference between markers and shape. *Since positions are gone, such a scan is placed by its shape instead of refused; only tried with a made-up shape.* *Tested on 2026-12-23 with two pairs that stood still (0.05 mm) and one bust nudged by about 1 degree (0.20 mm).*
 
 ### A-05 ✅ P2: Test with a moved object
 As a user, I want one complete bust from a standing and a lying scan, including under the chin.
@@ -691,8 +695,23 @@ As a user, I want one cloud with even spacing, less noise and sharp edges. *Incl
 
 ### A-08 ✅ P2: The tree in the window
 As a user, I want to add, hide, align and colour scans in the window.
-- [x] The window lists the positions and their scans. I can add a scan, take one out, hide it, switch to the clean cloud, and colour by scan, height or photo. *Tried on 2026-12-23 with a copy of the bust project. The work runs in the background. Creating a project was only tested without a window, and dropping its folder on the window not at all.*
+- [x] The window lists the scans. I can add a scan, take one out, hide it, switch to the clean cloud, and colour by scan, height or photo. *Tried on 2026-12-23 with a copy of the bust project. The work runs in the background. Creating a project was only tested without a window, and dropping its folder on the window not at all.*
 - [x] When the shape is not enough, I click three matching points on both scans. *Tried with the bust on its face: rough clicks on two corners of the base and an ear gave the same fit as the automatic way, typically 0.019 mm apart. In tests with made-up shapes, clicks off by about 1.4 mm also decide between two possible places and join scans that share less than half of their surface; less than 20% is refused. A shape that can slide, such as the profile without its ends, is still refused, because clicks are not exact enough (A-09).*
+
+### A-11 🔨 P2: A part with bodies and features
+As a user, I want a part to be built as in SolidCraft: scans are its bodies, and a merge turns them into one clean body.
+- [x] What was called a project is a part, in the window, the commands and the code. The names on disk stay (`projects/`, `project.toml`), and `scanner project` still works.
+- [x] New scans stay separate bodies until "Merge" is added. Like SolidCraft's Combine it uses up the bodies: the scans are then listed below the merged body.
+- [x] What was done to the part is in a timeline below the 3D view, not in the Browser: scans as they were added, then Align Origin and Merge. *SolidCraft shows features in both places; its setting "Hide the Features folder" gives what we have.*
+- [x] The merge keeps its point spacing and is calculated again when scans change or the origin moves. *Before, it fell back to 0.2 mm.*
+- [x] Merge and Align Origin can be deleted, and no scan changes.
+- [x] A part from before this story opens with its merge.
+- [x] Adding, editing and deleting the merge, and the menus of the timeline, are tried in the real window with a copy of a part with one scan (2026-12-23).
+- [x] The timeline has SolidCraft's marker. Dragging it back shows the part as it was then: later steps are faded and kept, a merged part is separate scans again, and before Align Origin it lies as its first scan did. *Seen in the real window with a copy of a bust with three scans, at steps 2, 4 and 5 of 5 (2026-12-23). Only the view goes back, so changing the part moves the marker to the end, and it isn't saved. In SolidCraft new steps go in at the marker.*
+- [x] Dragging the marker forward to the end brings the merged body back in the real window (2026-12-23).
+- [x] Scans are one flat list, in the tree, the commands and the file. The positions they were sorted into are gone, because SolidCraft's point clouds have none and both apps may be joined one day. *`project.toml` has version 2 with a list of `[[scan]]`; a number, `setup`, remembers which scans the markers join, so that balancing keeps them together. Older parts open as before and are saved in the new form with their next change, which older versions of the app can't read.*
+- [ ] A scan that was slid along itself on the plate is noticed. *A shape that can slide, such as a profile without its ends, can't show this, so the window says that its place is only right if the part was not moved.*
+- [ ] The merge can also give a clean mesh. *Needs M-03.*
 
 ### A-09 ⬜ P2: Markers on the object
 As a user, I want objects without a clear shape aligned by markers stuck on them.
@@ -703,11 +722,12 @@ As a user, I want the merged part to stand straight on zero, so that its origin 
 - [x] The axes come from the flat faces and walls, the largest flat face is down, the long side is along x, and zero is under the middle or on the axis of a round part. *Tested with made-up blocks, rods and a vase in four poses.*
 - [x] The underside may be missing: a block scanned without it is not turned over.
 - [x] Small stray pieces beside the part don't move zero. *They did at first, by up to 26 mm, in two scans of the aluminium profile.*
-- [x] The scans keep their places, and scans added later use the same origin. It can be undone (`scanner project origin --reset`).
+- [x] The scans keep their places, and scans added later use the same origin. It can be undone (`scanner part origin --reset`).
 - [x] It works on real scans. *Copies of the bust project (4 scans, 0.7 s) and of two scans of the profile (0.3 s), 2026-12-23. The base that each part stands on is flat within 0.05 degrees and 0.01 mm from zero. The other faces of both profiles are square to the axes within 0.17 degrees, and their middle is within 0.1 mm of zero.*
 - [x] A part without clear faces or round shape is reported as a guess.
 - [x] The Project tab has "Align Origin" and "Reset Origin". A message says where zero is now, and whether the directions are only a guess. Chosen height ranges and filters are cleared, because they would hide the wrong points. *Tried in the real window with a copy of the bust project (2026-12-23): the bust then faces straight forward on its base.*
 - [ ] It is tried with more real parts, including a round one.
+- [ ] A bust with a single scan stands on its base. *It doesn't: made from `scan-9` alone, zero is under its middle, but the bust lies on its side with its flat base upright (2026-12-23).*
 
 ---
 

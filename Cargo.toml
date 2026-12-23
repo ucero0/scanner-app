@@ -35,7 +35,7 @@ alignment = { path = "crates/alignment" }
 calibration = { path = "crates/calibration" }
 device = { path = "crates/device" }
 fusion = { path = "crates/fusion" }
-project = { path = "crates/project" }
+part = { path = "crates/part" }
 recon = { path = "crates/recon" }
 recording = { path = "crates/recording" }
 scanning = { path = "crates/scanning" }

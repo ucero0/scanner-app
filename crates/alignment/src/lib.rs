@@ -44,6 +44,14 @@ pub struct Alignment {
     pub support: f64,
 }
 
+impl Alignment {
+    /// Whether the shape can't show the place, because it fits as well after a
+    /// small movement.
+    pub fn can_slide(&self) -> bool {
+        self.support < MIN_SUPPORT
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Error)]
 pub enum AlignError {
     #[error("the scan has too few points on a surface")]
@@ -124,7 +132,7 @@ fn check(alignment: Alignment) -> Result<Alignment, AlignError> {
 fn check_with(alignment: Alignment, min_overlap: f64) -> Result<Alignment, AlignError> {
     if alignment.overlap < min_overlap {
         Err(AlignError::TooLittleShared(Box::new(alignment)))
-    } else if alignment.support < MIN_SUPPORT {
+    } else if alignment.can_slide() {
         Err(AlignError::CanSlide(Box::new(alignment)))
     } else {
         Ok(alignment)

@@ -9,22 +9,25 @@ use scanning::Progress;
 use solidcraft_theme::Tokens;
 use solidcraft_ui_kit::{self as ui_kit, SHELL_GAP, window_chrome};
 
-use crate::browser_panel::{Action, BrowserPanel, Choice, Item, Line};
+use crate::browser_panel::{
+    Action, BrowserPanel, Choice, Feature, Item, Line, Owner, bodies_line, origin_lines,
+};
 use crate::buttons::{Button, Remote};
 use crate::camera::{Camera, Side};
 use crate::camera_panel::CameraPanel;
 use crate::cloud_view::Uploader;
-use crate::commands::{Card, CloudId, Command};
+use crate::commands::{BodyId, Card, Command};
 use crate::controller::{Controller, Phase, Reaction};
 use crate::library::{self, Entry, Kind};
 use crate::loading::{Message, Source};
 use crate::mouse::{Motion, Mouse, Preset};
+use crate::part_panel::{PartPanel, draw_message};
 use crate::preferences::Preferences;
-use crate::project_panel::{ProjectPanel, draw_message};
 use crate::ribbon::{self, Group, Ribbon, Tab, Tool};
 use crate::scan_scene::ScanScene;
 use crate::scan_strip::{self, Strip};
 use crate::status_bar::{self, with_spaces};
+use crate::timeline::{self, Timeline};
 use crate::turntable_panel::TurntablePanel;
 use crate::{
     DEPTH_BITS, cloud_card, distance_gauge, forms, look, navigation, scan_card, title_bar,
@@ -34,12 +37,12 @@ use crate::{
 pub struct Viewer {
     scans: Vec<Entry>,
     recordings: Vec<Entry>,
-    projects: Vec<Entry>,
+    parts: Vec<Entry>,
     /// The saved scan on screen.
     path: Option<PathBuf>,
     controller: Controller,
     turntable: TurntablePanel,
-    project: ProjectPanel,
+    part: PartPanel,
     /// For the simulated buttons, and later for the scanner's own.
     remote: Remote,
     presses: Receiver<Button>,
@@ -48,10 +51,11 @@ pub struct Viewer {
     progress: Option<Progress>,
     camera_panel: CameraPanel,
     shows_cameras: bool,
-    /// The 3D view shows the project instead of the scan.
-    shows_project: bool,
+    /// The 3D view shows the part instead of the scan.
+    shows_part: bool,
     ribbon: Ribbon,
     browser: BrowserPanel,
+    timeline: Timeline,
     card: Option<Card>,
     preferences: Preferences,
     /// The chosen tool of the navigation bar.
@@ -78,20 +82,21 @@ impl Viewer {
         let mut viewer = Self {
             scans: Vec::new(),
             recordings: Vec::new(),
-            projects: Vec::new(),
+            parts: Vec::new(),
             path: None,
             controller: Controller::new(context.egui_ctx.clone()),
             turntable: TurntablePanel::new(context.egui_ctx.clone()),
-            project: ProjectPanel::new(context.egui_ctx.clone()),
+            part: PartPanel::new(context.egui_ctx.clone()),
             remote,
             presses,
             scan: ScanScene::new(),
             progress: None,
             camera_panel: CameraPanel::default(),
             shows_cameras: true,
-            shows_project: false,
+            shows_part: false,
             ribbon: Ribbon::new(),
             browser: BrowserPanel::default(),
+            timeline: Timeline::default(),
             card: None,
             preferences,
             tool: None,
@@ -112,7 +117,7 @@ impl Viewer {
         for (kind, entries) in [
             (Kind::Scan, &mut self.scans),
             (Kind::Recording, &mut self.recordings),
-            (Kind::Project, &mut self.projects),
+            (Kind::Part, &mut self.parts),
         ] {
             let Some(folder) = library::find_folder(kind) else {
                 continue;
@@ -128,14 +133,14 @@ impl Viewer {
         }
     }
 
-    /// Opens a saved scan or a project, or starts scanning from a recording.
+    /// Opens a saved scan or a part, or starts scanning from a recording.
     fn open(&mut self, path: PathBuf) {
         match Kind::of(&path) {
             Some(Kind::Scan) => {
                 // Opening something else would end a running scan by accident.
                 if self.controller.phase() == Phase::Ready && self.controller.open(path.clone()) {
                     self.clear();
-                    self.shows_project = false;
+                    self.shows_part = false;
                     self.path = Some(path);
                 }
             }
@@ -145,20 +150,20 @@ impl Viewer {
                     self.start();
                 }
             }
-            Some(Kind::Project) => {
-                self.project.open(path);
-                self.show_project();
+            Some(Kind::Part) => {
+                self.part.open(path);
+                self.show_part();
             }
             None => {
-                let problem = "That is neither a PLY file nor a recording or a project";
+                let problem = "That is neither a PLY file nor a recording or a part";
                 self.controller.warn(problem.to_owned());
             }
         }
     }
 
-    fn show_project(&mut self) {
-        self.shows_project = true;
-        self.ribbon.tab = Tab::Project;
+    fn show_part(&mut self) {
+        self.shows_part = true;
+        self.ribbon.tab = Tab::Part;
     }
 
     fn choose(&mut self, source: Source) {
@@ -174,8 +179,8 @@ impl Viewer {
     }
 
     fn show_new_scan(&mut self) {
-        // Whoever starts a scan wants to see it, not the project.
-        self.shows_project = false;
+        // Whoever starts a scan wants to see it, not the part.
+        self.shows_part = false;
         self.clear();
         self.turntable.scan_started(self.controller.source());
     }
@@ -184,7 +189,7 @@ impl Viewer {
         match self.controller.save(&library::home(Kind::Scan)) {
             Ok(path) => {
                 self.refresh();
-                self.project.suggest(path.clone());
+                self.part.suggest(path.clone());
                 self.path = Some(path);
             }
             Err(error) => self.controller.warn(format!("Could not save: {error:#}")),
@@ -197,7 +202,7 @@ impl Viewer {
         self.scan.clear();
         self.progress = None;
         self.camera_panel.clear();
-        if self.card == Some(Card::Cloud(CloudId::Scan)) {
+        if self.card == Some(Card::Body(BodyId::Scan)) {
             self.card = None;
         }
     }
@@ -238,22 +243,22 @@ impl Viewer {
         }
     }
 
-    fn is_project_shown(&self) -> bool {
-        self.shows_project && self.project.is_open()
+    fn is_part_shown(&self) -> bool {
+        self.shows_part && self.part.is_open()
     }
 
     /// The camera of the 3D view that is shown.
     fn camera(&mut self) -> &mut Camera {
-        if self.is_project_shown() {
-            self.project.camera()
+        if self.is_part_shown() {
+            self.part.camera()
         } else {
             &mut self.scan.camera
         }
     }
 
     fn show_all(&mut self) {
-        if self.is_project_shown() {
-            self.project.show_all();
+        if self.is_part_shown() {
+            self.part.show_all();
         } else {
             self.scan.show_all();
         }
@@ -271,27 +276,30 @@ impl Viewer {
             Command::UseTurntable => self.turntable.use_or_not(),
             Command::StopTurntable => self.turntable.stop(),
             Command::Toggle(card) => {
+                if card == Card::Merge {
+                    self.part.edit_merge();
+                }
                 self.card = (self.card.as_ref() != Some(&card)).then_some(card);
             }
-            Command::CloseProject => {
-                self.project.close();
+            Command::ClosePart => {
+                self.part.close();
                 self.card = None;
             }
             Command::AlignOrigin => {
-                self.shows_project = true;
-                self.project.align_origin();
+                self.shows_part = true;
+                self.part.align_origin();
             }
             Command::ResetOrigin => {
-                self.shows_project = true;
-                self.project.reset_origin();
+                self.shows_part = true;
+                self.part.reset_origin();
             }
             Command::ShowPartScans => {
-                self.shows_project = true;
-                self.project.show_scans();
+                self.shows_part = true;
+                self.part.show_scans();
             }
-            Command::ShowCleanCloud => {
-                self.shows_project = true;
-                self.project.show_only(&CloudId::Clean);
+            Command::ShowMergedBody => {
+                self.shows_part = true;
+                self.part.show_only(&BodyId::Merged);
             }
             Command::LookFrom(side) => self.camera().look_from(side),
             Command::Fit => self.show_all(),
@@ -306,6 +314,13 @@ impl Viewer {
                 let shows_grid = !self.preferences.shows_grid;
                 self.prefer(Preferences {
                     shows_grid,
+                    ..self.preferences
+                });
+            }
+            Command::ToggleOrigin => {
+                let shows_origin = !self.preferences.shows_origin;
+                self.prefer(Preferences {
+                    shows_origin,
                     ..self.preferences
                 });
             }
@@ -331,7 +346,7 @@ impl Viewer {
     fn groups(&self) -> Vec<Group> {
         match self.ribbon.tab {
             Tab::Scan => self.scan_groups(),
-            Tab::Project => self.project_groups(),
+            Tab::Part => self.part_groups(),
             Tab::View => self.view_groups(),
         }
     }
@@ -396,16 +411,16 @@ impl Viewer {
         ]
     }
 
-    fn project_groups(&self) -> Vec<Group> {
-        let is_free = self.project.is_free();
-        let has_clean = self.project.has_clean_cloud() && !self.project.is_clicking();
-        let shows_clean = self.project.is_clean_visible();
+    fn part_groups(&self) -> Vec<Group> {
+        let is_free = self.part.is_free();
+        let has_merged = self.part.has_merged_body() && !self.part.is_clicking();
+        let shows_merged = self.part.is_merged_visible();
         vec![
             Group {
-                name: "Project",
+                name: "Part",
                 tools: vec![
-                    self.card_tool(Card::NewProject, "New Project", "new"),
-                    Tool::new(Command::CloseProject, "Close Project", "close").enabled(is_free),
+                    self.card_tool(Card::NewPart, "New Part", "new"),
+                    Tool::new(Command::ClosePart, "Close Part", "close").enabled(is_free),
                 ],
             },
             Group {
@@ -413,7 +428,7 @@ impl Viewer {
                 tools: vec![
                     self.card_tool(Card::AddScan, "Add Scan", "add_scan")
                         .enabled(is_free),
-                    self.card_tool(Card::Merge, "Merge Again", "merge")
+                    self.card_tool(Card::Merge, "Merge", "merge")
                         .enabled(is_free),
                 ],
             },
@@ -421,9 +436,9 @@ impl Viewer {
                 name: "Origin",
                 tools: vec![
                     Tool::new(Command::AlignOrigin, "Align Origin", "origin")
-                        .enabled(is_free && self.project.has_scans()),
+                        .enabled(is_free && self.part.has_scans()),
                     Tool::new(Command::ResetOrigin, "Reset Origin", "origin_reset")
-                        .enabled(is_free && self.project.has_own_axes()),
+                        .enabled(is_free && self.part.has_own_axes()),
                 ],
             },
             Group {
@@ -431,10 +446,10 @@ impl Viewer {
                 tools: vec![
                     Tool::new(Command::ShowPartScans, "Scans", "layers")
                         .enabled(is_free)
-                        .on(is_free && !shows_clean),
-                    Tool::new(Command::ShowCleanCloud, "Clean Cloud", "clean")
-                        .enabled(has_clean)
-                        .on(shows_clean),
+                        .on(is_free && self.part.are_scans_visible()),
+                    Tool::new(Command::ShowMergedBody, "Merged Body", "merged")
+                        .enabled(has_merged)
+                        .on(shows_merged),
                 ],
             },
         ]
@@ -461,6 +476,8 @@ impl Viewer {
                     Tool::new(Command::ToggleCameras, "Camera Images", "camera")
                         .on(self.shows_cameras),
                     Tool::new(Command::ToggleGrid, "Grid", "grid").on(self.preferences.shows_grid),
+                    Tool::new(Command::ToggleOrigin, "Origin", "axes")
+                        .on(self.preferences.shows_origin),
                 ],
             },
             Group {
@@ -485,8 +502,8 @@ impl Viewer {
     }
 
     fn document(&self) -> String {
-        let name = if self.is_project_shown() {
-            self.project.name()
+        let name = if self.is_part_shown() {
+            self.part.name()
         } else {
             self.scan_name()
         };
@@ -494,20 +511,24 @@ impl Viewer {
     }
 
     fn lines(&self) -> Vec<Line> {
-        let is_project_shown = self.is_project_shown();
+        let is_part_shown = self.is_part_shown();
         let mut lines = Vec::new();
         if let Some(name) = self.scan_name() {
             lines.push(Line {
                 folds: Some(true),
-                is_shown: Some(!is_project_shown),
+                is_shown: Some(!is_part_shown),
                 ..Line::new(Item::Scan, 0, name, "scanner")
             });
+            lines.extend(origin_lines(Owner::Scan, &self.preferences));
             if let Some(count) = self.scan.len() {
+                let is_folder_visible = self.scan.is_folder_visible;
+                lines.push(bodies_line(Owner::Scan, is_folder_visible));
                 lines.push(Line {
                     eye: Some(self.scan.is_cloud_visible),
+                    is_dimmed: !is_folder_visible,
                     count: with_spaces(count),
-                    menu: vec![Action::EditCloud],
-                    ..Line::new(Item::Cloud(CloudId::Scan), 1, "Points", "point")
+                    menu: vec![Action::EditBody],
+                    ..Line::new(Item::Body(BodyId::Scan), 2, "Points", "point")
                 });
             }
             if !self.scan.markers.is_empty() {
@@ -518,11 +539,11 @@ impl Viewer {
                 });
             }
         }
-        lines.extend(self.project.lines(is_project_shown));
+        lines.extend(self.part.lines(is_part_shown, &self.preferences));
         let saved = |path: &PathBuf| Item::SavedScan(path.clone());
         let mut actions = vec![Action::Open];
-        if self.project.is_free() {
-            actions.push(Action::AddToProject);
+        if self.part.is_free() {
+            actions.push(Action::AddToPart);
         }
         let folder = (Item::SavedScans, "Saved Scans", true);
         lines.extend(folder_lines(folder, &self.scans, "point", saved, &actions));
@@ -536,51 +557,84 @@ impl Viewer {
             recording,
             &open,
         ));
-        let project = |path: &PathBuf| Item::Project(path.clone());
-        let folder = (Item::Projects, "Projects", true);
-        lines.extend(folder_lines(folder, &self.projects, "part", project, &open));
+        let part = |path: &PathBuf| Item::SavedPart(path.clone());
+        let folder = (Item::SavedParts, "Parts", true);
+        lines.extend(folder_lines(folder, &self.parts, "part", part, &open));
         lines
     }
 
     fn react_to_browser(&mut self, choice: Choice) {
         match choice {
             Choice::Open(item) => self.open_item(item),
-            Choice::Eye(Item::Cloud(CloudId::Scan), is_visible) => {
+            Choice::Eye(Item::Body(BodyId::Scan), is_visible) => {
                 self.scan.is_cloud_visible = is_visible;
             }
+            Choice::Eye(Item::Bodies(Owner::Scan), is_visible) => {
+                self.scan.is_folder_visible = is_visible;
+            }
+            Choice::Eye(Item::Origin(_), shows_origin) => self.prefer(Preferences {
+                shows_origin,
+                ..self.preferences
+            }),
+            Choice::Eye(Item::OriginPart(_, item), is_open) => self.prefer(Preferences {
+                origin_eyes: self.preferences.origin_eyes.with(item, is_open),
+                ..self.preferences
+            }),
             Choice::Eye(Item::Markers, is_visible) => self.scan.are_markers_visible = is_visible,
-            Choice::Eye(item, is_visible) => self.project.set_visible(&item, is_visible),
-            Choice::Show(item) => self.shows_project = item == Item::Part,
+            Choice::Eye(item, is_visible) => self.part.set_visible(&item, is_visible),
+            Choice::Show(item) => self.shows_part = item == Item::Part,
+            Choice::RollTo(count) => self.part.roll_to(count),
             Choice::Menu(item, action) => match (action, item) {
-                (Action::Open | Action::EditCloud, item) => self.open_item(item),
-                (Action::ShowOnly, Item::Cloud(id)) => {
-                    self.shows_project = true;
-                    self.project.show_only(&id);
+                (Action::Open | Action::EditBody | Action::EditFeature, item) => {
+                    self.open_item(item);
                 }
-                (Action::AddToProject, Item::SavedScan(path)) => {
-                    self.project.suggest(path);
-                    self.show_project();
+                (Action::DeleteFeature, Item::Feature(feature)) => {
+                    self.shows_part = true;
+                    match feature {
+                        Feature::AlignOrigin => self.part.reset_origin(),
+                        Feature::Merge => self.part.delete_merge(),
+                    }
+                }
+                (Action::ShowOnly, Item::Body(id)) => {
+                    self.shows_part = true;
+                    self.part.show_only(&id);
+                }
+                (Action::AddToPart, Item::SavedScan(path)) => {
+                    self.part.suggest(path);
+                    self.show_part();
                     self.card = Some(Card::AddScan);
                 }
-                (Action::TakeOut, Item::Cloud(CloudId::Part(name))) => self.project.take_out(name),
-                (Action::CloseProject, _) => self.project.close(),
+                (Action::TakeOut, Item::Body(BodyId::OfPart(name))) => self.part.take_out(name),
+                (Action::ClosePart, _) => self.part.close(),
                 (Action::Refresh, _) => self.refresh(),
-                (Action::ShowOnly | Action::AddToProject | Action::TakeOut, _) => {}
+                (
+                    Action::ShowOnly | Action::AddToPart | Action::TakeOut | Action::DeleteFeature,
+                    _,
+                ) => {}
             },
         }
     }
 
     fn open_item(&mut self, item: Item) {
         match item {
-            Item::Cloud(id) => self.card = Some(Card::Cloud(id)),
-            Item::SavedScan(path) | Item::Recording(path) | Item::Project(path) => self.open(path),
+            Item::Body(id) => self.card = Some(Card::Body(id)),
+            Item::SavedScan(path) | Item::Recording(path) | Item::SavedPart(path) => {
+                self.open(path)
+            }
+            Item::Feature(Feature::Merge) => {
+                self.part.edit_merge();
+                self.card = Some(Card::Merge);
+            }
             Item::Scan
+            | Item::Feature(Feature::AlignOrigin)
             | Item::Markers
+            | Item::Origin(_)
+            | Item::OriginPart(..)
+            | Item::Bodies(_)
             | Item::Part
-            | Item::Position(_)
             | Item::SavedScans
             | Item::Recordings
-            | Item::Projects => {}
+            | Item::SavedParts => {}
         }
     }
 
@@ -592,10 +646,10 @@ impl Viewer {
         let (icon, title) = match &card {
             Card::Scan => ("settings", "Laser Settings"),
             Card::Turntable => ("turntable", "Turntable"),
-            Card::NewProject => ("new", "New Project"),
+            Card::NewPart => ("new", "New Part"),
             Card::AddScan => ("add_scan", "Add Scan"),
-            Card::Merge => ("merge", "Merge Again"),
-            Card::Cloud(_) => ("point", "Edit Point Cloud"),
+            Card::Merge => ("merge", "Merge"),
+            Card::Body(_) => ("point", "Edit Point Cloud"),
             Card::Preferences => ("settings", "Preferences"),
         };
         let corner = view.right_top() + vec2(-SHELL_GAP, navigation::COMPASS_ROOM);
@@ -606,22 +660,22 @@ impl Viewer {
         let is_closed = window.show_body(context, |ui| match &card {
             Card::Scan => scan_card::rows(ui, &mut self.controller),
             Card::Turntable => self.turntable.rows(ui),
-            Card::NewProject => {
-                if self.project.new_project_rows(ui) {
-                    self.show_project();
+            Card::NewPart => {
+                if self.part.new_part_rows(ui) {
+                    self.show_part();
                     is_done = true;
                 }
             }
             Card::AddScan => {
-                self.project.add_rows(ui, &self.scans);
+                self.part.add_rows(ui, &self.scans);
                 // The places are clicked where the card is.
-                is_done = self.project.is_clicking();
+                is_done = self.part.is_clicking();
             }
-            Card::Merge => self.project.merge_rows(ui),
-            Card::Cloud(id) => {
+            Card::Merge => self.part.merge_rows(ui),
+            Card::Body(id) => {
                 let shown = match id {
-                    CloudId::Scan => self.scan.shown.as_mut(),
-                    id => self.project.cloud(id),
+                    BodyId::Scan => self.scan.shown.as_mut(),
+                    id => self.part.cloud(id),
                 };
                 match shown {
                     Some(shown) => cloud_card::rows(ui, cloud_name(id), shown),
@@ -662,6 +716,12 @@ impl Viewer {
                 self.preferences.shows_grid,
                 Command::ToggleGrid,
             ),
+            (
+                "origin",
+                "Origin",
+                self.preferences.shows_origin,
+                Command::ToggleOrigin,
+            ),
         ] {
             if ui_kit::checkbox_row(ui, key, label, is_on) {
                 self.run(command, ui.ctx());
@@ -675,15 +735,15 @@ impl Viewer {
             preset: self.preferences.mouse,
             tool: self.tool,
         };
-        let shows_grid = self.preferences.shows_grid;
-        if self.is_project_shown() {
-            self.project.view(ui, view, mouse, shows_grid);
-            if self.project.is_clicking() {
+        let guides = self.preferences.guides();
+        if self.is_part_shown() {
+            self.part.view(ui, view, mouse, guides);
+            if self.part.is_clicking() {
                 return;
             }
         } else {
             let is_scanning = self.controller.phase() == Phase::Scanning;
-            self.scan.view(ui, view, mouse, shows_grid, is_scanning);
+            self.scan.view(ui, view, mouse, guides, is_scanning);
             if self.scan.is_empty() {
                 draw_message(ui, view, self.empty_text());
             }
@@ -701,7 +761,7 @@ impl Viewer {
         let mut camera = before;
         navigation::show_compass(ui, view, &mut camera);
         *self.camera() = camera;
-        self.scan.follows &= self.is_project_shown() || camera == before;
+        self.scan.follows &= self.is_part_shown() || camera == before;
         let command = navigation::show_bar(ui, view, &mut self.tool);
         if let Some(command) = command {
             self.run(command, ui.ctx());
@@ -728,7 +788,7 @@ impl Viewer {
             phase: self.controller.phase(),
             is_laser_on: self.controller.is_laser_on(),
             is_table_moving: self.turntable.is_moving(),
-            notices: notices.chain(self.project.notice()).collect(),
+            notices: notices.chain(self.part.notice()).collect(),
         }
     }
 
@@ -736,8 +796,8 @@ impl Viewer {
         use status_bar::Kind::{Plain, Warning};
         let phase = self.controller.phase();
         let mut parts = Vec::new();
-        if self.is_project_shown() {
-            parts.push((self.project.status(), Plain));
+        if self.is_part_shown() {
+            parts.push((self.part.status(), Plain));
         } else {
             if let Some(count) = self.scan.len() {
                 parts.push((format!("{} points", with_spaces(count)), Plain));
@@ -759,11 +819,11 @@ impl Viewer {
     }
 }
 
-fn cloud_name(id: &CloudId) -> &str {
+fn cloud_name(id: &BodyId) -> &str {
     match id {
-        CloudId::Scan => "New or opened scan",
-        CloudId::Clean => "Clean cloud",
-        CloudId::Part(name) => name,
+        BodyId::Scan => "New or opened scan",
+        BodyId::Merged => "Merged body",
+        BodyId::OfPart(name) => name,
     }
 }
 
@@ -801,7 +861,7 @@ impl eframe::App for Viewer {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.react_to_buttons();
         self.receive(ui.ctx());
-        self.project.receive(&self.uploader);
+        self.part.receive(&self.uploader);
         let is_closing = ui.input(|i| i.viewport().close_requested());
         if is_closing && !self.controller.may_close() {
             ui.ctx()
@@ -836,7 +896,22 @@ impl eframe::App for Viewer {
                     .inner_margin(vec2(10.0, 0.0)),
             )
             .show(ui, |ui| status_bar::show(ui, self.status()));
-        if self.shows_cameras && !self.camera_panel.is_empty() && !self.is_project_shown() {
+        if self.is_part_shown() {
+            let steps = self.part.steps();
+            let done = self.part.steps_done();
+            let choice = egui::Panel::bottom("timeline")
+                .exact_size(timeline::HEIGHT)
+                .frame(
+                    egui::Frame::NONE
+                        .fill(tokens.timeline)
+                        .inner_margin(vec2(10.0, 0.0)),
+                )
+                .show(ui, |ui| self.timeline.show(ui, &steps, done));
+            if let Some(choice) = choice.inner {
+                self.react_to_browser(choice);
+            }
+        }
+        if self.shows_cameras && !self.camera_panel.is_empty() && !self.is_part_shown() {
             let is_live = self.controller.phase() == Phase::Scanning;
             egui::Panel::bottom("cameras")
                 .resizable(true)
@@ -850,7 +925,7 @@ impl eframe::App for Viewer {
             self.view(ui, area);
         });
         // Both would cover the places to click.
-        if !(self.is_project_shown() && self.project.is_clicking()) {
+        if !(self.is_part_shown() && self.part.is_clicking()) {
             for choice in self.browser.show(&context, area, &self.lines()) {
                 self.react_to_browser(choice);
             }

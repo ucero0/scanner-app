@@ -1,9 +1,9 @@
-//! Draws one 3D view: the background, the grid, clouds and markers.
+//! Draws one 3D view: the background, the grid, clouds, markers and the origin.
 
 use eframe::egui::{self, Mesh, Rect, Sense, Shape, Stroke, Ui, pos2};
 use eframe::egui_wgpu;
 use fusion::Extent;
-use nalgebra::{Matrix4, Point3, Vector2, Vector4};
+use nalgebra::{Isometry3, Matrix4, Point3, Vector2, Vector4};
 use rayon::prelude::*;
 use solidcraft_theme::Tokens;
 
@@ -11,6 +11,7 @@ use crate::camera::Camera;
 use crate::cloud_look::{CloudLook, Coloring, Spread, Style};
 use crate::cloud_view::{Cloud, Dot, MarkerDot, Picture, Place, TooManyPoints, Uploader};
 use crate::mouse::Mouse;
+use crate::origin::{self, OriginEyes};
 
 /// For points without a colour of their own.
 const NO_COLOR: [u8; 3] = [200; 3];
@@ -107,11 +108,28 @@ pub fn extent<'a>(clouds: impl Iterator<Item = &'a Shown>) -> Option<Extent> {
     extents.reduce(|all, one| all.including(&one))
 }
 
+/// What helps to find one's way in the view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Guides {
+    pub grid: bool,
+    /// `None` hides all of it.
+    pub origin: Option<OriginEyes>,
+}
+
+impl Guides {
+    pub const NONE: Self = Self {
+        grid: false,
+        origin: None,
+    };
+}
+
 pub struct Scene<'a> {
     pub place: Place,
     pub clouds: Vec<&'a Shown>,
     pub markers: Vec<MarkerDot>,
-    pub shows_grid: bool,
+    /// Moves the clouds and markers, but not the guides.
+    pub placement: Isometry3<f32>,
+    pub guides: Guides,
     pub mouse: Mouse,
 }
 
@@ -125,22 +143,27 @@ impl Scene<'_> {
         let tokens = Tokens::get();
         painter.add(background(area, &tokens));
         let matrix = camera.matrix(area.aspect_ratio());
-        if self.shows_grid {
+        if self.guides.grid {
             painter.extend(grid(area, camera, &matrix, &tokens));
         }
         let pixels = area.size() * ui.ctx().pixels_per_point();
         let clouds = self.clouds.iter().filter(|shown| !shown.cloud.is_empty());
+        // An empty view has its message there.
+        let is_empty = self.markers.is_empty() && clouds.clone().next().is_none();
         let picture = Picture {
             place: self.place,
             clouds: clouds.map(|s| (s.cloud.clone(), s.style())).collect(),
             markers: self.markers,
-            matrix,
-            light: camera.direction(),
+            matrix: matrix * self.placement.to_homogeneous(),
+            light: self.placement.inverse() * camera.direction(),
             size: pixels.into(),
             marker_size: MARKER_SIZE,
             magnification: camera.magnification() * pixels.y,
         };
         painter.add(egui_wgpu::Callback::new_paint_callback(area, picture));
+        if let (Some(eyes), false) = (self.guides.origin, is_empty) {
+            painter.extend(origin::shapes(area, camera, &matrix, &tokens, eyes));
+        }
         response
     }
 }
@@ -206,7 +229,7 @@ fn grid(area: Rect, camera: &Camera, matrix: &Matrix4<f32>, tokens: &Tokens) -> 
 }
 
 /// Cuts off the part behind the viewer. `None` when nothing is left.
-fn line_on_screen(
+pub fn line_on_screen(
     area: Rect,
     matrix: &Matrix4<f32>,
     ends: [Point3<f32>; 2],
