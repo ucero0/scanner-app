@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use clap::Subcommand;
-use project::{Placed, Project, ProjectError, Spacing};
+use project::{Base, Evidence, OwnAxes, Placed, Project, ProjectError, Spacing};
 
 use crate::align::describe;
 
@@ -35,6 +35,14 @@ pub enum ProjectAction {
         #[arg(long, default_value = "0.2", value_parser = parse_spacing)]
         spacing: Spacing,
     },
+    /// Turn the part to its own axes: standing on its largest flat face, with
+    /// its long side along x and zero under its middle or on its round axis
+    Origin {
+        project: PathBuf,
+        /// Go back to the axes of the first scan
+        #[arg(long)]
+        reset: bool,
+    },
     /// Show the positions and their scans
     List { project: PathBuf },
 }
@@ -54,6 +62,19 @@ pub fn perform(action: ProjectAction) -> Result<()> {
             combine(&project, Spacing::default())
         }
         ProjectAction::Merge { project, spacing } => combine(&Project::open(&project)?, spacing),
+        ProjectAction::Origin { project, reset } => {
+            let mut project = Project::open(&project)?;
+            if reset {
+                project.reset_axes()?;
+                println!("The part has the axes of its first scan again");
+            } else {
+                let start = Instant::now();
+                let found = project.align_axes()?;
+                println!("Found in {:.2} s", start.elapsed().as_secs_f64());
+                describe_axes(&found);
+            }
+            combine(&project, Spacing::default())
+        }
         ProjectAction::List { project } => {
             list(&Project::open(&project)?);
             Ok(())
@@ -92,6 +113,35 @@ fn add(folder: &Path, scan: &Path, position: &str, name: Option<String>) -> Resu
         }
     }
     combine(&project, Spacing::default())
+}
+
+fn describe_axes(found: &OwnAxes) {
+    match found.evidence {
+        Evidence::FacesAndWalls => println!(
+            "Axes from the shape: {:.0}% of the surface is square to them, and {:.0}% more runs \
+             along them",
+            found.faces * 100.0,
+            found.walls * 100.0
+        ),
+        Evidence::RoundShape => println!("Axes from the round shape of the part"),
+        Evidence::Spread => {
+            println!("The axes are a guess: the part has no clear flat faces or straight walls");
+        }
+    }
+    let height = match found.base {
+        Base::Face => "at the flat face it stands on",
+        Base::LowestPoints => "at its lowest points, because no flat face was found there",
+    };
+    let level = if found.is_round {
+        "on its round axis"
+    } else {
+        "under its middle"
+    };
+    println!("Zero is {level}, {height}");
+    println!(
+        "The part was turned by {:.2} degrees from the first scan",
+        found.motion.rotation.angle().to_degrees()
+    );
 }
 
 fn parse_spacing(text: &str) -> Result<Spacing, String> {

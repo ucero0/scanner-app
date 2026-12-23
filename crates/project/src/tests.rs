@@ -288,3 +288,97 @@ fn explains_what_is_wrong() {
     fs::write(&path, good.replace("version = 1", "version = 2")).unwrap();
     assert!(matches!(open(), ProjectError::Newer));
 }
+
+/// A block in the pose `at`, 30 x 20 x 10 mm.
+fn block(desk: &Desk, at: Isometry3<f64>) -> PathBuf {
+    let half = Vector3::new(15.0, 10.0, 5.0);
+    let mut points = Vec::new();
+    for (axis, sign) in (0..3).flat_map(|axis| [(axis, 1.0), (axis, -1.0)]) {
+        let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+        let steps = |axis: usize| (half[axis] / 0.15) as i32;
+        for (i, j) in
+            (-steps(a)..=steps(a)).flat_map(|i| (-steps(b)..=steps(b)).map(move |j| (i, j)))
+        {
+            let mut place = Vector3::zeros();
+            place[axis] = sign * half[axis];
+            place[a] = f64::from(i) * 0.15;
+            place[b] = f64::from(j) * 0.15;
+            let mut outwards = Vector3::zeros();
+            outwards[axis] = sign;
+            points.push(CloudPoint {
+                position: (at * Point3::from(place)).cast(),
+                frame: 0,
+                distance: 0.0,
+                to_scanner: (at * outwards).cast(),
+            });
+        }
+    }
+    let path = desk.folder.path().join("block.ply");
+    write_ply(&path, &points, &[]).unwrap();
+    path
+}
+
+#[test]
+fn a_part_gets_its_own_axes_and_loses_them_again() {
+    let desk = Desk::new();
+    let mut project = Project::new(&desk.project());
+    assert!(matches!(project.align_axes(), Err(ProjectError::Empty)));
+    let scan = block(&desk, motion([0.5, 0.2, 0.9], [40.0, 3.0, 25.0]));
+    project.add(&scan, "scan", "standing").unwrap();
+    let to_part = project.positions()[0].to_part;
+
+    project.align_axes().unwrap();
+    let mut project = Project::open(&desk.project()).unwrap();
+    assert!(project.has_own_axes());
+    assert_eq!(project.positions()[0].to_part, to_part);
+    let combined = project.combine(Spacing::default()).unwrap().1;
+    let combined: Vec<_> = combined.iter().map(|p| p.position).collect();
+    let shown = &project.placed_scans().unwrap()[0].cloud.points;
+    let shown: Vec<_> = shown.iter().map(|p| p.position).collect();
+    for points in [&combined, &shown] {
+        for (axis, expected) in [[-15.0, 15.0], [-10.0, 10.0], [0.0, 10.0]]
+            .iter()
+            .enumerate()
+        {
+            let places = points.iter().map(|p| p[axis]);
+            let low = places.clone().fold(f32::MAX, f32::min);
+            let high = places.fold(f32::MIN, f32::max);
+            assert!((low - expected[0]).abs() < 0.1, "{axis} {low}");
+            assert!((high - expected[1]).abs() < 0.1, "{axis} {high}");
+        }
+    }
+
+    project.reset_axes().unwrap();
+    assert!(!Project::open(&desk.project()).unwrap().has_own_axes());
+    project.align_axes().unwrap();
+    project.remove("scan").unwrap();
+    assert!(!project.has_own_axes(), "another part could come next");
+}
+
+#[test]
+fn scans_can_be_added_after_the_part_got_its_own_axes() {
+    let desk = Desk::new();
+    let rest = Isometry3::identity();
+    let mut project = Project::new(&desk.project());
+    let first = desk.scan("first", rest, rest);
+    project.add(&first, "first", "standing").unwrap();
+    project.align_axes().unwrap();
+    let to_axes = project.tree.to_axes();
+
+    let lying = motion([1.5, 0.3, 0.0], [5.0, 8.0, 30.0]);
+    let second = desk.scan("second", lying, rest);
+    project.add(&second, "second", "lying").unwrap();
+    // Clicked where the window shows the part, which is along its own axes.
+    let places = lump();
+    let matches = [100, 9000, 20_000].map(|i| {
+        let place: Point3<f64> = places[i].position.cast();
+        [lying * place, to_axes * place]
+    });
+    project
+        .add_by_points(&second, "third", "clicked", &matches)
+        .unwrap();
+    for position in &project.positions()[1..] {
+        assert!(error(&position.to_part.0, &lying) < 0.02, "{position:?}");
+    }
+    assert_eq!(project.tree.to_axes(), to_axes, "zero stays where it is");
+}

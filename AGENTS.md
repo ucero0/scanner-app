@@ -118,5 +118,6 @@ Use the strongest check that is worth its cost:
 | Merge a project's scans again with another point spacing | `cargo run --release -p cli -- project merge <project folder> --spacing 0.5` |
 | Show the turntable's version and position (nothing moves) | `cargo run -p cli -- turntable info` |
 | Move the turntable (**it moves**) | `cargo run -p cli -- turntable`, with `turn <degrees>`, `back`, `tilt <degrees>`, `level` or `stop` |
+| Give a project its own origin: largest flat face down, zero under its middle or on its round axis | `cargo run --release -p cli -- project origin <project folder>`, with `--reset` to undo it |
 | Open the window with the 3D view | `cargo run --release -p app`, optionally with a PLY file, a project folder or a recording to play. New projects are saved in `projects/`, which is not in Git. **Laser on** if "Scanner" is chosen and started |
 | Play a recording | `cargo run --release -p cli -- replay <folder>` |

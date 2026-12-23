@@ -26,6 +26,7 @@ There is no complete Rust equivalent of Open3D, so this is the largest part of t
 | Exact place | Iterative closest points: distance along the average direction of both surfaces, far pairs count less, three detail levels | A-01 | In use |
 | Place from three clicks | The two triangles are laid on each other, then fitted exactly from there and from 6 slightly turned starts. The clicks must stay within 5 mm of each other | A-08 | In use |
 | All positions together | One system of equations for all pairs of positions that share surface, repeated until nothing moves; the first position stays | A-06 | In use |
+| Own axes of a part | Faces and walls propose directions; the three square ones that explain most of the surface win and are fitted to it. Otherwise the axis a round shape can turn around, or the spread of the points as a guess. Holes count as the missing underside | A-10 | In use |
 | Certainty | Refused when a second place has over 80% of the best one's shared surface, or when less than 3% of the surface resists the easiest movement | A-03 | In use |
 
 ## Surfaces: from points to a model

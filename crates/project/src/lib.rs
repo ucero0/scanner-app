@@ -9,14 +9,16 @@ use std::io;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
-use alignment::{AlignError, Alignment, Surface, align, align_by_points, balance, drift, measure};
+use alignment::{
+    AlignError, Alignment, Surface, align, align_by_points, balance, drift, measure, own_axes,
+};
 use fusion::{Cloud, ColoredPoint, PlyError, merge, read_ply, write_colored_ply};
 use nalgebra::{Isometry3, Point3, Vector3};
 use rayon::prelude::*;
 use thiserror::Error;
 use tracking::find_pose;
 
-pub use alignment::Match;
+pub use alignment::{Base, Evidence, Match, OwnAxes};
 pub use tree::{Motion, Position, Scan, Tree};
 
 const TREE_FILE: &str = "project.toml";
@@ -101,6 +103,10 @@ pub enum ProjectError {
     PositionTaken(String),
     #[error("there is no scan called {0}")]
     NoScan(String),
+    #[error("the project has no scans yet")]
+    Empty,
+    #[error("the part's own axes were not found")]
+    NoAxes(#[source] AlignError),
     #[error(
         "the scan does not fit to the others of this position, so the part was probably moved; \
          add it as a new position"
@@ -159,7 +165,8 @@ impl Project {
     }
 
     /// Like [`Self::add`], for a part that was moved and whose shape alone is not
-    /// enough. Each match is a place in the file and the same place on the part.
+    /// enough. Each match is a place in the file and the same place on the part, as
+    /// in [`Self::placed_scans`].
     pub fn add_by_points(
         &mut self,
         file: &Path,
@@ -170,7 +177,9 @@ impl Project {
         if self.tree.positions.iter().any(|p| p.name == position) {
             return Err(ProjectError::PositionTaken(position.into()));
         }
-        self.add_with(file, name, position, Some(matches))
+        let to_part = self.tree.to_axes().inverse();
+        let matches = matches.map(|[in_file, shown]| [in_file, to_part * shown]);
+        self.add_with(file, name, position, Some(&matches))
     }
 
     fn add_with(
@@ -236,18 +245,50 @@ impl Project {
         }
     }
 
-    /// Every scan in its place on the part.
+    /// Turns and moves the whole part so that it stands on zero along its own
+    /// axes. The scans fit together as before. Call [`Self::combine`] afterwards.
+    pub fn align_axes(&mut self) -> Result<OwnAxes, ProjectError> {
+        let scans: Vec<_> = self.tree.scans().collect();
+        if scans.is_empty() {
+            return Err(ProjectError::Empty);
+        }
+        let scans = scans
+            .par_iter()
+            .map(|(scan, to_part)| Ok((read(&self.scan_path(scan))?, *to_part)));
+        let scans: Vec<_> = scans.collect::<Result<_, ProjectError>>()?;
+        let whole = surface(scans.iter().map(|(cloud, motion)| (cloud, *motion)))
+            .map_err(ProjectError::NoAxes)?;
+        let found = own_axes(&whole);
+        let mut tree = self.tree.clone();
+        tree.to_axes = Some(Motion(found.motion));
+        self.save(tree)?;
+        Ok(found)
+    }
+
+    /// Goes back to the axes of the first scan. Call [`Self::combine`] afterwards.
+    pub fn reset_axes(&mut self) -> Result<(), ProjectError> {
+        let mut tree = self.tree.clone();
+        tree.to_axes = None;
+        self.save(tree)
+    }
+
+    /// Whether the part has its own axes, and not those of the first scan.
+    pub fn has_own_axes(&self) -> bool {
+        self.tree.to_axes.is_some()
+    }
+
+    /// Every scan in its place on the part, along the part's axes.
     pub fn placed_scans(&self) -> Result<Vec<PlacedScan>, ProjectError> {
         let scans: Vec<_> = self.tree.scans().collect();
         let placed = scans.par_iter().map(|(scan, to_part)| {
             let mut cloud = read(&self.scan_path(scan))?;
-            let to_part = to_part.cast::<f32>();
+            let place = (self.tree.to_axes() * to_part).cast::<f32>();
             for point in &mut cloud.points {
-                point.position = to_part * point.position;
-                point.to_scanner = to_part * point.to_scanner;
+                point.position = place * point.position;
+                point.to_scanner = place * point.to_scanner;
             }
             for marker in &mut cloud.markers {
-                *marker = to_part * *marker;
+                *marker = place * *marker;
             }
             Ok(PlacedScan {
                 name: scan.name.clone(),
@@ -276,9 +317,10 @@ impl Project {
                 _ => Ok((path, Vec::new())),
             };
         }
+        let to_axes = self.tree.to_axes();
         let scans = scans
             .par_iter()
-            .map(|(scan, to_part)| Ok((read(&self.scan_path(scan))?, *to_part)));
+            .map(|(scan, to_part)| Ok((read(&self.scan_path(scan))?, to_axes * to_part)));
         let scans: Vec<_> = scans.collect::<Result<_, ProjectError>>()?;
         let points = merge(&scans, spacing.0);
         // In one go, so that a crash never leaves half a file.

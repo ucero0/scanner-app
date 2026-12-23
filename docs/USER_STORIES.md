@@ -29,7 +29,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | M-01, M-02 in progress |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | H-01 to H-03 in progress |
 | [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
-| [13. Several positions](#epic-13-several-positions) | A-01 to A-09 | A-01, A-02 and A-04 to A-06 and A-08 done, A-03 and A-07 in progress |
+| [13. Several positions](#epic-13-several-positions) | A-01 to A-10 | A-01, A-02 and A-04 to A-06 and A-08 done, A-03, A-07 and A-10 in progress |
 
 ## Milestones
 
@@ -531,7 +531,7 @@ As a user, I want STL, OBJ and PLY files in millimetres.
 As a user, I want to open my scan in SolidCraft with one click, so that I can turn it into a CAD model there. *Needs M-06.*
 - [ ] A mesh arrives as a mesh body and a point cloud as a point cloud, both in millimetres and at the right size.
 - [ ] We find out how to open a file in SolidCraft from our app. If there is no reliable way, the button exports the file and shows where it is.
-- [ ] Aligning, converting to CAD and comparing with a part stay in SolidCraft; our app doesn't copy those tools.
+- [ ] Aligning by hand, converting to CAD and comparing with a part stay in SolidCraft; our app doesn't copy those tools. *Only the automatic origin is ours (A-10).*
 - [ ] Without SolidCraft installed, the button explains this and normal export still works.
 
 ## Epic 11: Full-field HD and colour
@@ -676,6 +676,17 @@ As a user, I want to add, hide, align and colour scans in the window.
 ### A-09 ⬜ P2: Markers on the object
 As a user, I want objects without a clear shape aligned by markers stuck on them.
 - [ ] The aluminium profile aligns correctly.
+
+### A-10 🔨 P2: Origin from the part itself
+As a user, I want the merged part to stand straight on zero, so that its origin doesn't depend on how the first scan lay on the plate.
+- [x] The axes come from the flat faces and walls, the largest flat face is down, the long side is along x, and zero is under the middle or on the axis of a round part. *Tested with made-up blocks, rods and a vase in four poses.*
+- [x] The underside may be missing: a block scanned without it is not turned over.
+- [x] Small stray pieces beside the part don't move zero. *They did at first, by up to 26 mm, in two scans of the aluminium profile.*
+- [x] The scans keep their places, and scans added later use the same origin. It can be undone (`scanner project origin --reset`).
+- [x] It works on real scans. *Copies of the bust project (4 scans, 0.7 s) and of two scans of the profile (0.3 s), 2026-12-23. The base that each part stands on is flat within 0.05 degrees and 0.01 mm from zero. The other faces of both profiles are square to the axes within 0.17 degrees, and their middle is within 0.1 mm of zero.*
+- [x] A part without clear faces or round shape is reported as a guess.
+- [ ] A button in the window.
+- [ ] It is tried with more real parts, including a round one.
 
 ---
 

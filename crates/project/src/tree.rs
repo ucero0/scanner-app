@@ -11,6 +11,10 @@ pub struct Tree {
     pub version: u32,
     /// Counts up and never goes back, so that no file name is used twice.
     pub next_file: u32,
+    /// Moves points of the part to its own axes (story A-10). `None` while the
+    /// first scan decides where zero is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_axes: Option<Motion>,
     #[serde(default, rename = "position")]
     pub positions: Vec<Position>,
 }
@@ -77,6 +81,7 @@ impl Default for Tree {
         Self {
             version: VERSION,
             next_file: 1,
+            to_axes: None,
             positions: Vec::new(),
         }
     }
@@ -92,6 +97,12 @@ impl Tree {
         })
     }
 
+    /// The movement from the part to where it is shown and exported.
+    pub fn to_axes(&self) -> Isometry3<f64> {
+        self.to_axes
+            .map_or_else(Isometry3::identity, |motion| motion.0)
+    }
+
     /// Takes a scan out, and its position too when nothing else is in it. The
     /// others keep their places.
     pub fn remove(&mut self, name: &str) -> Option<Scan> {
@@ -102,6 +113,10 @@ impl Tree {
         let scan = self.positions[place].scans.remove(index);
         if self.positions[place].scans.is_empty() {
             self.positions.remove(place);
+        }
+        if self.positions.is_empty() {
+            // The next first scan can lie anywhere.
+            self.to_axes = None;
         }
         Some(scan)
     }

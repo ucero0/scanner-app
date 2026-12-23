@@ -1,8 +1,10 @@
-//! Fits scans of a moved object together by their shape (stories A-01 to A-03).
+//! Fits scans of a moved object together by their shape (stories A-01 to A-03),
+//! and finds the axes of the object itself (story A-10).
 
 mod balance;
 mod by_points;
 mod nearest;
+mod own_axes;
 mod refine;
 mod rough;
 mod surface;
@@ -14,6 +16,7 @@ use thiserror::Error;
 
 pub use balance::balance;
 pub use by_points::{Match, align_by_points};
+pub use own_axes::{Base, Evidence, OwnAxes, own_axes};
 pub use surface::Surface;
 
 use refine::Fit;
