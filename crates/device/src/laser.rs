@@ -27,7 +27,8 @@ pub enum CommandError {
 }
 
 /// What is being scanned. Each kind has the settings that Revo Scan uses for
-/// it on a MetroY Ultra (its logs of November and December 2026).
+/// it on a MetroY Ultra (its logs of November and December 2026), except the
+/// laser brightness for dark objects.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Surface {
     #[default]
@@ -49,11 +50,12 @@ struct CameraLevels {
 impl Surface {
     pub const ALL: [Self; 3] = [Self::Normal, Self::Dark, Self::Shiny];
 
-    /// The laser brightness Revo Scan starts with.
+    /// The laser brightness to start with. Revo Scan uses 193 for dark objects,
+    /// but 255 showed more of a black profile with every pattern (story D-07).
     pub fn brightness(self) -> u32 {
         match self {
             Self::Normal => 44,
-            Self::Dark => 193,
+            Self::Dark => 255,
             Self::Shiny => 90,
         }
     }
@@ -260,7 +262,7 @@ mod tests {
     }
 
     #[test]
-    fn every_surface_has_the_logged_settings() {
+    fn every_surface_has_its_settings() {
         for (surface, expected) in [
             (
                 Surface::Normal,
@@ -268,7 +270,7 @@ mod tests {
             ),
             (
                 Surface::Dark,
-                "0x903 32|0xb07 4|0x910 7000|0x911 1000|0xb08 802|0xb07 4",
+                "0x903 32|0xb07 4|0x910 7000|0x911 1000|0xb08 1045|0xb07 4",
             ),
             (
                 Surface::Shiny,

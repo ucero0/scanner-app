@@ -11,6 +11,7 @@ use recon::{
 };
 
 use crate::ScanError;
+use crate::lines::line_settings;
 
 /// The scanner writes data over the first pixels of the left image.
 const HEADER_PIXELS: usize = 100;
@@ -31,7 +32,7 @@ pub fn laser_profile(
     lines: Option<&[LaserLine]>,
     settings: &ProfileSettings,
 ) -> Result<Profile, ScanError> {
-    let strokes = laser_strokes(left, right)?;
+    let strokes = laser_strokes(left, right, &line_settings(lines.is_some()))?;
     Ok(match_strokes(&strokes, rectifier, lines, settings))
 }
 
@@ -49,10 +50,17 @@ pub(crate) fn match_strokes(
 }
 
 /// Pieces of laser line in the left and the right image.
-pub(crate) fn laser_strokes(left: &[u8], right: &[u8]) -> Result<[Vec<Stroke>; 2], ScanError> {
+pub(crate) fn laser_strokes(
+    left: &[u8],
+    right: &[u8],
+    settings: &LineSettings,
+) -> Result<[Vec<Stroke>; 2], ScanError> {
     let mut left = left.to_vec();
     left.iter_mut().take(HEADER_PIXELS).for_each(|p| *p = 0);
-    Ok([strokes(&left)?, strokes(right)?])
+    Ok([
+        find_strokes(image(&left)?, settings),
+        find_strokes(image(right)?, settings),
+    ])
 }
 
 /// Where the laser shines, measured on the board images.
@@ -76,10 +84,6 @@ pub fn board_profiles(folder: &Path, rectifier: &Rectifier) -> Result<Vec<Profil
             laser_profile(&left, &right, rectifier, None, &ProfileSettings::default())
         })
         .collect()
-}
-
-fn strokes(pixels: &[u8]) -> Result<Vec<Stroke>, ScanError> {
-    Ok(find_strokes(image(pixels)?, &LineSettings::default()))
 }
 
 fn image(pixels: &[u8]) -> Result<GrayImage<'_>, ScanError> {

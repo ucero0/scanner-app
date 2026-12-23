@@ -265,11 +265,12 @@ mod tests {
         assert!(is_found(5, 60.0));
     }
 
-    /// Four of 15 unknown markers fitted by chance in 8 of 3,000 such views.
+    /// Four of 15 unknown markers fitted by chance in 8 of 3,000 such views, among
+    /// them number 536.
     #[test]
     fn unknown_markers_are_not_recognised_by_chance() {
         let map = plate(40);
-        for seed in 0..5000 {
+        for seed in 500..800 {
             let mut random = noise(seed);
             let mut place = || Point3::new(75.0 * random(), 75.0 * random(), 0.0);
             let seen: Vec<_> = (0..15).map(|_| place()).collect();

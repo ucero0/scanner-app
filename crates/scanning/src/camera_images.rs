@@ -2,7 +2,7 @@
 //! (story U-02).
 
 use device::{RawFrame, STEREO_HEIGHT, STEREO_WIDTH, StereoFrame};
-use recon::{Dot, DotKind, Stroke, erase_dots};
+use recon::{Dot, DotKind, LineSettings, Stroke, erase_dots};
 use tracking::locate_markers;
 
 use crate::cloud::{ScanSettings, View};
@@ -24,7 +24,7 @@ pub(crate) struct Detections {
 }
 
 impl Detections {
-    pub fn new(raw: &RawFrame) -> Result<Self, ScanError> {
+    pub fn new(raw: &RawFrame, settings: &LineSettings) -> Result<Self, ScanError> {
         let frame = StereoFrame::new(raw)?;
         let (mut left, mut right) = (frame.left().to_vec(), frame.right().to_vec());
         let dots = [
@@ -33,7 +33,7 @@ impl Detections {
         ];
         erase_dots(&mut left, STEREO_WIDTH, &dots[0]);
         erase_dots(&mut right, STEREO_WIDTH, &dots[1]);
-        let strokes = laser_strokes(&left, &right)?;
+        let strokes = laser_strokes(&left, &right, settings)?;
         Ok(Self {
             dots,
             strokes,
@@ -150,7 +150,11 @@ mod tests {
     fn each_image_shows_its_own_line_and_marker() {
         let (markers, lines) = ([(400, 300), (240, 310)], [1000, 840]);
         let raw = frame(markers, lines);
-        let images = CameraImages::new(&raw, Detections::new(&raw).unwrap()).unwrap();
+        let images = CameraImages::new(
+            &raw,
+            Detections::new(&raw, &LineSettings::default()).unwrap(),
+        )
+        .unwrap();
         for (image, (marker, line)) in [images.left, images.right]
             .iter()
             .zip(markers.into_iter().zip(lines))

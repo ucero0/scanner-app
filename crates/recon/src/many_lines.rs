@@ -18,6 +18,9 @@ const TOLERANCE: f64 = 0.7;
 const MIN_ROWS: usize = 10;
 /// How many times more rows the best line must fit than the second best.
 const MIN_LEAD: usize = 2;
+/// At least one in this many rows of a piece must fit its line. On a turntable
+/// scan, 4 removed most points of the background, and 2 also lost real ones.
+const FITTING_ROWS: usize = 4;
 
 /// Where a piece of line crosses an image row.
 struct Crossing {
@@ -29,12 +32,14 @@ struct Crossing {
 /// same whole rows.
 struct Rows {
     rows: Vec<Vec<Crossing>>,
-    pieces: usize,
+    /// How many rows each piece crosses.
+    lengths: Vec<usize>,
 }
 
 impl Rows {
     fn new(strokes: &[Stroke], map: impl Fn(Point2<f64>) -> Point2<f64>) -> Self {
         let mut rows: Vec<Vec<Crossing>> = Vec::new();
+        let mut lengths = vec![0; strokes.len()];
         for (piece, stroke) in strokes.iter().enumerate() {
             let points = rectify(stroke, &map);
             for pair in points.windows(2) {
@@ -48,6 +53,7 @@ impl Rows {
                         rows.resize_with(row + 1, Vec::new);
                     }
                     rows[row].push(Crossing { x, piece });
+                    lengths[piece] += 1;
                     y += 1.0;
                 }
             }
@@ -55,18 +61,30 @@ impl Rows {
         for row in &mut rows {
             row.sort_by(|a, b| a.x.total_cmp(&b.x));
         }
-        Self {
-            rows,
-            pieces: strokes.len(),
-        }
+        Self { rows, lengths }
     }
 
-    fn nearest(&self, row: usize, x: f64) -> Option<&Crossing> {
-        let row = self.rows.get(row)?;
-        let after = row.partition_point(|c| c.x < x);
-        let near = &row[after.saturating_sub(1)..row.len().min(after + 1)];
-        near.iter()
+    /// The crossing within `TOLERANCE` of `x` that is nearest to it. `starts`
+    /// are those of the row.
+    fn nearest<'a>(row: &'a [Crossing], starts: &[u16], x: f64) -> Option<&'a Crossing> {
+        // Everything before this place is too far to the left.
+        let first = usize::from(*starts.get((x - TOLERANCE).max(0.0) as usize)?);
+        let near = row[first..].iter().take_while(|c| c.x <= x + TOLERANCE);
+        near.filter(|c| (c.x - x).abs() <= TOLERANCE)
             .min_by(|a, b| (a.x - x).abs().total_cmp(&(b.x - x).abs()))
+    }
+
+    /// For each whole x, the number of crossings to the left of it. With this,
+    /// [`Self::nearest`] doesn't have to search.
+    fn starts(row: &[Crossing], starts: &mut Vec<u16>) {
+        starts.clear();
+        for (index, crossing) in (0..).zip(row) {
+            // Up to and including the crossing's own pixel.
+            let end = crossing.x.max(0.0) as usize + 1;
+            if starts.len() < end {
+                starts.resize(end, index);
+            }
+        }
     }
 }
 
@@ -77,6 +95,8 @@ struct Pair {
     right_x: f64,
     right_piece: usize,
     line: usize,
+    /// Whether the place is at an accepted distance.
+    is_in_range: bool,
 }
 
 /// `lines` are the lines that this image can show.
@@ -90,11 +110,13 @@ pub fn build_many_lines(
     let left = Rows::new(left, |p| rectifier.left(p));
     let right = Rows::new(right, |p| rectifier.right(p));
     let pairs = possible_pairs(&left, &right, rectifier, lines, settings);
-    let left_names = name_pieces(left.pieces, lines.len(), &pairs, |p| p.left_piece);
-    let right_names = name_pieces(right.pieces, lines.len(), &pairs, |p| p.right_piece);
+    let left_names = name_pieces(&left.lengths, lines.len(), &pairs, |p| p.left_piece);
+    let right_names = name_pieces(&right.lengths, lines.len(), &pairs, |p| p.right_piece);
 
     let is_named = |p: &&Pair| {
-        left_names[p.left_piece] == Some(p.line) && right_names[p.right_piece] == Some(p.line)
+        p.is_in_range
+            && left_names[p.left_piece] == Some(p.line)
+            && right_names[p.right_piece] == Some(p.line)
     };
     let named = pairs.iter().filter(is_named);
     let points: Vec<_> = named
@@ -108,6 +130,8 @@ pub fn build_many_lines(
     }
 }
 
+/// Pairs at any distance. Otherwise lines on a far background would get the name
+/// of a nearer line that fits by chance.
 fn possible_pairs(
     left: &Rows,
     right: &Rows,
@@ -116,27 +140,27 @@ fn possible_pairs(
     settings: &ProfileSettings,
 ) -> Vec<Pair> {
     let mut pairs = Vec::new();
-    for (row, crossings) in left.rows.iter().enumerate() {
+    let mut starts = Vec::new();
+    for (row, (crossings, others)) in left.rows.iter().zip(&right.rows).enumerate() {
+        Rows::starts(others, &mut starts);
         for crossing in crossings {
             let place = Point2::new(crossing.x, row as f64);
             for (line, curve) in lines.iter().enumerate() {
                 let expected = curve.right_x(place);
+                let Some(other) = Rows::nearest(others, &starts, expected) else {
+                    continue;
+                };
                 let is_in_range = rectifier
                     .depth(place.x, expected)
                     .is_some_and(|depth| (settings.near..=settings.far).contains(&depth));
-                if !is_in_range {
-                    continue;
-                }
-                let found = right.nearest(row, expected);
-                if let Some(other) = found.filter(|c| (c.x - expected).abs() <= TOLERANCE) {
-                    pairs.push(Pair {
-                        left: place,
-                        left_piece: crossing.piece,
-                        right_x: other.x,
-                        right_piece: other.piece,
-                        line,
-                    });
-                }
+                pairs.push(Pair {
+                    left: place,
+                    left_piece: crossing.piece,
+                    right_x: other.x,
+                    right_piece: other.piece,
+                    line,
+                    is_in_range,
+                });
             }
         }
     }
@@ -145,22 +169,23 @@ fn possible_pairs(
 
 /// The laser line that each piece belongs to, if one is clearly the best.
 fn name_pieces(
-    pieces: usize,
+    lengths: &[usize],
     lines: usize,
     pairs: &[Pair],
     piece: impl Fn(&Pair) -> usize,
 ) -> Vec<Option<usize>> {
-    let mut fits = vec![vec![0; lines]; pieces];
+    let mut fits = vec![vec![0; lines]; lengths.len()];
     for pair in pairs {
         fits[piece(pair)][pair.line] += 1;
     }
-    let best = |fits: Vec<usize>| {
+    let best = |(fits, length): (Vec<usize>, &usize)| {
         let (name, most) = (0..).zip(&fits).max_by_key(|(_, fit)| **fit)?;
         let others = (0..).zip(&fits).filter(|(line, _)| *line != name);
         let second = others.map(|(_, fit)| *fit).max().unwrap_or(0);
-        (*most >= MIN_ROWS && *most >= MIN_LEAD * second).then_some(name)
+        let is_clear = *most >= MIN_ROWS && *most >= MIN_LEAD * second;
+        (is_clear && FITTING_ROWS * most >= *length).then_some(name)
     };
-    fits.into_iter().map(best).collect()
+    fits.into_iter().zip(lengths).map(best).collect()
 }
 
 #[cfg(test)]
@@ -243,5 +268,65 @@ mod tests {
         assert!(run(&LEFT, &RIGHT, &[]).points.is_empty());
         lines.push(lines[0].clone());
         assert!(run(&LEFT[..1], &RIGHT[..1], &lines).points.is_empty());
+    }
+
+    #[test]
+    fn the_nearest_crossing_is_found_only_within_the_tolerance() {
+        let places = [3.2, 10.0, 10.9, 11.0, 50.5];
+        let row = places.map(|x| Crossing { x, piece: 0 });
+        let mut starts = Vec::new();
+        Rows::starts(&row, &mut starts);
+        for step in -20..700 {
+            let x = f64::from(step) * 0.1 + 0.03;
+            let near = places.into_iter().filter(|p| (p - x).abs() <= TOLERANCE);
+            let expected = near.min_by(|a, b| (a - x).abs().total_cmp(&(b - x).abs()));
+            let found = Rows::nearest(&row, &starts, x).map(|c| c.x);
+            assert_eq!(found, expected, "{x}");
+        }
+        Rows::starts(&[], &mut starts);
+        assert!(Rows::nearest(&[], &starts, 5.0).is_none());
+    }
+
+    #[test]
+    fn a_long_piece_needs_more_than_a_few_fitting_rows() {
+        let rectifier = rectifier();
+        let lines = lines(&rectifier);
+        let right = pieces(&RIGHT[..1]);
+        // Only the first rows of the long piece have a partner.
+        let run = |rows: usize| {
+            let point = |row| StrokePoint {
+                x: LEFT[0],
+                row,
+                saturated: false,
+            };
+            let left = [(500..500 + rows).map(point).collect()];
+            build_many_lines(&left, &right, &rectifier, &lines, &settings()).points
+        };
+        assert!(run(100).len() > MIN_ROWS);
+        assert!(run(600).is_empty());
+    }
+
+    #[test]
+    fn a_far_line_never_gets_the_name_of_a_nearer_one() {
+        let rectifier = rectifier();
+        let mut lines = lines(&rectifier);
+        lines.truncate(1);
+        let (left, right) = (pieces(&LEFT[..1]), pieces(&RIGHT[..1]));
+        let run = |right: &[Stroke], lines: &[LaserLine], settings: &ProfileSettings| {
+            build_many_lines(&left, right, &rectifier, lines, settings).points
+        };
+        let far = run(&right, &lines, &settings())[0].z;
+        // Another line fits a nearer place, where something else is by chance.
+        let near_place = pieces(&[RIGHT[0] - 200.0]);
+        let shift = |x| rectifier.right(Point2::new(x, 550.0)).x;
+        let left_x = rectifier.left(Point2::new(LEFT[0], 550.0)).x;
+        lines.push(LaserLine::straight(-1.0, left_x + shift(RIGHT[0] - 200.0)));
+        let both: Vec<_> = right.iter().chain(&near_place).cloned().collect();
+        let only_near = ProfileSettings {
+            far: far * 0.95,
+            ..settings()
+        };
+        assert!(!run(&near_place, &lines, &only_near).is_empty());
+        assert!(run(&both, &lines, &only_near).is_empty());
     }
 }

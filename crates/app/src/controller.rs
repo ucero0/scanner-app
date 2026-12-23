@@ -571,13 +571,13 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let mut controller = controller(Source::Recording(recording(folder.path())));
         controller.set_surface(Surface::Dark);
-        assert_eq!(controller.brightness(), 193);
+        assert_eq!(controller.brightness(), 255);
         assert!(controller.start());
         controller.set_surface(Surface::Shiny);
         controller.set_pattern(LaserPattern::Cross);
         assert_eq!(controller.pattern(), LaserPattern::Single);
         assert_eq!(controller.surface(), Surface::Dark);
-        assert_eq!(controller.brightness(), 193);
+        assert_eq!(controller.brightness(), 255);
         controller.stop();
         finish(&mut controller);
     }
