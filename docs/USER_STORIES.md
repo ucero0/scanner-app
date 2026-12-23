@@ -404,10 +404,10 @@ As a user, I want the app to turn the table and stop after a full turn. The turn
 - [x] The app finds it, connects, and reads its version and position. Tested on the real one on 2026-12-23, from the command line and in the window; connecting takes 4 to 8 s.
 - [x] A table that is already turning when the app connects is noticed, and can be stopped. It happened in the first test: the table was turning by itself, 42 s per turn. The real one stopped at once and reported its angle.
 - [x] Turning and tilting work on the real one from the command line (2026-12-23, empty plate). Turns of 10° and −10° at 60 s per turn took 1.7 s each and ended within 0.01° of their targets, by the table's own report. A tilt to 5° ended at 4.7°, and level at 0.7°.
-- [ ] Start, stop, speed and angle work from the buttons in the window. Turning and tilting from the window moved the real table (2026-12-23). Still to confirm: that Stop works partway through a turn, and Back to 0° and Level.
+- [x] Start, stop, speed and angle work from the buttons in the window. The user tested them on the real table on 2026-12-23, and saw Stop turntable stop it at once.
 - [x] The direction is known: positive angles turn the table clockwise, seen from above. Watched by the user on 2026-12-23.
 - [ ] A scan with the scanner turns the table once and then stops. The table waits until the scanner knows its position, stops during a pause and then does the rest of the turn. Built, and the decisions are tested; not yet tried with the real scanner and turntable.
-- [ ] The table stops when the app closes. Tested with a simulated turntable only.
+- [x] The table stops when the app closes. Tested by the user on the real table on 2026-12-23; afterwards it stood still.
 
 The app never uses the turntable's continuous mode, because the table would go on turning if the connection broke.
 
