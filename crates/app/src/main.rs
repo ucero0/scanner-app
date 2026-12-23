@@ -11,7 +11,9 @@ mod fake_scanner;
 mod library;
 mod loading;
 mod log_file;
+mod table_scan;
 mod tracking_warning;
+mod turntable_panel;
 mod viewer;
 
 use std::path::PathBuf;

@@ -36,6 +36,7 @@ recon = { path = "crates/recon" }
 recording = { path = "crates/recording" }
 scanning = { path = "crates/scanning" }
 tracking = { path = "crates/tracking" }
+turntable = { path = "crates/turntable" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

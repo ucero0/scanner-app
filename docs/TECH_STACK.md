@@ -32,6 +32,7 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). The methods
 |---|---|---|---|
 | Commands over HID | `hidapi` | 2.6.7 | 1024-byte reports; Windows already has the driver |
 | Video capture | `windows` (Media Foundation) | 0.101.0 | Direct access gives raw frames with no hidden conversion |
+| Turntable over Bluetooth | `windows` (Bluetooth LE) | 0.101.0 | Already used for video, and needs no `unsafe` here. `btleplug` would add an async runtime for the same Windows functions |
 | Raw bytes to structures | `bytemuck` | 1.25.2 | Frame metadata, binary files and points for the GPU |
 
 ### Processing
@@ -91,6 +92,7 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). The methods
 scanner-app/
 ├─ crates/
 │  ├─ device/       USB commands, approved-command list, video capture
+│  ├─ turntable/    turntable commands over Bluetooth
 │  ├─ recording/    record and replay sessions
 │  ├─ calibration/  camparam.yaml, metroExtra.bin, rectification
 │  ├─ recon/        lines, markers, matching, 3D points
@@ -102,7 +104,7 @@ scanner-app/
 └─ testdata/        short recordings and synthetic images
 ```
 
-Only `device` touches the hardware. Everything else also works from a recording.
+Only `device` and `turntable` touch hardware. Everything else also works from a recording.
 
 ## Data flow
 
@@ -146,4 +148,3 @@ flowchart LR
 - That Media Foundation sustains full speed without losing frames (V-02).
 - Whether live scanning needs the GPU. Measured on 2026-12-21: finding markers and the laser line takes about 11 ms per frame on one core, and about 4 ms on all 8, reading from disk included. Live needs 11 ms, so the CPU is enough for this part with single-line mode. Still open for the 3D view, fusion and many lines at once.
 - The meshing method (M-03). An existing C++ library is acceptable here.
-- Turntable control (T-10). Revopoint's uses Bluetooth; a library such as `btleplug` would be evaluated then.

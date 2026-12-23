@@ -18,8 +18,10 @@ mod points;
 mod scan;
 mod temperature;
 mod track;
+mod turntable_control;
 mod video;
 
+use turntable_control::TurntableAction;
 use video::CameraArgs;
 
 #[derive(Parser)]
@@ -163,6 +165,11 @@ enum Command {
         #[arg(long, value_name = "FILE")]
         save: Option<PathBuf>,
     },
+    /// Control Revopoint's dual-axis turntable over Bluetooth
+    Turntable {
+        #[command(subcommand)]
+        action: TurntableAction,
+    },
     /// Make 3D points from Revo Scan's flat board images and measure flatness
     Board {
         /// Folder with LaserDataL0.bin, LaserDataR0.bin and so on
@@ -271,6 +278,7 @@ fn main() -> Result<()> {
             };
             track::follow(&folder, &settings, save.as_deref())
         }
+        Command::Turntable { action } => turntable_control::perform(action),
         Command::Board {
             folder,
             calibration,

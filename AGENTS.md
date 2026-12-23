@@ -18,6 +18,7 @@ The `research/` folder is **not in Git**, because it holds decompiled code and t
 | Libraries, versions, project layout, technical rules | [docs/TECH_STACK.md](docs/TECH_STACK.md) |
 | Optics, tracking and surface algorithms | [docs/ALGORITHMS.md](docs/ALGORITHMS.md) |
 | Everything known about the SDK and scanner | [research/RevoScan_SDK_Reference.md](research/RevoScan_SDK_Reference.md) (long: use the sections below) |
+| The turntable's Bluetooth protocol | [revoturntable](https://github.com/ucero0/revoturntable), `spec/protocol.yaml` |
 | Extension setting IDs | [research/RevoScan_Extension_IDs.md](research/RevoScan_Extension_IDs.md) |
 | Raw evidence: decompiled code, extracted tables | `research/re-work/` (over 7,000 files: search it, don't read it whole) |
 
@@ -47,6 +48,11 @@ The HID command channel runs commands with **full rights on the scanner**. A mis
 - **Opening the stereo camera turns on the laser**, even if no command is sent. Never add `--allow-laser` without the user's OK for that test.
 - Ask the user before the first run of anything that changes a setting or turns on the laser.
 - Close Revo Scan first: only one program can use the scanner.
+
+The turntable moves real objects:
+
+- Ask the user before moving it. `turntable info` is fine: it only asks questions.
+- Send only the commands in `crates/turntable/src/command.rs`. Never use its second Bluetooth service, which is probably for firmware, or its continuous mode, which goes on without a connection.
 
 ## Working rules
 
@@ -102,5 +108,7 @@ Use the strongest check that is worth its cost:
 | Measure the markers in a recording | `cargo run --release -p cli -- markers <folder>`, with `--diameter <mm>` if they are not 6 mm |
 | Follow a turntable or the scanner by its markers | `cargo run --release -p cli -- track <folder>` |
 | Join a turntable recording into one cloud | `cargo run --release -p cli -- scan <folder> --board <board images> --save scans/x.ply` |
+| Show the turntable's version and position (nothing moves) | `cargo run -p cli -- turntable info` |
+| Move the turntable (**it moves**) | `cargo run -p cli -- turntable`, with `turn <degrees>`, `back`, `tilt <degrees>`, `level` or `stop` |
 | Open the window with the 3D view | `cargo run --release -p app`, optionally with a PLY file or a recording to play. **Laser on** if "Scanner" is chosen and started |
 | Play a recording | `cargo run --release -p cli -- replay <folder>` |

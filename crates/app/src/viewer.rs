@@ -20,6 +20,7 @@ use crate::distance_gauge;
 use crate::library::{self, Entry, Kind};
 use crate::loading::{Message, Source};
 use crate::tracking_warning;
+use crate::turntable_panel::TurntablePanel;
 
 const BACKGROUND: Color32 = Color32::from_rgb(24, 26, 31);
 const WARNING: Color32 = Color32::from_rgb(255, 170, 80);
@@ -41,6 +42,7 @@ pub struct Viewer {
     /// The saved scan on screen.
     path: Option<PathBuf>,
     controller: Controller,
+    turntable: TurntablePanel,
     /// For the simulated buttons, and later for the scanner's own.
     remote: Remote,
     presses: Receiver<Button>,
@@ -63,6 +65,7 @@ pub struct Viewer {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Scans,
+    Turntable,
     Settings,
 }
 
@@ -106,6 +109,7 @@ impl Viewer {
             recordings: Vec::new(),
             path: None,
             controller: Controller::new(context.egui_ctx.clone()),
+            turntable: TurntablePanel::new(context.egui_ctx.clone()),
             remote,
             presses,
             shown: None,
@@ -177,8 +181,13 @@ impl Viewer {
 
     fn start(&mut self) {
         if self.controller.start() {
-            self.clear();
+            self.show_new_scan();
         }
+    }
+
+    fn show_new_scan(&mut self) {
+        self.clear();
+        self.turntable.scan_started(self.controller.source());
     }
 
     fn save(&mut self) {
@@ -205,7 +214,7 @@ impl Viewer {
         while let Ok(button) = self.presses.try_recv() {
             match self.controller.press(button) {
                 Reaction::None => {}
-                Reaction::Started => self.clear(),
+                Reaction::Started => self.show_new_scan(),
                 Reaction::Zoom(steps) => {
                     self.camera.zoom_step(steps);
                     self.follows = false;
@@ -292,7 +301,11 @@ impl Viewer {
     fn side_panel(&mut self, ui: &mut Ui) {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            for (tab, name) in [(Tab::Scans, "Scans"), (Tab::Settings, "Settings")] {
+            for (tab, name) in [
+                (Tab::Scans, "Scans"),
+                (Tab::Turntable, "Turntable"),
+                (Tab::Settings, "Settings"),
+            ] {
                 let name = RichText::new(name).size(16.0);
                 ui.selectable_value(&mut self.tab, tab, name);
             }
@@ -300,6 +313,7 @@ impl Viewer {
         ui.separator();
         match self.tab {
             Tab::Scans => self.scans_tab(ui),
+            Tab::Turntable => self.turntable.ui(ui),
             Tab::Settings => self.settings_tab(ui),
         }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
@@ -425,6 +439,7 @@ impl Viewer {
             if button(ui, "Save", self.controller.can_save()) {
                 self.save();
             }
+            self.turntable.stop_button(ui);
             ui.separator();
             // Next to the buttons, where a narrow window can't hide it.
             ui.label(state_text(phase));
@@ -609,6 +624,13 @@ impl Viewer {
 }
 
 impl eframe::App for Viewer {
+    /// Also runs while the window is hidden, so that the laser goes off when
+    /// the turntable is done.
+    fn logic(&mut self, _: &egui::Context, _: &mut eframe::Frame) {
+        let tracked = self.progress.as_ref().map_or(0, |p| p.tracked);
+        self.turntable.follow_scan(&mut self.controller, tracked);
+    }
+
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.react_to_buttons();
         self.receive(ui.ctx());

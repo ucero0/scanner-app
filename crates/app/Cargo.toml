@@ -18,6 +18,7 @@ scanning.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+turntable.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -24,7 +24,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [5. Calibration](#epic-5-calibration) | C-01 to C-04 | C-01 to C-03 done |
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | L-01 to L-04 done; L-05, L-06 in progress |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | X-01 done; X-02 to X-04 in progress |
-| [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-05, T-07 in progress |
+| [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-05, T-07, T-10 in progress |
 | [9. App interface](#epic-9-app-interface) | U-01 to U-09 | U-01 to U-06, U-09 in progress |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | ⬜ |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | 🔒 partly |
@@ -41,7 +41,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | **M5. Handheld scan** | X-01 to X-04, T-05, U-04 to U-05 | Moving the scanner around an object builds one aligned cloud |
 | **M6. Finished model** | C-04, T-06, T-08 to T-09, U-06 to U-09, M-01 to M-07 | A scan exports as a clean STL |
 
-Epics 11 and 12 and T-10 come after M6, or earlier if they become important.
+Epics 11 and 12 come after M6, or earlier if they become important. T-10 was brought forward on 2026-12-23.
 
 ---
 
@@ -380,9 +380,16 @@ As a user, I want the turntable's axis measured, so that its angle can be used f
 As a user, I want to flip the object or change the scanner angle, so that I can capture the top and bottom.
 - [ ] Separate scans are aligned using shared markers or shared shape.
 
-### T-10 🔒 P3: Control the turntable
-As a user, I want the app to turn the table and stop after a full turn. *Needs the turntable model and its protocol.*
-- [ ] Start, stop, speed and angle work from the app.
+### T-10 🔨 P3: Control the turntable
+As a user, I want the app to turn the table and stop after a full turn. The turntable is Revopoint's dual-axis one (`REVO_DUAL_AXIS_TABLE`, Bluetooth). Its protocol is in [revoturntable](https://github.com/ucero0/revoturntable), `spec/protocol.yaml`.
+- [x] The app finds it, connects, and reads its version and position. Tested on the real one on 2026-12-23, from the command line and in the window; connecting takes 4 to 8 s.
+- [x] A table that is already turning when the app connects is noticed, and can be stopped. It happened in the first test: the table was turning by itself, 42 s per turn. The real one stopped at once and reported its angle.
+- [x] Turning and tilting work on the real one from the command line (2026-12-23, empty plate). Turns of 10° and −10° at 60 s per turn took 1.7 s each and ended within 0.01° of their targets, by the table's own report. A tilt to 5° ended at 4.7°, and level at 0.7°.
+- [ ] Start, stop, speed and angle work from the buttons in the window. They use the same code, but have only been tried for connecting.
+- [ ] A scan with the scanner turns the table once and then stops. The table waits until the scanner knows its position, stops during a pause and then does the rest of the turn. Built, and the decisions are tested; not yet tried with the real scanner and turntable.
+- [ ] The table stops when the app closes. Tested with a simulated turntable only.
+
+The app never uses the turntable's continuous mode, because the table would go on turning if the connection broke.
 
 ## Epic 9: App interface
 
@@ -528,7 +535,7 @@ As a developer, I want the licences of all libraries checked before sharing the 
 
 | Question | Affects | How we answer it |
 |---|---|---|
-| Which turntable do you have, if any? | T-10 | Tell us the model; markers work with any |
+| Which way does the turntable turn for positive angles, seen from above? | T-08, T-10 | Turn it by a small angle and look |
 | What accuracy do you need? | L-05, C-04 | Your decision, after the first real data |
 | What video format does Windows offer? | V-01 | Test on the scanner |
 | What does each direction value mean? | V-03, X-02, T-01 | Record real frames |
