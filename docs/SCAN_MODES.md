@@ -428,9 +428,25 @@ Angles count from where the table was when switched on. During a turn the report
 
 Scans of a turning table work ✅. The automatic workflow above is built and tested offline, but not yet tried with the real scanner and table together. The position comes from the **markers on the plate**, not from the table's angle.
 
-### Workflow with HD (plan)
+### Workflow with HD and colour
 
-Turn a step, stop, take one or more HD frames, repeat until 360 degrees. Turning slowly without stopping may work too, but must be tested first.
+`scanner turn-scan <folder>` does this ✅, from the command line only. Tested with 24 stops on 2026-12-23.
+
+1. Read the calibration of all three cameras and save it in the folder.
+2. Connect the turntable, then open the depth and colour video and turn on the light.
+3. At each stop: one HD shot, then one photo with the light off (section 8). Both are saved at once.
+4. Turn 15 degrees at 60 seconds per turn, wait until the table reports the end, then 0.3 seconds more. One stop takes about 4.3 seconds.
+5. After the last stop the table turns once more, so it ends where it began. Then the light goes off.
+
+Then the views are joined. `scanner turn-join <folder>` repeats only this part, without the scanner:
+
+1. Find the markers in both infrared images of each shot ("original left" and "original right"). They are already straightened, so no lens correction is needed.
+2. Work out from the markers where each view belongs. The table's own angle isn't used.
+3. Leave out depth at edges: surfaces tilted more than 75 degrees away, and 3 pixels around every edge or gap. The scanner draws false surfaces there, and colours can come from the background.
+4. Colour the points (section 8) and keep those at least 1 mm above the plate.
+5. Average the position and colour of all points in each cube of 0.2 mm.
+
+Code: [turn_scan.rs](../crates/cli/src/turn_scan.rs), [depth_scan.rs](../crates/scanning/src/depth_scan.rs). Turning slowly without stopping may work too, but has not been tested.
 
 ### How Revo Scan does it 📄
 
@@ -464,7 +480,7 @@ These six files are the only ones our app may read.
 
 ## 8. Colour camera
 
-`scanner depth-frame <folder> --color` takes a shot and a photo and saves the points with their colours (story H-03) ✅. Tested on 2026-12-23 with the table still. The turntable scan and the app's window don't use colour yet.
+`scanner depth-frame <folder> --color` takes a shot and a photo and saves the points with their colours (story H-03) ✅. Tested on 2026-12-23 with the table still. `scanner turn-scan` does the same for a full turn (section 6). The app's window doesn't use colour yet.
 
 - **Video:** Windows offers `NV12` and `MJPG`, both 1600x1200 at 10 frames per second. We use `NV12`: a full-size brightness image, then one colour for each 2x2 block. Code: [color_frame.rs](../crates/device/src/color_frame.rs).
 - **It follows the depth camera** ✅: with the scanner's normal settings, one photo comes with each 1600x1200 depth frame, also with each triggered shot. No photo came with the colour camera alone, or with 800x600 depth.

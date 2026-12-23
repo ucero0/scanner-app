@@ -24,7 +24,7 @@ pub struct Colored {
 /// `depth` is in millimetres, row by row, and `None` where it is unknown.
 /// `projection` is the rectified left camera, and `photo` has the size given in
 /// the colour calibration.
-pub fn color_points(
+pub(crate) fn color_points(
     depth: impl IntoIterator<Item = Option<f64>>,
     width: usize,
     projection: &Matrix3x4<f64>,

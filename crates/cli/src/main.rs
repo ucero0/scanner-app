@@ -17,11 +17,14 @@ mod frames;
 mod full_field;
 mod points;
 mod scan;
+mod shots;
 mod temperature;
 mod track;
+mod turn_scan;
 mod turntable_control;
 mod video;
 
+use turn_scan::TurnScanArgs;
 use turntable_control::TurntableAction;
 use video::CameraArgs;
 
@@ -83,6 +86,30 @@ enum Command {
         /// Confirm that the laser may light up. Point it away from eyes first
         #[arg(long)]
         allow_laser: bool,
+    },
+    /// Scan an object on the turntable in Full-field HD with colour. The plate
+    /// needs markers. This turns the light on and moves the table
+    TurnScan {
+        /// New folder for the shots and the result, scan.ply. Keep it out of Git
+        folder: PathBuf,
+        #[command(flatten)]
+        args: TurnScanArgs,
+        /// Low for light objects, high for dark ones: 1 to 10
+        #[arg(long, default_value = "1", value_parser = parse_brightness)]
+        brightness: FullFieldBrightness,
+        /// Leave out points lower than this over the plate, in millimetres
+        #[arg(long, default_value_t = 1.0)]
+        above: f64,
+        /// Confirm that the laser may light up. Point it away from eyes first
+        #[arg(long)]
+        allow_laser: bool,
+    },
+    /// Join the shots of an earlier turn-scan again. Needs no scanner
+    TurnJoin {
+        folder: PathBuf,
+        /// Leave out points lower than this over the plate, in millimetres
+        #[arg(long, default_value_t = 1.0, allow_negative_numbers = true)]
+        above: f64,
     },
     /// Measure how fast stereo frames arrive and whether any are lost
     Speed {
@@ -241,6 +268,14 @@ fn main() -> Result<()> {
             };
             full_field::save_frames(&folder, count, size, brightness, color, allow_laser)
         }
+        Command::TurnScan {
+            folder,
+            args,
+            brightness,
+            above,
+            allow_laser,
+        } => turn_scan::scan(&folder, &args, brightness, above, allow_laser),
+        Command::TurnJoin { folder, above } => turn_scan::join(&folder, above),
         Command::Speed { seconds, camera } => video::speed(seconds, &camera),
         Command::Record {
             folder,

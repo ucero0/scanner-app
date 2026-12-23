@@ -104,6 +104,8 @@ Use the strongest check that is worth its cost:
 | List video formats (laser stays off) | `cargo run -p cli -- formats` |
 | Measure, save images or record (**laser on**) | `cargo run --release -p cli -- speed`, `grab` or `record`, with `--allow-laser` |
 | Save Full-field HD frames with depth (**light on**, story H-01) | `cargo run --release -p cli -- depth-frame <new folder> --allow-laser`, with `--brightness` 1 to 10 (high for dark objects), `--count`, `--small` for 800x600 video, or `--color` to also save coloured points |
+| Scan a full turn in HD with colour (**light on, the table moves**, story H-03) | `cargo run --release -p cli -- turn-scan <new folder> --allow-laser`, with `--brightness` 1 to 10, `--stops`, or `--only 3` for a short test |
+| Join the shots of a turn-scan again | `cargo run --release -p cli -- turn-join <folder>` |
 | Make 3D points from a recording | `cargo run --release -p cli -- points <folder> --board <board images> --save scans/x.ply` |
 | Measure flatness on the board images | `cargo run --release -p cli -- board <folder>` |
 | Measure the calibration board's dot spacing | `cargo run --release -p cli -- dots <folder>` |

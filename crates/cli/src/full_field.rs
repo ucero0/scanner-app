@@ -2,30 +2,16 @@
 
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use anyhow::{Context, Result, bail};
-use calibration::{ColorCalibration, StereoCalibration};
-use device::{
-    ColorFrame, DepthFrame, DepthSize, FullFieldBrightness, InfraredImage, RawFrame, ReadableFile,
-    Scanner, VideoError,
-};
+use anyhow::{Context, Result};
+use device::{ColorFrame, DepthFrame, DepthSize, FullFieldBrightness, InfraredImage, RawFrame};
 use fusion::write_colored_ply;
 use image::{ExtendedColorType, save_buffer};
-use scanning::{ColorCamera, LaserCamera, color_points};
+use scanning::DepthCalibration;
 
+use crate::shots::{ShotCamera, read_calibration_files};
 use crate::video::{check_laser_allowed, watch_for_interrupt};
-
-/// Revo Scan often waits 13 to 15 seconds for the first frame, and gives up
-/// after 20.
-const FRAME_TIMEOUT: Duration = Duration::from_secs(20);
-/// A shot takes about 0.7 seconds. Some get no answer, and Revo Scan asks again
-/// after 1 to 2 seconds.
-const SHOT_TIMEOUT: Duration = Duration::from_secs(2);
-const SHOT_TRIES: u32 = 5;
-/// How soon Ctrl+C is noticed.
-const POLL: Duration = Duration::from_millis(250);
 
 pub fn save_frames(
     folder: &Path,
@@ -41,45 +27,24 @@ pub fn save_frames(
     fs::create_dir(folder)
         .with_context(|| format!("could not create a new folder {}", folder.display()))?;
     let interrupted = watch_for_interrupt()?;
-    let calibration = with_color.then(CalibrationFiles::read).transpose()?;
-    let mut camera = LaserCamera::open_depth(size)
-        .context("could not open Full-field HD video; `scanner formats` lists what is offered")?;
-    println!("Waiting for a frame. The first one can take 15 seconds.");
+    let calibration = with_color.then(read_calibration).transpose()?;
+    let mut camera = ShotCamera::open(size, brightness, with_color, interrupted)?;
     let start = Instant::now();
-    wait_for_frame(|t| camera.next_frame(t), FRAME_TIMEOUT, &interrupted)?;
-    println!("Video runs after {:.1} s", start.elapsed().as_secs_f64());
-    let color = match calibration {
-        Some(calibration) => Some(Color {
-            calibration,
-            camera: ColorCamera::open().context("could not open the colour camera")?,
-        }),
-        None => None,
-    };
-    camera.light_full_field(size, brightness)?;
     let mut frames = Vec::new();
-    let result: Result<()> = (0..count).try_for_each(|_| {
-        let raw = match size {
-            DepthSize::Small => {
-                wait_for_frame(|t| camera.next_frame(t), FRAME_TIMEOUT, &interrupted)?
-            }
-            DepthSize::Full => repeat_unanswered(|| {
-                camera.take_shot()?;
-                wait_for_frame(|t| camera.next_frame(t), SHOT_TIMEOUT, &interrupted)
-            })?,
-        };
+    let result = (0..count).try_for_each(|_| {
+        let raw = camera.depth()?;
         println!(
             "Frame {} after {:.1} s",
             raw.number,
             start.elapsed().as_secs_f64()
         );
         frames.push(raw);
-        Ok(())
+        anyhow::Ok(())
     });
-    let photo = match (&result, &color) {
-        (Ok(()), Some(color)) => {
-            Some(take_photo(&mut camera, &color.camera, &interrupted)).transpose()
-        }
-        _ => Ok(None),
+    let photo = if with_color && result.is_ok() {
+        camera.photo().map(Some)
+    } else {
+        Ok(None)
     };
     // Laser off before the slower work of saving.
     drop(camera);
@@ -88,79 +53,30 @@ pub fn save_frames(
     }
     println!("Saved {} frame(s) to {}", frames.len(), folder.display());
     result?;
-    if let (Some(color), Some(photo), Some(raw)) = (&color, photo?, frames.last()) {
-        save_colored(folder, raw, &photo, &color.calibration)?;
+    if let (Some(calibration), Some(photo), Some(raw)) = (&calibration, photo?, frames.last()) {
+        save_colored(folder, raw, &photo, calibration)?;
     }
     Ok(())
 }
 
-/// What is needed to give the points a colour.
-struct Color {
-    calibration: CalibrationFiles,
-    camera: ColorCamera,
-}
-
-struct CalibrationFiles {
-    stereo: StereoCalibration,
-    color: ColorCalibration,
-}
-
-impl CalibrationFiles {
-    fn read() -> Result<Self> {
-        let scanner = Scanner::connect()?;
-        let stereo = scanner.read_file(ReadableFile::StereoCalibration)?;
-        let text = str::from_utf8(&stereo).context("the calibration is not text")?;
-        let stereo = StereoCalibration::from_yaml(text)?;
-        stereo.check_serial(scanner.serial())?;
-        let color = ColorCalibration::from_files(
-            &scanner.read_file(ReadableFile::ColorCamera)?,
-            &scanner.read_file(ReadableFile::ColorDistortion)?,
-            &scanner.read_file(ReadableFile::ColorPosition)?,
-        )?;
-        Ok(Self { stereo, color })
-    }
-}
-
-/// Takes a photo without the blue light, whose stripes would cover the colours.
-/// The scanner only takes one together with a shot, whose depth is not used.
-fn take_photo(
-    camera: &mut LaserCamera,
-    color: &ColorCamera,
-    interrupted: &AtomicBool,
-) -> Result<RawFrame> {
-    camera.set_light(false)?;
-    repeat_unanswered(|| {
-        color.skip_waiting_photos();
-        camera.take_shot()?;
-        wait_for_frame(|t| color.next_photo(t), SHOT_TIMEOUT, interrupted)
-    })
+fn read_calibration() -> Result<DepthCalibration> {
+    Ok(DepthCalibration::from_files(&read_calibration_files()?)?)
 }
 
 fn save_colored(
     folder: &Path,
     raw: &RawFrame,
     photo: &RawFrame,
-    calibration: &CalibrationFiles,
+    calibration: &DepthCalibration,
 ) -> Result<()> {
     let pixels = ColorFrame::new(photo)?.to_rgb();
     let path = folder.join("photo.png");
     let (width, height) = (ColorFrame::WIDTH as u32, ColorFrame::HEIGHT as u32);
-    save_buffer(
-        &path,
-        pixels.as_flattened(),
-        width,
-        height,
-        ExtendedColorType::Rgb8,
-    )
-    .with_context(|| format!("could not write {}", path.display()))?;
+    let color = ExtendedColorType::Rgb8;
+    save_buffer(&path, pixels.as_flattened(), width, height, color)
+        .with_context(|| format!("could not write {}", path.display()))?;
 
-    let size = DepthSize::Full;
-    let depth = DepthFrame::new(raw, size)?.depth();
-    let depth = depth
-        .iter()
-        .map(|&d| (d > 0).then(|| f64::from(d) * DepthFrame::STEP_MM));
-    let projection = &calibration.stereo.rectified_left;
-    let colored = color_points(depth, size.width(), projection, &calibration.color, &pixels);
+    let colored = calibration.color_shot(raw, photo)?;
     let path = folder.join("colored.ply");
     write_colored_ply(&path, &colored.points)
         .with_context(|| format!("could not write {}", path.display()))?;
@@ -171,39 +87,6 @@ fn save_colored(
         colored.hidden
     );
     Ok(())
-}
-
-/// Asks again when a shot gives no frame, as Revo Scan does (story H-01).
-fn repeat_unanswered(mut shoot: impl FnMut() -> Result<RawFrame>) -> Result<RawFrame> {
-    for _ in 0..SHOT_TRIES {
-        match shoot() {
-            Err(error) if is_stalled(&error) => println!("A shot got no answer"),
-            result => return result,
-        }
-    }
-    bail!("the scanner did not answer {SHOT_TRIES} shots; start again")
-}
-
-fn is_stalled(error: &anyhow::Error) -> bool {
-    matches!(error.downcast_ref(), Some(VideoError::Stalled(_)))
-}
-
-fn wait_for_frame(
-    mut next: impl FnMut(Duration) -> Result<RawFrame, VideoError>,
-    limit: Duration,
-    interrupted: &AtomicBool,
-) -> Result<RawFrame> {
-    let start = Instant::now();
-    loop {
-        if interrupted.load(Ordering::Relaxed) {
-            bail!("stopped with Ctrl+C");
-        }
-        match next(POLL.min(limit)) {
-            Err(VideoError::Stalled(_)) if start.elapsed() < limit => {}
-            Err(VideoError::Stalled(_)) => return Err(VideoError::Stalled(limit).into()),
-            result => return Ok(result?),
-        }
-    }
 }
 
 fn save(folder: &Path, raw: &RawFrame, size: DepthSize) -> Result<()> {
@@ -282,6 +165,8 @@ fn repeated_blocks(depth: &[u16], width: usize) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     fn raw(data: Vec<u8>) -> RawFrame {
@@ -342,63 +227,5 @@ mod tests {
             assert_eq!(repeated_blocks(&empty, width), None);
             assert_eq!(report(&empty, size), "no pixel has a depth");
         }
-    }
-
-    #[test]
-    fn waits_through_silence_but_not_forever() {
-        let go_on = AtomicBool::new(false);
-        let mut calls = 0;
-        let late = |t| {
-            calls += 1;
-            if calls < 3 {
-                Err(VideoError::Stalled(t))
-            } else {
-                Ok(raw(vec![]))
-            }
-        };
-        assert!(wait_for_frame(late, FRAME_TIMEOUT, &go_on).is_ok());
-
-        let limit = Duration::from_millis(1);
-        let silent = |t| {
-            std::thread::sleep(t);
-            Err(VideoError::Stalled(t))
-        };
-        let error = wait_for_frame(silent, limit, &go_on).unwrap_err();
-        assert!(matches!(error.downcast_ref(), Some(VideoError::Stalled(t)) if *t == limit));
-        let error = wait_for_frame(|_| Err(VideoError::Ended), limit, &go_on).unwrap_err();
-        assert!(matches!(error.downcast_ref(), Some(VideoError::Ended)));
-    }
-
-    #[test]
-    fn repeats_only_unanswered_shots() {
-        let mut calls = 0;
-        let result = repeat_unanswered(|| {
-            calls += 1;
-            if calls < SHOT_TRIES {
-                bail!(VideoError::Stalled(SHOT_TIMEOUT));
-            }
-            Ok(raw(vec![]))
-        });
-        assert!(result.is_ok());
-
-        for (error, tries) in [
-            (VideoError::Stalled(SHOT_TIMEOUT), SHOT_TRIES),
-            (VideoError::Ended, 1),
-        ] {
-            let mut error = Some(error);
-            let mut calls = 0;
-            let result = repeat_unanswered(|| {
-                calls += 1;
-                bail!(error.take().unwrap_or(VideoError::Stalled(SHOT_TIMEOUT)));
-            });
-            assert!(result.is_err());
-            assert_eq!(calls, tries);
-        }
-    }
-
-    #[test]
-    fn stops_on_interrupt_without_reading_on() {
-        let next = |_| panic!("no frame may be read");
-        assert!(wait_for_frame(next, FRAME_TIMEOUT, &AtomicBool::new(true)).is_err());
     }
 }

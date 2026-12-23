@@ -590,7 +590,8 @@ Revo Scan 6.4.5 offers colour only in its turntable mode (tried on 2026-12-23). 
 - [x] The app reads the colour camera's calibration: `Prgb.bin`, `Distort.bin` and `LC_RT.bin`, approved by the user on 2026-12-23. The layout is confirmed: markers placed by depth were 0.6 pixels from the same markers in the photo (middle value of 25).
 - [x] The photo has natural colours: the light goes off for it, without any new command.
 - [x] One HD view is saved as a PLY file with a colour for each point (`scanner depth-frame --color`). Points that the colour camera can't see are left out: about 1,200 of 716,000.
-- [ ] The same for a full turn of the table, with all views joined.
+- [x] The same for a full turn of the table, with all views joined (`scanner turn-scan`). On the white bust with 24 stops and brightness 7, all 24 found their place (`h3-turn-full-1`, 2026-12-23). Each view differs from all views together by typically 0.011 mm, and 95% by less than 0.034 mm. A second turn at brightness 1 also placed all 24, with 0.017 and 0.050 mm (`h3-turn-full-2`). That shows how well the views fit, not whether the size is true. Small gaps stay under the chin and at one eye, which the scanner can't see from its place.
+- [ ] The size is checked on an object with known measures.
 - [ ] The app's window shows the colours.
 - [ ] The model gets an image texture. *Needs a mesh, M-03.*
 

@@ -1,11 +1,14 @@
 //! Turns stereo frames into one 3D cloud, afterwards or while they arrive
 //! (stories T-04, T-07, U-02, U-03 and X-02 to X-04).
 
+mod blending;
 mod camera_images;
 mod cloud;
 mod color_camera;
 mod coloring;
 mod control;
+mod depth_edges;
+mod depth_scan;
 mod distance;
 mod images;
 mod laser_check;
@@ -25,10 +28,11 @@ use recording::RecordingError;
 use thiserror::Error;
 
 pub use camera_images::{CameraImage, CameraImages};
-pub use cloud::{Finished, PlacedPoint, Scan, ScanSettings, View};
+pub use cloud::{Finished, PlacedPoint, Placement, Scan, ScanSettings, View};
 pub use color_camera::ColorCamera;
-pub use coloring::{Colored, color_points};
+pub use coloring::Colored;
 pub use control::Control;
+pub use depth_scan::{DepthCalibration, JoinedShots, Stop, join_shots};
 pub use distance::{Distance, DistanceRange, Target};
 pub use images::{board_profiles, dots, laser_profile, laser_sheet, load_rectifier};
 pub use lines::Lines;
