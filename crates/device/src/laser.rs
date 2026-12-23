@@ -105,6 +105,16 @@ impl LaserMode {
         self.0.apply(Setting::LaserBrightness(level))
     }
 
+    /// Switches only the light. The other settings stay as they are.
+    pub fn set_power(&mut self, is_on: bool) -> Result<(), CommandError> {
+        self.0.apply(Setting::LaserPower(is_on))
+    }
+
+    /// Switches the other light, probably the blue one around the cameras.
+    pub fn set_lamp(&mut self, is_on: bool) -> Result<(), CommandError> {
+        self.0.apply(Setting::SwitchB01(is_on))
+    }
+
     /// Every command sent so far, to keep with a recording.
     pub fn sent(&self) -> &[RegisterWrite] {
         &self.0.sent

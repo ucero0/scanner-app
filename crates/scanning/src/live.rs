@@ -25,6 +25,8 @@ const QUEUE_FRAMES: usize = 32;
 const BATCH: usize = 16;
 /// A frame is due every 11 ms; this long without one means it stopped.
 const FRAME_TIMEOUT: Duration = Duration::from_secs(2);
+/// Time between two looks at the laser during a pause.
+const PAUSE_CHECK: Duration = Duration::from_millis(50);
 /// Time between camera images. More would cost time and look no better.
 const IMAGE_INTERVAL: Duration = Duration::from_millis(66);
 /// Enough points to know how large the cloud is.
@@ -102,7 +104,7 @@ fn read(
 ) {
     let result = read_frames(source, &queue, meter, control);
     // Laser off first, whatever happened.
-    source.pause();
+    source.close();
     control.set_source_on(false);
     if let Err(error) = result {
         // If nobody listens any more, the scan was cancelled.
@@ -122,7 +124,14 @@ fn read_frames(
             State::Paused => {
                 source.pause();
                 control.set_source_on(false);
-                if control.wait_while_paused() == State::Running {
+                while control.wait_while_paused(PAUSE_CHECK) == State::Paused {
+                    if !source.is_still_off() {
+                        control.set_source_on(true);
+                        source.close();
+                        control.set_source_on(false);
+                    }
+                }
+                if control.state() == State::Running {
                     control.set_source_on(true);
                     source.resume()?;
                     lock(meter).restart();
@@ -263,6 +272,8 @@ mod tests {
         left: usize,
         fails: bool,
         is_paused: bool,
+        /// Whether the laser comes on again by itself during a pause.
+        relights: bool,
         events: Arc<Mutex<Vec<String>>>,
     }
 
@@ -295,6 +306,15 @@ mod tests {
         fn pause(&mut self) {
             self.is_paused = true;
             self.note("pause");
+        }
+
+        fn is_still_off(&mut self) -> bool {
+            !std::mem::take(&mut self.relights)
+        }
+
+        fn close(&mut self) {
+            self.is_paused = true;
+            self.note("close");
         }
 
         fn resume(&mut self) -> Result<(), ScanError> {
@@ -381,7 +401,31 @@ mod tests {
         let events = source.events.clone();
         let result = run(source, &Control::new(255), |_| true);
         assert!(matches!(result, Err(ScanError::Recording(_))));
-        assert_eq!(*events.lock().unwrap(), ["brightness 255", "pause"]);
+        assert_eq!(*events.lock().unwrap(), ["brightness 255", "close"]);
+    }
+
+    #[test]
+    fn a_laser_that_comes_on_during_a_pause_closes_the_source() {
+        let source = Dark {
+            relights: true,
+            ..dark(usize::MAX)
+        };
+        let events = source.events.clone();
+        let control = Control::new(255);
+        control.pause();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let start = Instant::now();
+                while events.lock().unwrap().len() < 2 {
+                    assert!(start.elapsed() < Duration::from_secs(10));
+                    thread::sleep(Duration::from_millis(1));
+                }
+                control.cancel();
+            });
+            let result = run(source, &control, |_| true);
+            assert!(matches!(result, Err(ScanError::Cancelled)));
+        });
+        assert_eq!(*events.lock().unwrap(), ["pause", "close", "close"]);
     }
 
     #[test]
@@ -427,7 +471,7 @@ mod tests {
             "pause",
             "resume",
             "brightness 100",
-            "pause",
+            "close",
         ];
         assert_eq!(*events.lock().unwrap(), expected);
     }

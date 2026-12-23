@@ -5,6 +5,7 @@ mod camera_images;
 mod cloud;
 mod control;
 mod images;
+mod laser_check;
 mod lines;
 mod live;
 mod meter;

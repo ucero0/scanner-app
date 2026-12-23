@@ -11,6 +11,7 @@ use device::{
 use recording::{FrameSource, RecordingError, SessionReader};
 
 use crate::ScanError;
+use crate::laser_check::{self, Laser, skip_waiting};
 
 /// Windows needs a moment before the first frame.
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
@@ -50,15 +51,25 @@ impl Drop for Closed {
 
 /// A source that can be paused.
 pub trait LiveSource: FrameSource + Send {
-    /// Also called at the end of every scan.
+    /// Turns the laser off.
     fn pause(&mut self);
+    /// Called again and again during a pause. Returns `false` when the laser
+    /// may be on, and then the source must be closed.
+    fn is_still_off(&mut self) -> bool;
+    /// Also works after a close.
     fn resume(&mut self) -> Result<(), ScanError>;
     fn set_brightness(&mut self, level: u32) -> Result<(), ScanError>;
+    /// Turns everything off. Called at the end of every scan.
+    fn close(&mut self);
 }
 
 impl LiveSource for SessionReader {
     fn pause(&mut self) {
         self.restart_clock();
+    }
+
+    fn is_still_off(&mut self) -> bool {
+        true
     }
 
     fn resume(&mut self) -> Result<(), ScanError> {
@@ -69,6 +80,8 @@ impl LiveSource for SessionReader {
     fn set_brightness(&mut self, _: u32) -> Result<(), ScanError> {
         Ok(())
     }
+
+    fn close(&mut self) {}
 }
 
 /// The stereo camera with the laser on. Fields drop in order: laser off, then
@@ -108,6 +121,11 @@ impl LaserCamera {
         self.stream.next_frame(timeout)
     }
 
+    fn set_lamp(&mut self, is_on: bool) -> Result<(), ScanError> {
+        let laser = self.laser.as_mut();
+        Ok(laser.map_or(Ok(()), |laser| laser.set_lamp(is_on))?)
+    }
+
     /// Every setting sent so far, to keep with a recording.
     pub fn settings(&self) -> Vec<String> {
         let sent = self.laser.iter().flat_map(LaserMode::sent);
@@ -115,9 +133,21 @@ impl LaserCamera {
     }
 }
 
-/// The scanner during a scan. A pause closes the camera, because only
-/// that is known to turn the laser off. Markers let the scan continue later,
-/// from wherever the scanner is then.
+impl Laser for LaserCamera {
+    fn switch(&mut self, is_on: bool) -> Result<(), ScanError> {
+        let laser = self.laser.as_mut();
+        Ok(laser.map_or(Ok(()), |laser| laser.set_power(is_on))?)
+    }
+
+    fn next_frame(&mut self, timeout: Duration) -> Result<RawFrame, VideoError> {
+        self.stream.next_frame(timeout)
+    }
+}
+
+/// The scanner during a scan. A pause keeps the camera open if the pictures
+/// show that the laser went off, because opening it again takes seconds.
+/// Otherwise the camera is closed, which is known to turn the laser off.
+/// Markers let the scan continue later, from wherever the scanner is then.
 pub struct LiveScanner {
     camera: Option<LaserCamera>,
     setup: LaserSetup,
@@ -144,12 +174,45 @@ impl FrameSource for LiveScanner {
 
 impl LiveSource for LiveScanner {
     fn pause(&mut self) {
-        self.camera = None;
+        let Some(camera) = &mut self.camera else {
+            return;
+        };
+        let is_off = laser_check::switch_off(camera).unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not see whether the laser is off");
+            false
+        });
+        // The laser comes first, because the lamp is harmless.
+        if !is_off || camera.set_lamp(false).is_err() {
+            self.close();
+        }
+    }
+
+    fn is_still_off(&mut self) -> bool {
+        // Without a camera there is no laser.
+        let Some(camera) = &mut self.camera else {
+            return true;
+        };
+        laser_check::is_still_off(camera).unwrap_or_else(|error| {
+            tracing::warn!(%error, "no more pictures during the pause");
+            false
+        })
     }
 
     fn resume(&mut self) -> Result<(), ScanError> {
-        self.camera = Some(LaserCamera::start(Some(self.setup))?);
+        if let Some(camera) = &mut self.camera {
+            camera.set_lamp(true)?;
+            camera.switch(true)?;
+            // Frames that arrived until now can be dark.
+            skip_waiting(camera);
+            tracing::info!("the laser is on again");
+        } else {
+            self.camera = Some(LaserCamera::start(Some(self.setup))?);
+        }
         Ok(())
+    }
+
+    fn close(&mut self) {
+        self.camera = None;
     }
 
     fn set_brightness(&mut self, level: u32) -> Result<(), ScanError> {

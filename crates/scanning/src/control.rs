@@ -2,6 +2,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum State {
@@ -69,11 +70,14 @@ impl Control {
         *self.lock()
     }
 
-    /// Returns the state that ended the pause.
-    pub(crate) fn wait_while_paused(&self) -> State {
+    /// Waits for the end of a pause, but not longer than `limit`. Returns the
+    /// state after that.
+    pub(crate) fn wait_while_paused(&self, limit: Duration) -> State {
         let is_paused = |state: &mut State| *state == State::Paused;
-        let state = self.changed.wait_while(self.lock(), is_paused);
-        *state.unwrap_or_else(PoisonError::into_inner)
+        let waited = self
+            .changed
+            .wait_timeout_while(self.lock(), limit, is_paused);
+        *waited.unwrap_or_else(PoisonError::into_inner).0
     }
 
     fn change(&self, next: impl Fn(State) -> Option<State>) {

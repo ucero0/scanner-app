@@ -41,6 +41,11 @@ impl Detections {
         })
     }
 
+    /// Whether an image shows an unbroken line of at least this many rows.
+    pub fn has_line(&self, rows: usize) -> bool {
+        self.strokes.iter().flatten().any(|line| line.len() >= rows)
+    }
+
     /// Matches both images to get places in 3D.
     pub fn view(&self, rectifier: &Rectifier, settings: &ScanSettings) -> View {
         let [left, right] = &self.dots;

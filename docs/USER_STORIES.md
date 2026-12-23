@@ -125,6 +125,9 @@ As a user, I want to turn the laser on and off, so that I can scan.
   start stream → `0x707 200 600` → `0x3001 7` → `0xb01 0` → `0xb05 0` → `0x488 0` → `0x903 0x10` → `0xb07 42` → `0xb01 1` → `0xb04 1` → `0x910 7000` → `0x911 200` → `0x48d 255` → `0xb08 218` → `0xb07 42` → `0xb04 1`
 - [x] Single-line uses `0x3001 9`. Confirmed on the scanner on 2026-12-21: one near-vertical line in both cameras.
 - [ ] The laser turns off on stop, on normal exit, after a handled error and on Ctrl+C. The commands (`0xb04 0` → `0xb01 0` → `0xb05 0`, as logged) work: the user saw the laser go off after a normal recording on 2026-12-21. Errors and Ctrl+C are tested offline only.
+- [x] Pause switches the laser off and keeps the camera open, so that Continue takes 0.15 seconds instead of 5.7. The user saw the laser go off on 2026-12-23, in three pauses with cross lines; the pictures confirmed it within 0.23 seconds. The app checks in the pictures that no long line is left. If it can't tell, or a line appears later, it closes the camera as before. Revo Scan also keeps the camera open, and its code shows no command that turns the laser off.
+- [x] Pause switches the blue light off too, with `0xb01`. The user saw both lights go off on 2026-12-23. Continue then takes 0.3 seconds.
+- [ ] Tracking continues after such a pause, with the blue light as bright as before. The test scan saw too few markers from the start, so it could not show this.
 - [ ] We test and document what the laser does if the app crashes.
 
 ### D-06 ⬜ P1: Recover from disconnection
@@ -293,7 +296,7 @@ As a user, I want cross-line mode, so that I can scan faster. *Needs X-02.*
 - [x] The window and `scanner scan` use them. Points closer than 0.1 mm are kept once, and at most 4,000 per frame, because many lines can give over a million points per second.
 - [x] A scan with cross lines works on the scanner. `scans/scan-3.ply` (2026-12-23, dark object setting, about 2 minutes): position known in 10,275 of 11,465 frames, 7 frames skipped because the computer was too slow. Before markers under a line were used (T-01), it was 1,841 of 5,318.
 - [x] Results agree with single-line mode on the same object: typically 0.05 mm apart, 95% within 0.15 mm. Width 19.71 mm, against 19.74 mm with a single line and 19.77 mm by caliper. Length 49.21 and 49.18 mm, against 49.67 mm by caliper. It covers 96% of the single-line surface, and more of the grooves and the hole. About 0.5% of the points float above the object.
-- [ ] Stopping and starting again is safe. On 2026-12-23 at 09:35:28 the computer's Intel USB controller stopped answering and Windows reset it (USBXHCI event 50), which cut off every USB device for some seconds. The user saw it on stopping and starting again. Seen once; cause not proven. Since then the app waits until 3 seconds after the camera closed before it uses the scanner again, and keeps a log in `logs/scanner.log`.
+- [ ] Stopping and starting again is safe. On 2026-12-23 at 09:35:28 the computer's Intel USB controller stopped answering and Windows reset it (USBXHCI event 50), which cut off every USB device for some seconds. The user saw it on stopping and starting again. Seen once; cause not proven. Since then the app waits until 3 seconds after the camera closed before it uses the scanner again, and keeps a log in `logs/scanner.log`. Later the same day the camera reopened twice without problems, 194 and 7 seconds after it closed. A quick Continue, 0.2 seconds after the camera closed, made the app wait and worked too, but took 5.7 seconds.
 
 ### X-04 🔨 P2: Scan with parallel lines
 As a user, I want parallel-line mode for fine detail. *Needs X-02.*
@@ -422,7 +425,7 @@ As a user, I want to pick files in Arke, because the Windows file window is too 
 As a user, I want to control the app with the play, M, + and − buttons on the scanner, so that I can scan without touching the PC.
 - [x] Simulated buttons in the window send the same presses through the same queue as the real ones will (`Remote` in `crates/app/src/buttons.rs`).
 - [x] Play starts, pauses and continues. M chooses what + and − change: zoom or laser brightness. Revo Scan describes the same choices for M; it can also switch laser lines, which needs X-03 first.
-- [ ] We find out how the scanner reports its buttons. The reference says nothing about it yet.
+- [ ] We find out how the scanner reports its buttons. In Revo Scan, the play button runs the same start and pause code as its window. Its library looks for a second USB data channel (HID), but this scanner showed only one.
 - [ ] The real buttons send their presses to the queue.
 
 ## Epic 10: Fusion and mesh
