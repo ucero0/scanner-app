@@ -103,7 +103,7 @@ pub fn join(folder: &Path, above: f64) -> Result<()> {
         stops.len(),
         joined.markers
     );
-    for (stop, error) in (1..).zip(&joined.marker_errors) {
+    for (stop, error) in (1..).zip(&joined.placement.marker_errors) {
         match error {
             Some(error) => println!("Stop {stop}: markers fit within {error:.3} mm"),
             None => println!("Stop {stop}: too few known markers"),

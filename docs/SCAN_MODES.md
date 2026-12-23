@@ -230,7 +230,7 @@ The first 100 bytes are not picture but a header:
 | 3D points on the lines, in mm | Left and right line centres and the calibration |
 | 3D marker positions, in mm | Left and right marker centres and the calibration |
 | Scanner position | This frame's markers compared with the marker map |
-| Coloured points | Not possible: the frames are grey, and Revo Scan uses no colour video here either |
+| Coloured points | Not from these frames, which are grey. Photos from a second turn can colour them (section 8) |
 
 A recording (`scanner record`) keeps every frame unchanged, the settings sent, the calibration and the temperature. All of the above can be calculated again later without the scanner.
 
@@ -440,9 +440,9 @@ Scans of a turning table work ✅. The automatic workflow above is built and tes
 
 Then the views are joined. `scanner turn-join <folder>` repeats only this part, without the scanner:
 
-1. Find the markers in both infrared images of each shot ("original left" and "original right"). They are already straightened, so no lens correction is needed.
-2. Work out from the markers where each view belongs. The table's own angle isn't used.
-3. Leave out depth at edges: surfaces tilted more than 75 degrees away, and 3 pixels around every edge or gap. The scanner draws false surfaces there, and colours can come from the background.
+1. Find the markers in both infrared images of each shot ("original left" and "original right"). They are already straightened, so no lens correction is needed. Overexposed markers have a glow around them. In laser video such a bright ring is taken for a laser line and the marker is refused, but here it is accepted.
+2. Work out from the markers where each view belongs. A marker counts once two stops have seen it. The table's own angle isn't used.
+3. Leave out depth at edges: surfaces tilted more than 75 degrees away, and 3 pixels around every edge or wide gap. Gaps of up to 6 pixels, which dark surfaces are full of, take no margin with them. The scanner draws false surfaces there, and colours can come from the background.
 4. Colour the points (section 8) and keep those at least 1 mm above the plate.
 5. Average the position and colour of all points in each cube of 0.2 mm.
 
@@ -506,6 +506,18 @@ No other command is needed. Revo Scan also sends `SetCmd s 0x104` and uses `/dev
 
 On the marker plate, 24 of 25 markers placed this way were within 1.4 pixels of the same markers in the photo, half of them within 0.6. The other one is partly hidden by the bust. Code: [color.rs](../crates/calibration/src/color.rs), [coloring.rs](../crates/scanning/src/coloring.rs).
 
+### Laser shape with colours from photos
+
+This works ✅, but only as an experiment outside the app so far. Tested on 2026-12-23 with a black aluminium profile that stayed on the plate for both turns:
+
+1. One turn with laser lines (cross, dark object, 30 seconds) gives the shape. One turn of `turn-scan` (24 stops, brightness 10) gives the photos.
+2. The marker maps of both turns are laid over each other. All 30 markers matched, within 0.031 mm.
+3. Each laser point is looked up in every photo. Photos in which another point is in front of it are left out. The three that see it most directly are averaged.
+
+99.97% of 293,797 laser points got a colour. Where both turns saw the surface, the HD surface was typically 0.05 mm from the laser one, and 95% within 0.15 mm. The laser surface was smoother: 0.054 mm thick against 0.103 mm. HD filled the slots better, where one laser turn left gaps between its lines. Neither was compared with the true size.
+
+Revo Scan's logs of November show colour video, about 15 photos a second, together with laser video 📄. We have not tried that.
+
 An image texture, sharper than one colour per point, also needs a mesh (story M-03).
 
 ## 9. Commands we don't send
@@ -529,7 +541,7 @@ Commands for firmware, recovery, network, region code and writing files are forb
 | Question | How to find out |
 |---|---|
 | Are Revo Scan's values for shiny metal better than ours? | Compare both on a shiny object |
-| Why did the scanner once send no video and then leave USB for a moment? Seen on 2026-12-23, about 4 minutes after closing Revo Scan. It came back by itself | Watch whether it happens again after using Revo Scan |
+| Why does the scanner sometimes send no video and then leave USB for a while? Seen twice on 2026-12-23: about 4 minutes after closing Revo Scan, and when laser video was opened right after a full HD turn. It came back by itself both times | Open laser video after HD again, once directly and once after a pause |
 | Can the table turn slowly during HD? | Compare a slow turn with a still table |
 | What do `0x488`, `0x48d` and `0xb07` really do? | Change one at a time and compare the images |
 | Does the HD light go off at the end? | Look at the scanner after a test |

@@ -58,6 +58,9 @@ pub enum DotKind {
     Dark,
     /// Reflective markers inside a dark ring.
     Bright,
+    /// The same in images that never show laser lines. Overexposed markers have
+    /// a glow around them, which would otherwise be taken for a line.
+    BrightWithoutLaser,
 }
 
 /// A round dot, which looks like an ellipse when seen at an angle.
@@ -75,7 +78,9 @@ pub fn find_dots(image: GrayImage<'_>, kind: DotKind) -> Vec<Dot> {
     let marked = marked_pixels(image, kind);
     let cores = match kind {
         DotKind::Dark => Vec::new(),
-        DotKind::Bright => cores(image, &marked.grid, &marked.positions),
+        DotKind::Bright | DotKind::BrightWithoutLaser => {
+            cores(image, &marked.grid, &marked.positions)
+        }
     };
     let mut dots: Vec<_> = shapes(marked.positions, image)
         .iter()
@@ -83,7 +88,14 @@ pub fn find_dots(image: GrayImage<'_>, kind: DotKind) -> Vec<Dot> {
         .filter_map(|shape| Some((shape, measure(image, shape)?)))
         // A laser line on or beside a marker shifts its average position, so
         // those are measured in another way.
-        .filter(|(shape, dot)| kind == DotKind::Dark || !has_line(image, shape, dot))
+        .filter(|(shape, dot)| match kind {
+            DotKind::Dark => true,
+            DotKind::Bright => !is_uneven(image, shape) && !has_bright_ring(image, shape, dot),
+            DotKind::BrightWithoutLaser => {
+                !is_uneven(image, shape)
+                    && (is_overexposed(image, shape) || !has_bright_ring(image, shape, dot))
+            }
+        })
         .map(|(_, dot)| dot)
         .collect();
     for core in &cores {
@@ -117,14 +129,21 @@ impl Dot {
 
 pub(crate) type Pixel = (usize, usize);
 
-/// Whether a part of the marker is clearly brighter than the rest, or
-/// something else is bright in the area that [`measure`] uses.
-fn has_line(image: GrayImage<'_>, shape: &[Pixel], dot: &Dot) -> bool {
+/// Whether a part of the marker is clearly brighter than the rest.
+fn is_uneven(image: GrayImage<'_>, shape: &[Pixel]) -> bool {
     let inside = median(shape.iter().map(|&(x, y)| image.at(x, y)).collect());
-    let is_line = |&(x, y): &Pixel| f64::from(image.at(x, y)) > LINE_SHARE * inside;
-    if shape.iter().any(is_line) {
-        return true;
-    }
+    let is_brighter = |&(x, y): &Pixel| f64::from(image.at(x, y)) > LINE_SHARE * inside;
+    shape.iter().any(is_brighter)
+}
+
+fn is_overexposed(image: GrayImage<'_>, shape: &[Pixel]) -> bool {
+    let inside = shape.iter().map(|&(x, y)| image.at(x, y)).collect();
+    median(inside) >= f64::from(u8::MAX)
+}
+
+/// Whether something else is bright in the area that [`measure`] uses.
+fn has_bright_ring(image: GrayImage<'_>, shape: &[Pixel], dot: &Dot) -> bool {
+    let inside = median(shape.iter().map(|&(x, y)| image.at(x, y)).collect());
     let Some((columns, rows)) = area(image, shape) else {
         return false;
     };
@@ -207,7 +226,7 @@ fn marked_pixels(image: GrayImage<'_>, kind: DotKind) -> Marked {
             let average = f64::from(totals[right] - totals[left]) / count as f64;
             let is_marked = match kind {
                 DotKind::Dark => value < DARK_SHARE * average,
-                DotKind::Bright => value > BRIGHT_SHARE * average,
+                DotKind::Bright | DotKind::BrightWithoutLaser => value > BRIGHT_SHARE * average,
             };
             if is_marked {
                 marked.grid[y * width + x] = true;
@@ -380,6 +399,28 @@ mod tests {
     }
 
     #[test]
+    fn a_glow_is_accepted_only_around_overexposed_markers_without_laser() {
+        for (inside, is_overexposed) in [(255.0, true), (200.0, false)] {
+            let pixel = |i: usize| {
+                let (x, y) = ((i % SIZE) as f64, (i / SIZE) as f64);
+                let away = (x - 100.0).hypot(y - 90.0) - 12.0;
+                let glow = 24.0 + 0.7 * inside * (-away.max(0.0) / 3.0).exp();
+                if away < 0.0 { inside as u8 } else { glow as u8 }
+            };
+            let pixels: Vec<_> = (0..SIZE * SIZE).map(pixel).collect();
+            let image = GrayImage::new(&pixels, SIZE).unwrap();
+            let is_shape = |&i: &usize| pixels[i] > 120;
+            let shape: Vec<_> = (0..SIZE * SIZE)
+                .filter(is_shape)
+                .map(|i| (i % SIZE, i / SIZE))
+                .collect();
+            let dot = measure(image, &shape).unwrap();
+            assert!(has_bright_ring(image, &shape, &dot));
+            assert_eq!(super::is_overexposed(image, &shape), is_overexposed);
+        }
+    }
+
+    #[test]
     fn centre_is_within_a_twentieth_of_a_pixel() {
         for (cx, cy) in [(100.0, 90.0), (99.5, 90.3), (100.27, 90.81)] {
             for (a, b) in [(5.0, 5.0), (10.0, 8.0), (12.0, 6.0)] {
@@ -499,7 +540,7 @@ mod tests {
                     let value = f64::from(image.at(x, y));
                     let expected = match kind {
                         DotKind::Dark => value < DARK_SHARE * average,
-                        DotKind::Bright => value > (BRIGHT_SHARE * average).max(MIN_BRIGHT.into()),
+                        _ => value > (BRIGHT_SHARE * average).max(MIN_BRIGHT.into()),
                     };
                     assert_eq!(marked.grid[y * width + x], expected);
                 }

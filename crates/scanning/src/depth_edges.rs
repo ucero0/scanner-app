@@ -6,20 +6,27 @@
 /// Surfaces tilted further away from the camera than this, in degrees, are left
 /// out. Another view sees them better.
 const STEEPEST: f64 = 75.0;
-/// Pixels this close to an edge or a gap are left out too. Their depth is less
-/// exact, and their colour can come from the background.
+/// A step of this many millimetres between two neighbours is an edge.
+const EDGE_STEP: f64 = 2.0;
+/// Pixels this close to an edge or a wide gap are left out too. Their depth is
+/// less exact, and their colour can come from the background. Dark surfaces
+/// have many tiny gaps, which cost no more than themselves.
 const MARGIN: usize = 3;
 
 /// `depth` holds millimetres, row by row, with 0 where it is unknown. `focal` is
 /// the focal length in pixels.
 pub(crate) fn remove_steep_parts(depth: &[f64], width: usize, focal: f64) -> Vec<Option<f64>> {
     let limit = STEEPEST.to_radians().tan() / focal;
-    let mut keep: Vec<_> = depth.iter().map(|&d| d > 0.0).collect();
+    let mut lost: Vec<_> = depth.iter().map(|&d| d <= 0.0).collect();
+    let mut edges = vec![false; depth.len()];
     let mut compare = |a: usize, b: usize| {
         let (near, far) = (depth[a].min(depth[b]), depth[a].max(depth[b]));
-        if near > 0.0 && far - near > limit * near {
-            keep[a] = false;
-            keep[b] = false;
+        if near > 0.0 {
+            let step = far - near;
+            lost[a] |= step > limit * near;
+            lost[b] |= step > limit * near;
+            edges[a] |= step > EDGE_STEP;
+            edges[b] |= step > EDGE_STEP;
         }
     };
     for i in 0..depth.len() {
@@ -30,26 +37,37 @@ pub(crate) fn remove_steep_parts(depth: &[f64], width: usize, focal: f64) -> Vec
             compare(i, i + width);
         }
     }
-    let keep = shrink(&keep, width);
-    let known = depth.iter().zip(keep);
-    known.map(|(&d, keep)| keep.then_some(d)).collect()
+    // Only gaps wider than twice the margin survive the shrinking.
+    let found: Vec<_> = lost.iter().map(|lost| !lost).collect();
+    let wide_gaps: Vec<_> = grow(&found, width, MARGIN).iter().map(|g| !g).collect();
+    let around_gaps = grow(&wide_gaps, width, 2 * MARGIN);
+    let around_edges = grow(&edges, width, MARGIN);
+    let keep = |i: usize| !(lost[i] || around_gaps[i] || around_edges[i]);
+    (0..depth.len())
+        .map(|i| keep(i).then_some(depth[i]))
+        .collect()
 }
 
-/// Keeps only pixels whose neighbours up to [`MARGIN`] away are all kept.
-fn shrink(keep: &[bool], width: usize) -> Vec<bool> {
-    let lost_nearby = |lost: &[bool], step: usize, is_same_line: &dyn Fn(usize, usize) -> bool| {
-        let near = |i: usize| {
-            let before = (1..=MARGIN).filter_map(move |n| i.checked_sub(n * step));
-            before.chain((1..=MARGIN).map(move |n| i + n * step))
-        };
-        let is_lost =
-            |i: usize| lost[i] || near(i).any(|j| j < lost.len() && is_same_line(i, j) && lost[j]);
-        (0..lost.len()).map(is_lost).collect::<Vec<_>>()
-    };
-    let lost: Vec<_> = keep.iter().map(|keep| !keep).collect();
-    let lost = lost_nearby(&lost, 1, &|i, j| i / width == j / width);
-    let lost = lost_nearby(&lost, width, &|_, _| true);
-    lost.iter().map(|lost| !lost).collect()
+/// Marks everything up to `reach` pixels away from a marked pixel, in a square.
+fn grow(marked: &[bool], width: usize, reach: usize) -> Vec<bool> {
+    let across: Vec<_> = (0..marked.len())
+        .map(|i| {
+            let row = i - i % width;
+            let (from, to) = (
+                i.saturating_sub(reach).max(row),
+                (i + reach + 1).min(row + width),
+            );
+            marked[from..to].contains(&true)
+        })
+        .collect();
+    let height = marked.len() / width;
+    (0..marked.len())
+        .map(|i| {
+            let (x, y) = (i % width, i / width);
+            let mut rows = y.saturating_sub(reach)..(y + reach + 1).min(height);
+            rows.any(|row| across[row * width + x])
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -95,11 +113,20 @@ mod tests {
     }
 
     #[test]
-    fn unknown_pixels_take_only_a_margin_with_them() {
-        let depth = image(|x, _| if x == 10 { 0.0 } else { 250.0 });
-        let cleaned = remove_steep_parts(&depth, WIDTH, FOCAL);
-        for (i, value) in cleaned.iter().enumerate() {
-            assert_eq!(value.is_none(), (i % WIDTH).abs_diff(10) <= MARGIN);
+    fn only_wide_gaps_take_a_margin_with_them() {
+        for (gap, margin) in [(2, 0), (10, MARGIN)] {
+            let depth = image(|x, _| {
+                if (15..15 + gap).contains(&x) {
+                    0.0
+                } else {
+                    250.0
+                }
+            });
+            let cleaned = remove_steep_parts(&depth, WIDTH, FOCAL);
+            let left_out = 15 - margin..15 + gap + margin;
+            for (i, value) in cleaned.iter().enumerate() {
+                assert_eq!(value.is_none(), left_out.contains(&(i % WIDTH)), "{gap}");
+            }
         }
     }
 }

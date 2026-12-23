@@ -77,6 +77,14 @@ pub struct Scan {
 }
 
 impl Scan {
+    /// For shots from clearly different places, such as the stops of a
+    /// turntable.
+    pub fn of_shots(views: Vec<View>) -> Self {
+        let shots: Vec<_> = views.iter().map(|v| v.markers.as_slice()).collect();
+        let map = MarkerMap::from_shots(&shots);
+        Self { map, views }
+    }
+
     /// Adds the next frame. Returns its place in the marker map, or `None` when
     /// tracking is lost.
     pub fn add(&mut self, view: View) -> Option<Pose> {
@@ -100,7 +108,9 @@ impl Scan {
     /// again.
     pub fn finish(&self, rectifier: &Rectifier) -> Result<Finished, ScanError> {
         let placement = self.placement()?;
-        let Placement { to_plate, plate } = &placement;
+        let Placement {
+            to_plate, plate, ..
+        } = &placement;
         Ok(Finished {
             points: join(&self.views, to_plate, rectifier),
             markers: self.markers().iter().map(|m| plate.from_map * m).collect(),
@@ -117,19 +127,21 @@ impl Scan {
         let place = |view: &View| {
             let pose = find_pose(&view.markers, map.markers(), &last)?;
             last = pose.motion;
-            Some(last)
+            Some(pose)
         };
-        let motions: Vec<_> = self.views.iter().map(place).collect();
-        let first = motions
+        let poses: Vec<_> = self.views.iter().map(place).collect();
+        let first = poses
             .iter()
             .flatten()
             .next()
             .ok_or(ScanError::NeverTracked)?;
-        let scanner = Point3::from(first.translation.vector);
+        let scanner = Point3::from(first.motion.translation.vector);
         let plate = Plate::new(map.markers(), &scanner).ok_or(ScanError::NoPlate)?;
-        let to_plate = |motion: &Option<_>| motion.map(|motion| plate.from_map * motion);
+        let to_plate = |pose: &Option<Pose>| Some(plate.from_map * pose.as_ref()?.motion);
+        let error = |pose: &Option<Pose>| Some(pose.as_ref()?.error);
         Ok(Placement {
-            to_plate: motions.iter().map(to_plate).collect(),
+            to_plate: poses.iter().map(to_plate).collect(),
+            marker_errors: poses.iter().map(error).collect(),
             plate,
         })
     }
@@ -138,6 +150,9 @@ impl Scan {
 pub struct Placement {
     /// Moves points of each frame to the plate. `None` where tracking was lost.
     pub to_plate: Vec<Option<Isometry3<f64>>>,
+    /// Typical distance between the markers of a frame and all markers
+    /// together, in millimetres.
+    pub marker_errors: Vec<Option<f64>>,
     pub plate: Plate,
 }
 

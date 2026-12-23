@@ -72,7 +72,7 @@ impl DepthCalibration {
         settings: &MarkerSettings,
     ) -> Result<Vec<Point3<f64>>, ScanError> {
         let frame = DepthFrame::new(shot, DepthSize::Full)?;
-        let find = |image| dots(frame.infrared(image), DotKind::Bright);
+        let find = |image| dots(frame.infrared(image), DotKind::BrightWithoutLaser);
         let left = find(InfraredImage::OriginalLeft)?;
         let right = find(InfraredImage::OriginalRight)?;
         let markers = locate_markers(&left, &right, &self.rectifier, settings);
@@ -89,9 +89,6 @@ pub struct Stop {
 pub struct JoinedShots {
     pub points: Vec<ColoredPoint>,
     pub placement: Placement,
-    /// Typical distance between the markers of each stop and all markers
-    /// together, in millimetres. `None` where the stop has no known position.
-    pub marker_errors: Vec<Option<f64>>,
     pub markers: usize,
 }
 
@@ -105,13 +102,11 @@ pub fn join_shots(
 ) -> Result<JoinedShots, ScanError> {
     let look = |stop: &Stop| calibration.markers(&stop.shot, markers);
     let seen: Vec<_> = stops.par_iter().map(look).collect::<Result<_, _>>()?;
-    let mut scan = Scan::default();
-    let mut marker_errors = Vec::new();
-    for markers in seen {
-        let laser = Vec::new();
-        let pose = scan.add(View { markers, laser });
-        marker_errors.push(pose.map(|pose| pose.error));
-    }
+    let view = |markers| View {
+        markers,
+        laser: Vec::new(),
+    };
+    let scan = Scan::of_shots(seen.into_iter().map(view).collect());
     let placement = scan.placement()?;
 
     let is_object = |plate: &Plate, p: &Point3<f64>| plate.covers(p) && p.z >= above;
@@ -136,6 +131,5 @@ pub fn join_shots(
         points: blender.finish(),
         markers: scan.markers().len(),
         placement,
-        marker_errors,
     })
 }
