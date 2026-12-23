@@ -12,6 +12,8 @@ use crate::thinning::Thinner;
 const PLATE_CHANGE: f64 = 0.1;
 /// Below this, in radians, the picture stays as it is instead of jumping.
 const TILT_CHANGE: f64 = 0.01;
+/// Fewer points can be stray ones instead of the object.
+const KNOWN_OBJECT: usize = 300;
 
 /// The part of the cloud that has to be drawn again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +83,30 @@ impl Preview {
         Change::Everything
     }
 
+    /// Tells whether a point seen by a scanner in this place is on the object.
+    /// `None` as long as the plate is unknown.
+    pub fn object_check(
+        &self,
+        motion: Isometry3<f64>,
+        settings: &ScanSettings,
+    ) -> Option<impl Fn(&Point3<f64>) -> bool> {
+        let plate = self.plate.as_ref()?;
+        let to_plate = plate.from_map * motion;
+        Some(move |point: &Point3<f64>| settings.keeps(plate, &(to_plate * point)))
+    }
+
+    /// Some places of the object as scanned so far, spread evenly and as seen
+    /// by a scanner in this place. Empty while there are only a few.
+    pub fn object_seen_from(&self, motion: &Isometry3<f64>) -> Vec<Point3<f64>> {
+        if self.shown.len() < KNOWN_OBJECT {
+            return Vec::new();
+        }
+        let to_scanner = motion.inverse() * self.to_picture.inverse();
+        let step = self.shown.len() / KNOWN_OBJECT;
+        let points = self.shown.iter().step_by(step);
+        points.map(|p| to_scanner * p.position.cast()).collect()
+    }
+
     /// `newest` is the place of the newest frame, if it is known.
     pub fn place_markers(&self, map: &[Point3<f64>], newest: Option<&Pose>) -> Vec<MapMarker> {
         let mut markers: Vec<_> = map
@@ -125,7 +151,12 @@ mod tests {
     use nalgebra::{Translation3, UnitQuaternion, Vector3};
 
     use super::*;
-    use crate::{Scan, View};
+    use crate::{Choice, Scan, View, load_rectifier};
+
+    fn rectifier() -> calibration::Rectifier {
+        let text = include_bytes!("../../calibration/testdata/example-camparam.yaml");
+        load_rectifier(text).unwrap()
+    }
 
     /// Irregular places on a plate, and the top of an object 20 mm high.
     fn plate_and_object() -> (Vec<Point3<f64>>, Vec<Point3<f64>>) {
@@ -138,6 +169,11 @@ mod tests {
             (0..30).map(marker).collect(),
             (0..200).map(object).collect(),
         )
+    }
+
+    /// Away from the plate, as the scanner sees it.
+    fn tilted_up() -> Vector3<f64> {
+        UnitQuaternion::from_axis_angle(&Vector3::x_axis(), 2.6) * Vector3::z()
     }
 
     /// The plate turns under a tilted scanner that sees the nearer half.
@@ -178,6 +214,11 @@ mod tests {
             assert!(markers.iter().all(|m| m.position.z.abs() < 0.01));
             let lost = preview.place_markers(scan.markers(), None);
             assert!(lost.iter().all(|m| !m.is_in_view));
+            // The object turns under the scanner and stays in the middle.
+            let object = preview.object_seen_from(&pose.motion);
+            assert_eq!(object.is_empty(), preview.shown().len() < KNOWN_OBJECT);
+            let top = Point3::new(0.0, 0.0, 300.0) + tilted_up() * 20.0;
+            assert!(object.iter().all(|p| (p - top).norm() < 25.0));
             let start = match change {
                 Change::From(start) => start,
                 Change::Everything => {
@@ -190,10 +231,10 @@ mod tests {
             assert_eq!(drawn, preview.shown(), "the picture misses something");
         }
         assert!(redraws < 30, "{redraws} full redraws");
-        let finished = scan.finish().unwrap();
+        let finished = scan.finish(&rectifier()).unwrap();
         assert_eq!(finished.markers.len(), 30);
         assert!(finished.markers.iter().all(|m| m.z.abs() < 0.01));
-        let finished = finished.object(&settings);
+        let finished = finished.object(&settings, Choice::All);
         assert_eq!(finished.len(), 140 * 20, "without points under the plate");
         assert_eq!(drawn.len(), finished.len());
         // The pictures may be placed differently, but have the same shape.
@@ -219,7 +260,10 @@ mod tests {
             let pose = scan.add(view).expect("every frame shows enough markers");
             preview.add(&laser, frame, &pose.motion, scan.markers(), &settings);
         }
-        let finished = scan.finish().unwrap().object(&settings);
+        let finished = scan
+            .finish(&rectifier())
+            .unwrap()
+            .object(&settings, Choice::All);
         // 200 places, seen 14 times each. A place on the edge of a small cube
         // can end up in several of them.
         for count in [finished.len(), preview.shown().len()] {

@@ -4,6 +4,7 @@
 mod camera_images;
 mod cloud;
 mod control;
+mod distance;
 mod images;
 mod laser_check;
 mod lines;
@@ -22,8 +23,9 @@ use recording::RecordingError;
 use thiserror::Error;
 
 pub use camera_images::{CameraImage, CameraImages};
-pub use cloud::{Finished, Scan, ScanSettings, View};
+pub use cloud::{Finished, PlacedPoint, Scan, ScanSettings, View};
 pub use control::Control;
+pub use distance::{Distance, DistanceRange, Target};
 pub use images::{board_profiles, dots, laser_profile, laser_sheet, load_rectifier};
 pub use lines::Lines;
 pub use live::{News, Outcome, Progress, Update, run_live};
@@ -31,6 +33,7 @@ pub use meter::FrameRate;
 pub use preview::MapMarker;
 pub use recon::{Dot, Stroke};
 pub use source::{LaserCamera, LiveScanner, LiveSource, let_scanner_rest};
+pub use thinning::Choice;
 pub use tracking::MIN_MARKERS;
 
 #[derive(Debug, Error)]

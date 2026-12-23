@@ -8,7 +8,7 @@ use eframe::egui::{self, Color32, PointerButton, RichText, Sense, Ui};
 use eframe::egui_wgpu::{self, RenderState, depth_format_from_bits};
 use fusion::{CloudPoint, Extent};
 use nalgebra::{Point3, Vector2};
-use scanning::{FrameRate, MIN_MARKERS, MapMarker, Progress};
+use scanning::{Choice, DistanceRange, FrameRate, MIN_MARKERS, MapMarker, Progress};
 
 use crate::DEPTH_BITS;
 use crate::buttons::{Button, Remote};
@@ -16,6 +16,7 @@ use crate::camera::{Camera, Side};
 use crate::camera_panel::CameraPanel;
 use crate::cloud_view::{Cloud, MarkerDot, Picture, TooManyPoints, Uploader};
 use crate::controller::{BRIGHTEST, Controller, Phase, Reaction, save_folder};
+use crate::distance_gauge;
 use crate::library::{self, Entry, Kind};
 use crate::loading::{Message, Source};
 
@@ -30,6 +31,8 @@ const MARKER_SIZE: f32 = 6.0;
 const DOT_SIZES: std::ops::RangeInclusive<f32> = 0.05..=2.0;
 /// Close to the space between laser points at a normal distance.
 const DOT_SIZE: f32 = 0.25;
+/// A few points outside the filter are normal.
+const MANY_LEFT_OUT: f64 = 0.05;
 
 pub struct Viewer {
     scans: Vec<Entry>,
@@ -213,17 +216,16 @@ impl Viewer {
                     let is_new = update.is_new_cloud;
                     self.show(&update.points, update.extent, update.markers, is_new)
                 }
+                Message::Opened(points) => self.complete(&points, Vec::new()),
                 Message::Complete {
-                    points,
-                    extent,
-                    markers,
-                    ..
+                    clouds, markers, ..
                 } => {
                     let markers = markers.into_iter().map(|position| MapMarker {
                         position,
                         is_in_view: false,
                     });
-                    self.complete(&points, extent, markers.collect())
+                    let points = clouds.get(self.controller.choice());
+                    self.complete(points, markers.collect())
                 }
                 Message::Lost(_) | Message::Failed(_) => Ok(()),
             };
@@ -267,9 +269,9 @@ impl Viewer {
     fn complete(
         &mut self,
         points: &[CloudPoint],
-        extent: Extent,
         markers: Vec<MapMarker>,
     ) -> Result<(), TooManyPoints> {
+        let extent = Extent::new(points.iter().map(|p| &p.position));
         if let Some(shown) = &self.shown {
             self.camera.follow(extent.center - shown.extent.center);
         }
@@ -421,10 +423,59 @@ impl Viewer {
                 self.controller.set_brightness(brightness);
             }
         });
+        ui.horizontal_wrapped(|ui| {
+            self.range_choice(ui);
+            ui.separator();
+            self.point_choice(ui);
+        });
         if let Some(notice) = self.controller.notice() {
             ui.label(RichText::new(notice).color(WARNING).size(15.0));
         }
         ui.add_space(6.0);
+    }
+
+    /// The distance filter.
+    fn range_choice(&mut self, ui: &mut Ui) {
+        let current = self.controller.range();
+        let (mut near, mut far) = (current.near(), current.far());
+        let slider = |value| {
+            egui::Slider::new(value, DistanceRange::LIMITS)
+                .step_by(5.0)
+                .suffix(" mm")
+        };
+        let help = "Only laser points in this range are added to the scan. \
+                    Changes during a scan count for new points.";
+        ui.label("Keep points from").on_hover_text(help);
+        ui.add(slider(&mut near));
+        ui.label("to").on_hover_text(help);
+        ui.add(slider(&mut far));
+        let chosen = DistanceRange::new(near, far);
+        if chosen != current {
+            self.controller.set_range(chosen);
+        }
+    }
+
+    /// All points, or only the closest views of every place.
+    fn point_choice(&mut self, ui: &mut Ui) {
+        let mut is_closest = self.controller.choice() == Choice::Closest;
+        let help = "Where a place was scanned from different distances, the far points \
+                    are left out, because they are less precise. It takes effect when the \
+                    scan is finished. You can switch then, and save both.";
+        let switch = ui.checkbox(&mut is_closest, "Only the closest points");
+        if !switch.on_hover_text(help).changed() {
+            return;
+        }
+        let choice = if is_closest {
+            Choice::Closest
+        } else {
+            Choice::All
+        };
+        if let Some(points) = self.controller.set_choice(choice) {
+            let markers = self.shown.as_ref().map(|s| s.markers.clone());
+            if let Err(error) = self.complete(&points, markers.unwrap_or_default()) {
+                self.controller.notify(error.to_string());
+            }
+        }
     }
 
     fn surface_choice(&mut self, ui: &mut Ui) {
@@ -489,6 +540,10 @@ impl Viewer {
                 .text(area.center(), center, text, font, Color32::LIGHT_GRAY);
         }
         self.draw_status(ui, area);
+        if let (Phase::Scanning, Some(progress)) = (self.controller.phase(), &self.progress) {
+            let range = self.controller.range();
+            distance_gauge::draw(ui.painter(), area, progress, &range);
+        }
     }
 
     fn empty_text(&self) -> &'static str {
@@ -653,6 +708,11 @@ fn progress_lines(progress: &Progress, phase: Phase) -> Vec<(String, Color32)> {
         let FrameRate { received, used } = rate;
         let text = format!("Frames per second: {received:.0} received, {used:.0} used");
         lines.push((text, Color32::LIGHT_GRAY));
+    }
+    if phase == Phase::Scanning && progress.left_out >= MANY_LEFT_OUT {
+        let share = progress.left_out * 100.0;
+        let text = format!("Distance filter: {share:.0}% of the object's points left out now");
+        lines.push((text, WARNING));
     }
     if progress.lost > 0 {
         let lost = with_spaces(progress.lost);
@@ -825,6 +885,22 @@ mod tests {
         let rate = "Frames per second: 88 received, 81 used";
         assert!(has(Phase::Scanning, rate) && !has(Phase::Paused, rate));
         assert!(has(Phase::Ready, "1 234 frames lost during capture"));
+    }
+
+    #[test]
+    fn left_out_points_are_reported_during_a_scan() {
+        let lines = |left_out, phase| {
+            let progress = Progress {
+                left_out,
+                ..Default::default()
+            };
+            let lines = progress_lines(&progress, phase);
+            lines
+                .iter()
+                .any(|(line, _)| line.contains("35% of the object"))
+        };
+        assert!(lines(0.35, Phase::Scanning));
+        assert!(!lines(0.35, Phase::Paused) && !lines(0.02, Phase::Scanning));
     }
 
     #[test]

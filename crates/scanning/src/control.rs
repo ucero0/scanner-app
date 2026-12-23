@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use crate::DistanceRange;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum State {
     Running,
@@ -18,16 +20,18 @@ pub struct Control {
     state: Mutex<State>,
     changed: Condvar,
     brightness: AtomicU32,
+    range: Mutex<DistanceRange>,
     is_source_on: AtomicBool,
 }
 
 impl Control {
     /// `brightness` is the laser's, from 1 to 255.
-    pub fn new(brightness: u32) -> Self {
+    pub fn new(brightness: u32, range: DistanceRange) -> Self {
         Self {
             state: Mutex::new(State::Running),
             changed: Condvar::new(),
             brightness: AtomicU32::new(brightness),
+            range: Mutex::new(range),
             is_source_on: AtomicBool::new(true),
         }
     }
@@ -54,6 +58,15 @@ impl Control {
 
     pub fn set_brightness(&self, level: u32) {
         self.brightness.store(level, Ordering::Relaxed);
+    }
+
+    /// Counts for new frames only.
+    pub fn set_range(&self, range: DistanceRange) {
+        *self.range.lock().unwrap_or_else(PoisonError::into_inner) = range;
+    }
+
+    pub fn range(&self) -> DistanceRange {
+        *self.range.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether the source may still be on. Pausing or stopping takes a moment,

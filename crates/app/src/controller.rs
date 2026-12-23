@@ -9,11 +9,11 @@ use anyhow::{Context, Result};
 use device::{LaserPattern, LaserSetup, Surface};
 use eframe::egui;
 use fusion::CloudPoint;
-use scanning::CameraImages;
+use scanning::{CameraImages, Choice, DistanceRange};
 
 use crate::buttons::{Button, Dial};
-use crate::library::{Kind, free_name};
-use crate::loading::{Job, Message, Source};
+use crate::library::{Kind, free_name, scan_file};
+use crate::loading::{Clouds, Job, Message, Source};
 
 /// Laser brightness goes from 1 to this, as in Revo Scan.
 pub const BRIGHTEST: u32 = 255;
@@ -49,11 +49,13 @@ impl Question {
     }
 }
 
-struct Unsaved {
-    points: Arc<Vec<CloudPoint>>,
+/// The last scan. Both choices of points can be saved.
+struct Finished {
+    clouds: Clouds,
     name: String,
     /// A recording can be played again, but this scan can't be repeated.
     is_unique: bool,
+    saved: Vec<Choice>,
 }
 
 pub struct Controller {
@@ -61,13 +63,15 @@ pub struct Controller {
     source: Option<Source>,
     phase: Phase,
     job: Option<Job>,
-    unsaved: Option<Unsaved>,
+    finished: Option<Finished>,
+    choice: Choice,
     asked: Option<Question>,
     is_laser_accepted: bool,
     dial: Dial,
     surface: Surface,
     pattern: LaserPattern,
     brightness: u32,
+    range: DistanceRange,
     notice: Option<String>,
 }
 
@@ -78,13 +82,15 @@ impl Controller {
             source: None,
             phase: Phase::Ready,
             job: None,
-            unsaved: None,
+            finished: None,
+            choice: Choice::default(),
             asked: None,
             is_laser_accepted: false,
             dial: Dial::Zoom,
             surface: Surface::Normal,
             pattern: LaserPattern::Single,
             brightness: Surface::Normal.brightness(),
+            range: DistanceRange::default(),
             notice: None,
         }
     }
@@ -107,6 +113,23 @@ impl Controller {
 
     pub fn brightness(&self) -> u32 {
         self.brightness
+    }
+
+    /// Which points of a finished scan are shown and saved.
+    pub fn choice(&self) -> Choice {
+        self.choice
+    }
+
+    /// Returns the points to show instead, if a scan is finished.
+    pub fn set_choice(&mut self, choice: Choice) -> Option<Arc<Vec<CloudPoint>>> {
+        self.choice = choice;
+        let finished = self.finished.as_ref()?;
+        Some(finished.clouds.get(choice).clone())
+    }
+
+    /// Which distances are added to the scan.
+    pub fn range(&self) -> DistanceRange {
+        self.range
     }
 
     pub fn surface(&self) -> Surface {
@@ -135,7 +158,9 @@ impl Controller {
     }
 
     pub fn can_save(&self) -> bool {
-        self.phase == Phase::Ready && self.unsaved.is_some()
+        let finished = self.finished.as_ref();
+        let is_new = finished.is_some_and(|f| !f.saved.contains(&self.choice));
+        self.phase == Phase::Ready && is_new
     }
 
     /// Returns whether the view should be emptied for it.
@@ -185,7 +210,7 @@ impl Controller {
             surface: self.surface,
             brightness: self.brightness,
         };
-        self.job = Some(Job::scan(source, laser, self.context.clone()));
+        self.job = Some(Job::scan(source, laser, self.range, self.context.clone()));
         self.phase = Phase::Scanning;
         true
     }
@@ -219,6 +244,14 @@ impl Controller {
         self.brightness = level.clamp(1, BRIGHTEST);
         if let Some(control) = self.control() {
             control.set_brightness(self.brightness);
+        }
+    }
+
+    /// During a scan it counts for new points only.
+    pub fn set_range(&mut self, range: DistanceRange) {
+        self.range = range;
+        if let Some(control) = self.control() {
+            control.set_range(range);
         }
     }
 
@@ -274,11 +307,19 @@ impl Controller {
 
     /// Writes the scan to a new file. Existing files are never replaced.
     pub fn save(&mut self, folder: &Path) -> Result<PathBuf> {
-        let unsaved = self.unsaved.as_ref().context("there is nothing to save")?;
+        let finished = self.finished.as_mut();
+        let finished = finished.context("there is nothing to save")?;
         std::fs::create_dir_all(folder)?;
-        let path = free_name(folder, &unsaved.name);
-        fusion::write_ply(&path, &unsaved.points)?;
-        self.unsaved = None;
+        // The second file gets the name of the first, unless it was taken since.
+        let mut name = finished.name.clone();
+        let is_taken = scan_file(folder, &name, self.choice).exists();
+        if finished.saved.is_empty() || is_taken {
+            name = free_name(folder, &name);
+        }
+        let path = scan_file(folder, &name, self.choice);
+        fusion::write_ply(&path, finished.clouds.get(self.choice))?;
+        finished.name = name;
+        finished.saved.push(self.choice);
         self.forget_question();
         self.notice = Some(format!("Saved {}", path.display()));
         Ok(path)
@@ -324,15 +365,18 @@ impl Controller {
                 }
                 return Some(message);
             }
+            // A question about closing the window is still open.
+            Message::Opened(_) => self.notice = self.asked.map(|q| q.text().to_owned()),
             Message::Complete {
-                points, problem, ..
+                clouds, problem, ..
             } => {
                 // A question about closing the window is still open.
                 let question = self.asked.map(|q| q.text().to_owned());
                 self.notice = problem.clone().or(question);
-                if let Some(source) = self.source.as_ref().filter(|_| !points.is_empty()) {
-                    self.unsaved = Some(Unsaved {
-                        points: points.clone(),
+                if let Some(source) = self.source.as_ref().filter(|_| !clouds.all.is_empty()) {
+                    self.finished = Some(Finished {
+                        clouds: clouds.clone(),
+                        saved: Vec::new(),
                         name: name(source),
                         is_unique: *source == Source::Scanner,
                     });
@@ -350,11 +394,12 @@ impl Controller {
     }
 
     fn may_discard(&mut self) -> bool {
-        let is_unique = self.unsaved.as_ref().is_some_and(|u| u.is_unique);
-        if is_unique && !self.confirm(Question::DiscardScan) {
+        let finished = self.finished.as_ref();
+        let would_be_lost = finished.is_some_and(|f| f.is_unique && f.saved.is_empty());
+        if would_be_lost && !self.confirm(Question::DiscardScan) {
             return false;
         }
-        self.unsaved = None;
+        self.finished = None;
         if self.asked != Some(Question::LaserOn) {
             self.notice = None;
         }
@@ -421,10 +466,12 @@ mod tests {
     use device::{RawFrame, STEREO_HEIGHT, STEREO_WIDTH};
     use nalgebra::Point3;
     use recording::SessionWriter;
-    use scanning::Progress;
+    use scanning::{Progress, Target};
 
     use super::*;
-    use crate::fake_scanner::{CALIBRATION, Desk, FakeScanner, LINE_LENGTH, OBJECT_HEIGHT};
+    use crate::fake_scanner::{
+        CALIBRATION, Desk, FakeScanner, LINE_LENGTH, OBJECT_HEIGHT, PLATE_DISTANCE,
+    };
 
     const FRAMES: u64 = 40;
 
@@ -452,15 +499,19 @@ mod tests {
         controller
     }
 
-    fn unsaved(is_unique: bool) -> Option<Unsaved> {
+    fn finished(is_unique: bool) -> Option<Finished> {
         let point = CloudPoint {
             position: Point3::new(1.0, 2.0, 3.0),
             frame: 4,
         };
-        Some(Unsaved {
-            points: Arc::new(vec![point]),
+        Some(Finished {
+            clouds: Clouds {
+                all: Arc::new(vec![point; 2]),
+                closest: Arc::new(vec![point]),
+            },
             name: "scan".to_owned(),
             is_unique,
+            saved: Vec::new(),
         })
     }
 
@@ -580,15 +631,15 @@ mod tests {
     #[test]
     fn an_unsaved_scan_needs_a_second_press_to_be_lost() {
         let mut controller = controller(Source::Scanner);
-        controller.unsaved = unsaved(true);
+        controller.finished = finished(true);
         assert!(!controller.may_close());
         assert!(controller.can_save(), "still there");
         assert!(controller.may_close());
-        controller.unsaved = unsaved(true);
+        controller.finished = finished(true);
         assert!(!controller.choose(Source::Scanner));
         assert!(controller.choose(Source::Scanner));
         assert!(!controller.can_save());
-        controller.unsaved = unsaved(false);
+        controller.finished = finished(false);
         assert!(controller.may_close(), "a recording can be played again");
     }
 
@@ -600,6 +651,7 @@ mod tests {
         controller.job = Some(Job::scan_with(
             scanner,
             CALIBRATION,
+            controller.range(),
             egui::Context::default(),
         ));
         controller.phase = Phase::Scanning;
@@ -702,15 +754,91 @@ mod tests {
     }
 
     #[test]
+    fn the_distance_filter_leaves_out_points_but_not_markers() {
+        let (mut controller, _) = fake_scan();
+        let seen = read_until(&mut controller, |_, p| p.tracked >= 10);
+        let distance = seen.distance.unwrap();
+        assert_eq!(distance.target, Target::Object);
+        let expected = PLATE_DISTANCE - OBJECT_HEIGHT;
+        assert!(
+            (distance.millimetres - expected).abs() < 1.0,
+            "{distance:?}"
+        );
+        assert_eq!(seen.left_out, 0.0);
+
+        controller.set_range(DistanceRange::new(200.0, expected - 10.0));
+        let filtered = read_until(&mut controller, |_, p| p.left_out == 1.0);
+        let more = filtered.tracked + 30;
+        let after = read_until(&mut controller, |_, p| p.tracked >= more);
+        assert_eq!(after.tracked, after.frames, "tracking goes on");
+        assert!(after.distance.is_some(), "the gauge still works");
+
+        // Everything seen since the change is missing, and only that.
+        controller.stop();
+        read_until(&mut controller, |c, _| c.phase() == Phase::Ready);
+        let points = &controller.finished.as_ref().unwrap().clouds.all;
+        let newest = points.iter().map(|p| p.frame).max().unwrap() as usize;
+        assert!(newest >= 9 && newest < filtered.frames, "{newest}");
+    }
+
+    #[test]
+    fn both_choices_of_points_can_be_shown_and_saved() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut controller = Controller::new(egui::Context::default());
+        assert!(controller.set_choice(Choice::Closest).is_none());
+        assert!(controller.set_choice(Choice::All).is_none());
+        controller.finished = finished(true);
+        let all = controller.save(folder.path()).unwrap();
+        assert!(!controller.can_save());
+        assert_eq!(controller.set_choice(Choice::Closest).unwrap().len(), 1);
+        assert!(controller.can_save());
+        let closest = controller.save(folder.path()).unwrap();
+        assert_eq!(closest, folder.path().join("scan-closest.ply"));
+        let count = |path| fusion::read_ply(path).unwrap().len();
+        assert_eq!((count(&all), count(&closest)), (2, 1));
+        assert!(!controller.can_save());
+        assert!(controller.choose(Source::Scanner), "nothing would be lost");
+        assert!(controller.set_choice(Choice::All).is_none());
+    }
+
+    #[test]
+    fn both_files_of_a_scan_share_a_name() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut controller = Controller::new(egui::Context::default());
+        let (all, closest) = (Choice::All, Choice::Closest);
+        let scans = [
+            ([all, closest], ["scan.ply", "scan-closest.ply"]),
+            ([closest, all], ["scan-2-closest.ply", "scan-2.ply"]),
+            ([all, closest], ["scan-3.ply", "scan-3-closest.ply"]),
+        ];
+        for (choices, names) in scans {
+            controller.finished = finished(true);
+            for (choice, name) in choices.into_iter().zip(names) {
+                controller.set_choice(choice);
+                let path = controller.save(folder.path()).unwrap();
+                assert_eq!(path, folder.path().join(name));
+            }
+        }
+        // Another program took the second name.
+        controller.finished = finished(true);
+        controller.set_choice(all);
+        controller.save(folder.path()).unwrap();
+        std::fs::write(folder.path().join("scan-4-closest.ply"), "other").unwrap();
+        controller.set_choice(closest);
+        let path = controller.save(folder.path()).unwrap();
+        assert!(!path.ends_with("scan-4-closest.ply"));
+    }
+
+    #[test]
     fn saving_never_replaces_a_file() {
         let folder = tempfile::tempdir().unwrap();
         let mut controller = Controller::new(egui::Context::default());
         assert!(controller.save(folder.path()).is_err());
         for name in ["scan.ply", "scan-2.ply"] {
-            controller.unsaved = unsaved(true);
+            controller.finished = finished(true);
             let path = controller.save(folder.path()).unwrap();
             assert_eq!(path, folder.path().join(name));
-            assert_eq!(fusion::read_ply(&path).unwrap().len(), 1);
+            assert_eq!(fusion::read_ply(&path).unwrap().len(), 2);
             assert!(!controller.can_save() && controller.may_close());
         }
     }

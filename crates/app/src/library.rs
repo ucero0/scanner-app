@@ -2,6 +2,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use scanning::Choice;
 use std::time::SystemTime;
 
 /// Board images inside a copy of Revo Scan's calibration. They show where the
@@ -69,12 +71,31 @@ pub fn list(folder: &Path, kind: Kind) -> std::io::Result<Vec<Entry>> {
     Ok(entries)
 }
 
-/// A PLY file that does not exist yet: name.ply, name-2.ply and so on.
-pub fn free_name(folder: &Path, name: &str) -> PathBuf {
-    let first = folder.join(format!("{name}.ply"));
-    let others = (2..).map(|i: u32| folder.join(format!("{name}-{i}.ply")));
-    let mut names = std::iter::once(first.clone()).chain(others);
-    names.find(|path| !path.exists()).unwrap_or(first)
+/// Added to the name of a file that has only the closest points.
+const CLOSEST: &str = "-closest";
+
+/// Where to save a scan: with all points, or with only the closest ones.
+pub fn scan_file(folder: &Path, name: &str, choice: Choice) -> PathBuf {
+    let ending = match choice {
+        Choice::All => "",
+        Choice::Closest => CLOSEST,
+    };
+    folder.join(format!("{name}{ending}.ply"))
+}
+
+/// The name, or the name with the first number that no saved scan uses. Both
+/// files must be free, so that they can share the name.
+pub fn free_name(folder: &Path, name: &str) -> String {
+    let numbered = (2..).map(|number| format!("{name}-{number}"));
+    let is_free = |name: &String| {
+        [Choice::All, Choice::Closest]
+            .iter()
+            .all(|&choice| !scan_file(folder, name, choice).exists())
+    };
+    std::iter::once(name.to_owned())
+        .chain(numbered)
+        .find(is_free)
+        .expect("the numbers never end")
 }
 
 /// The laser images among the recordings. Their folder names contain the date,

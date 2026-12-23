@@ -15,6 +15,7 @@ use crate::ScanError;
 use crate::camera_images::{CameraImages, Detections};
 use crate::cloud::{Finished, Scan, ScanSettings};
 use crate::control::{Control, State};
+use crate::distance::{Distance, Guide, Sight, keep_range, median};
 use crate::meter::{FrameRate, Meter};
 use crate::preview::{Change, MapMarker, Preview};
 use crate::source::LiveSource;
@@ -48,6 +49,10 @@ pub struct Progress {
     /// Markers that both cameras see in the newest frame. This can include
     /// ones that aren't in the map yet.
     pub markers_in_view: usize,
+    /// How far away the object is. `None` when nothing shows it.
+    pub distance: Option<Distance>,
+    /// Share of the object's points now that the distance filter leaves out.
+    pub left_out: f64,
 }
 
 /// News for the 3D view.
@@ -218,6 +223,7 @@ fn calculate(
     let mut scan = Scan::default();
     let mut preview = Preview::default();
     let mut progress = Progress::default();
+    let mut guide = Guide::default();
     let mut newest_pose = None;
     let mut interrupted = None;
     let mut last_images: Option<Instant> = None;
@@ -238,11 +244,15 @@ fn calculate(
                 Queued::Failed(error) => interrupted = Some(error),
             }
         }
+        let range = control.range();
         let seen: Result<Vec<_>, ScanError> = raws
             .par_iter()
             .map(|raw| {
                 let found = Detections::new(raw)?;
-                Ok((found.view(rectifier, settings), found))
+                let mut view = found.view(rectifier, settings);
+                let sight = Sight::new(&view, rectifier);
+                keep_range(&mut view, &range, rectifier);
+                Ok(((view, sight), found))
             })
             .collect();
         let (views, mut found): (Vec<_>, Vec<_>) = seen?.into_iter().unzip();
@@ -256,7 +266,8 @@ fn calculate(
         };
 
         let mut start = Some(preview.shown().len());
-        for view in views {
+        let (mut lit, mut unknown) = (Vec::new(), Vec::new());
+        for (view, sight) in views {
             progress.markers_in_view = view.markers.len();
             newest_pose = scan.add(view);
             progress.is_lost = newest_pose.is_none();
@@ -271,7 +282,18 @@ fn calculate(
                 }
             }
             progress.frames += 1;
+            let pose = newest_pose.as_ref();
+            match pose.and_then(|pose| preview.object_check(pose.motion, settings)) {
+                Some(is_object) => lit.extend(sight.glimpse(&range, is_object)),
+                None => unknown.extend(sight.glimpse(&range, |_| true)),
+            }
         }
+        let scanned = || {
+            let object = preview.object_seen_from(&newest_pose.as_ref()?.motion);
+            median(object.iter().map(|p| rectifier.distance(p)).collect())
+        };
+        (progress.distance, progress.left_out) =
+            guide.update(progress.frames, lit, unknown, scanned);
         {
             let meter = lock(meter);
             progress.dropped = meter.dropped();
@@ -296,7 +318,7 @@ fn calculate(
     if control.state() == State::Cancelled {
         return Err(ScanError::Cancelled);
     }
-    match (scan.finish(), interrupted) {
+    match (scan.finish(rectifier), interrupted) {
         (Ok(finished), interrupted) => Ok(Outcome {
             finished,
             interrupted,
@@ -316,7 +338,7 @@ mod tests {
     use recording::{FrameSource, RecordingError};
 
     use super::*;
-    use crate::load_rectifier;
+    use crate::{DistanceRange, load_rectifier};
 
     /// Dark frames, or an error once they run out. Notes what happened to it.
     #[derive(Default)]
@@ -415,6 +437,10 @@ mod tests {
         run_live(&mut source, &rectifier, &settings, control, report)
     }
 
+    fn control() -> Control {
+        Control::new(255, DistanceRange::default())
+    }
+
     fn dark(left: usize) -> Dark {
         Dark {
             left,
@@ -426,7 +452,7 @@ mod tests {
     fn every_frame_is_used_or_counted_as_dropped() {
         let (mut last, mut images) = (Progress::default(), 0);
         let start = Instant::now();
-        let result = run(dark(150), &Control::new(255), |news| {
+        let result = run(dark(150), &control(), |news| {
             let News::Update(update) = news else {
                 panic!("nothing was lost");
             };
@@ -447,10 +473,10 @@ mod tests {
 
     #[test]
     fn cancelling_stops_an_endless_source() {
-        let result = run(dark(usize::MAX), &Control::new(255), |_| false);
+        let result = run(dark(usize::MAX), &control(), |_| false);
         assert!(matches!(result, Err(ScanError::Cancelled)));
         for is_paused in [false, true] {
-            let control = Control::new(255);
+            let control = control();
             let result = thread::scope(|scope| {
                 scope.spawn(|| {
                     thread::sleep(Duration::from_millis(50));
@@ -474,7 +500,7 @@ mod tests {
             ..Default::default()
         };
         let events = source.events.clone();
-        let result = run(source, &Control::new(255), |_| true);
+        let result = run(source, &control(), |_| true);
         assert!(matches!(result, Err(ScanError::Recording(_))));
         assert_eq!(*events.lock().unwrap(), ["brightness 255", "close"]);
     }
@@ -513,7 +539,7 @@ mod tests {
 
     #[test]
     fn lost_video_pauses_the_scan_until_the_user_continues() {
-        let control = Control::new(255);
+        let control = control();
         let events = events_with_user(dark(usize::MAX), &control, |is_unplugged, losses| {
             thread::sleep(Duration::from_millis(50));
             is_unplugged.store(true, Ordering::SeqCst);
@@ -548,7 +574,7 @@ mod tests {
 
     #[test]
     fn a_loss_during_a_pause_is_reported_once() {
-        let control = Control::new(255);
+        let control = control();
         let events = events_with_user(dark(usize::MAX), &control, |is_unplugged, losses| {
             thread::sleep(Duration::from_millis(50));
             control.pause();
@@ -589,7 +615,7 @@ mod tests {
             ..dark(usize::MAX)
         };
         let events = source.events.clone();
-        let control = Control::new(255);
+        let control = control();
         control.pause();
         thread::scope(|scope| {
             scope.spawn(|| {
@@ -610,7 +636,7 @@ mod tests {
     fn pause_resume_and_stop_reach_the_source() {
         let source = dark(usize::MAX);
         let events = source.events.clone();
-        let control = Control::new(255);
+        let control = control();
         let wait_for = |count: usize| {
             let start = Instant::now();
             while events.lock().unwrap().len() < count {

@@ -13,6 +13,7 @@ device.workspace = true
 eframe.workspace = true
 fusion.workspace = true
 nalgebra.workspace = true
+rayon.workspace = true
 recording.workspace = true
 scanning.workspace = true
 thiserror.workspace = true

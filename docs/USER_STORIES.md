@@ -25,7 +25,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | L-01 to L-04 done; L-05, L-06 in progress |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | X-01 done; X-02 to X-04 in progress |
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-04, T-07 in progress |
-| [9. App interface](#epic-9-app-interface) | U-01 to U-09 | U-01 to U-03, U-06, U-09 in progress |
+| [9. App interface](#epic-9-app-interface) | U-01 to U-09 | U-01 to U-04, U-06, U-09 in progress |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | ⬜ |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | 🔒 partly |
 | [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
@@ -414,8 +414,18 @@ As a user, I want points to appear as I scan, and to rotate, pan and zoom.
 - [x] Tracking comes back by itself. In that test the user moved the scanner and no marker was in view for about 12 s; what was scanned afterwards lines up.
 - [ ] Display stays smooth and never slows capture. (Reading has its own thread: frames that don't fit in the queue are skipped, counted and shown. None were skipped in 48 s with the scanner; a long scan is still to be tried.)
 
-### U-04 ⬜ P1: Distance guide
-As a user, I want to see if I'm too close or too far.
+### U-04 🔨 P1: Distance guide
+As a user, I want to see if I'm too close or too far, and to choose which distances are kept, because the error grows with the square of the distance.
+- [x] A gauge shows the distance during a scan: red under 200 mm, green to 300, yellow to 400, red beyond. 200 to 400 mm is Revopoint's working distance. Only the object counts: laser points inside the marker area and more than 1 mm above the plate.
+- [x] One line says whether the object is being scanned well: good distance, less precise, too close, too far, left out by the filter, laser not on the object, or position unknown. When the laser leaves the object, the distance comes from what was scanned so far. Tried with `m4-object-01`.
+- [x] Two sliders choose which laser points are kept, from 150 to 600 mm, starting at 200 to 400. Changes during a scan count for new points. Markers always count, so tracking goes on. The app says when more than 5% of the object's points are left out. Nothing new is sent to the scanner.
+- [ ] The gauge and the sliders are tried with the scanner itself. `scan-7` ran with the filter at 200 to 400 mm; the messages of the gauge are not confirmed yet.
+- [ ] The green limit is confirmed. In `m4-object-01`, points scatter about 0.04 mm around a smooth surface at 250 to 300 mm, and 0.07 to 0.08 mm at 325 to 375 mm. Results under 250 mm are mixed.
+- [ ] The distance is compared with a ruler. It is measured from the cameras, not from the front of the scanner.
+- [x] A checkbox, "Only the closest points", leaves out far points where the same 0.5 mm spot has at least 5 closer ones. Points up to 10% farther than those stay. It is off at the start, applies when the scan is finished, can be switched then, and both results can be saved. The command line has `--closest`.
+- [x] Both choices are compared. `m4-object-01` was scanned from nearly one distance, so 7% of the points go and the scatter stays at 0.041 mm. With a simulated second pass from about 380 mm, the scatter falls from 0.059 to 0.045 mm, and no 0.5 mm spot is lost.
+- [x] The choice is tried on a real scan with cross lines and a dark surface (`scan-7`). 20% of the points go and no 0.5 mm spot is lost, but the scatter only falls from 0.054 to 0.053 mm: most points were already seen from close by, and the removed ones were hardly worse. So it stays off at the start.
+- [ ] Find out why the scatter differs between passes from similar distances. The dark surface or the angle may matter more than the distance.
 
 ### U-05 ⬜ P1: Tracking warning
 As a user, I want a clear signal when tracking is lost.

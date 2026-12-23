@@ -79,7 +79,7 @@ const MARKERS: [[f64; 2]; 8] = [
     [8.0, 3.0],
 ];
 const MARKER_RADIUS: f64 = 3.0;
-const PLATE_DISTANCE: f64 = 350.0;
+pub const PLATE_DISTANCE: f64 = 350.0;
 /// The laser draws one upright line on an object above the plate.
 const LINE_X: f64 = 64.0;
 pub const LINE_LENGTH: f64 = 50.0;

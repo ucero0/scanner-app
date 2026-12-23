@@ -85,6 +85,11 @@ impl Rectifier {
         (disparity > 0.0).then(|| self.focal * self.baseline / disparity)
     }
 
+    /// The depth of a point that `triangulate` found.
+    pub fn distance(&self, point: &Point3<f64>) -> f64 {
+        (self.left.rotation * point.coords).z
+    }
+
     /// 3D point in millimetres, seen from the left camera: x right, y down,
     /// z away from the scanner.
     pub fn triangulate(&self, left: Point2<f64>, right_x: f64) -> Option<Point3<f64>> {
@@ -188,6 +193,8 @@ mod tests {
             assert_relative_eq!(left.y, right.y, epsilon = 1e-6);
             let found = rectifier.triangulate(left, right.x).unwrap();
             assert!((found.coords - point).norm() < 1e-6, "{found} {point}");
+            let depth = rectifier.depth(left.x, right.x).unwrap();
+            assert_relative_eq!(rectifier.distance(&found), depth, epsilon = 1e-6);
         }
     }
 

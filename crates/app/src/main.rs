@@ -5,6 +5,7 @@ mod camera;
 mod camera_panel;
 mod cloud_view;
 mod controller;
+mod distance_gauge;
 #[cfg(test)]
 mod fake_scanner;
 mod library;
