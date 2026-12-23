@@ -260,7 +260,10 @@ fn perform(part: &mut Part, task: Task, report: Report) -> Result<String> {
         Task::Merge(merge) => {
             part.set_merge(merge)?;
             rebuild(part, report)?;
-            return Ok(String::new());
+            return Ok(match part.scans().len() {
+                1 => "Made one clean body from the scan.".to_owned(),
+                count => format!("Merged {count} scans into one body."),
+            });
         }
         Task::DeleteMerge => {
             part.delete_merge()?;
@@ -511,6 +514,8 @@ mod tests {
         let news = finish(&mut desk);
         assert!(matches!(&news[..], [News::Merged(Some(d))] if d.dots.len() > 1000));
         assert_eq!(desk.merge(), Some(merge));
+        let done = Notice::Done("Merged 2 scans into one body.".to_owned());
+        assert_eq!(desk.notice(), Some(&done));
 
         // A failure changes nothing and says why.
         desk.start(Task::Add(new("b")));

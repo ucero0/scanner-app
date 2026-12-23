@@ -17,6 +17,8 @@ pub enum Command {
     /// Opens a card, or closes it when it is open.
     Toggle(Card),
     ClosePart,
+    /// Joins the scans of the part, or opens the form when they are joined.
+    MergeBodies,
     /// Puts the part on zero along its own axes, or back to those of its first scan.
     AlignOrigin,
     ResetOrigin,

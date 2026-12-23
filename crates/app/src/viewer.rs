@@ -276,14 +276,18 @@ impl Viewer {
             Command::UseTurntable => self.turntable.use_or_not(),
             Command::StopTurntable => self.turntable.stop(),
             Command::Toggle(card) => {
-                if card == Card::Merge {
-                    self.part.edit_merge();
-                }
                 self.card = (self.card.as_ref() != Some(&card)).then_some(card);
             }
             Command::ClosePart => {
                 self.part.close();
                 self.card = None;
+            }
+            Command::MergeBodies => {
+                self.shows_part = true;
+                self.part.edit_merge();
+                let is_new = self.part.merge_if_separate();
+                let is_open = self.card == Some(Card::Merge);
+                self.card = (is_new || !is_open).then_some(Card::Merge);
             }
             Command::AlignOrigin => {
                 self.shows_part = true;
@@ -428,8 +432,9 @@ impl Viewer {
                 tools: vec![
                     self.card_tool(Card::AddScan, "Add Scan", "add_scan")
                         .enabled(is_free),
-                    self.card_tool(Card::Merge, "Merge", "merge")
-                        .enabled(is_free),
+                    Tool::new(Command::MergeBodies, "Merge Bodies", "merge")
+                        .enabled(is_free && self.part.has_scans())
+                        .on(self.card == Some(Card::Merge)),
                 ],
             },
             Group {
@@ -648,7 +653,7 @@ impl Viewer {
             Card::Turntable => ("turntable", "Turntable"),
             Card::NewPart => ("new", "New Part"),
             Card::AddScan => ("add_scan", "Add Scan"),
-            Card::Merge => ("merge", "Merge"),
+            Card::Merge => ("merge", "Merge Bodies"),
             Card::Body(_) => ("point", "Edit Point Cloud"),
             Card::Preferences => ("settings", "Preferences"),
         };

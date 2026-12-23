@@ -701,7 +701,7 @@ As a user, I want to add, hide, align and colour scans in the window.
 ### A-11 🔨 P2: A part with bodies and features
 As a user, I want a part to be built as in SolidCraft: scans are its bodies, and a merge turns them into one clean body.
 - [x] What was called a project is a part, in the window, the commands and the code. The names on disk stay (`projects/`, `project.toml`), and `scanner project` still works.
-- [x] New scans stay separate bodies until "Merge" is added. Like SolidCraft's Combine it uses up the bodies: the scans are then listed below the merged body.
+- [x] New scans stay separate bodies until "Merge Bodies" is pressed. *One click merges; the form that opens then only changes the point spacing. Before, the button only opened the form, and a user took that for a merge that didn't work (2026-12-23).* Like SolidCraft's Combine it uses up the bodies: the scans are then listed below the merged body.
 - [x] What was done to the part is in a timeline below the 3D view, not in the Browser: scans as they were added, then Align Origin and Merge. *SolidCraft shows features in both places; its setting "Hide the Features folder" gives what we have.*
 - [x] The merge keeps its point spacing and is calculated again when scans change or the origin moves. *Before, it fell back to 0.2 mm.*
 - [x] Merge and Align Origin can be deleted, and no scan changes.

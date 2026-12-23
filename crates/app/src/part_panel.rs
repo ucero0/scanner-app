@@ -584,20 +584,32 @@ impl PartPanel {
             let field = egui::DragValue::new(&mut self.spacing).speed(0.01);
             ui.add(field.range(Spacing::LIMITS).suffix(" mm"))
         });
-        let is_merged = self.desk.merge().is_some();
-        let can_merge = Button::Enabled(self.is_free() && !self.scans.is_empty());
-        let label = if is_merged { "Update" } else { "Merge" };
-        if ui_kit::button(ui, label, can_merge).clicked()
-            && let Some(spacing) = Spacing::new(self.spacing)
-        {
-            self.start(Task::Merge(Merge { spacing }));
-            self.show_only(&BodyId::Merged);
+        let is_ready = self.is_free() && self.has_scans();
+        if ui_kit::button(ui, "Update", Button::Enabled(is_ready)).clicked() {
+            self.merge();
         }
         forms::note(
             ui,
-            "Joins all scans into one clean body. The scans themselves don't change. The merge is \
-             calculated again when you add or take out a scan, and Delete in its menu undoes it.",
+            "All scans are joined into one body with less noise and evenly spaced points. It is \
+             still a point cloud, not a mesh. The scans don't change, and the body is calculated \
+             again when you add or take out a scan. To undo it, delete Merge Bodies in the History.",
         );
+    }
+
+    /// Returns whether the scans were still separate bodies.
+    pub fn merge_if_separate(&mut self) -> bool {
+        let is_separate = self.desk.merge().is_none();
+        if is_separate {
+            self.merge();
+        }
+        is_separate
+    }
+
+    fn merge(&mut self) {
+        if let Some(spacing) = Spacing::new(self.spacing) {
+            self.start(Task::Merge(Merge { spacing }));
+            self.show_only(&BodyId::Merged);
+        }
     }
 
     /// The 3D view. Two beside each other while places are clicked.

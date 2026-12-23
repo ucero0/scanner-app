@@ -169,7 +169,7 @@ pub fn steps(scans: &[Scan], has_own_axes: bool, merge: Option<Merge>) -> Vec<Li
         steps.push(Line {
             count: format!("One body, {} mm between points", spacing.millimetres()),
             menu: vec![Action::EditFeature, Action::DeleteFeature],
-            ..Line::new(Item::Feature(Feature::Merge), 0, "Merge", "merge")
+            ..Line::new(Item::Feature(Feature::Merge), 0, "Merge Bodies", "merge")
         });
     }
     steps
@@ -199,7 +199,7 @@ mod tests {
         assert_eq!(names(false, None), scans);
         let all = names(true, Some(Merge::default()));
         assert_eq!(all[..2], scans);
-        assert_eq!(all[2..], ["Align Origin", "Merge"]);
+        assert_eq!(all[2..], ["Align Origin", "Merge Bodies"]);
     }
 
     /// Moves the pointer along the places, a tenth of a second apart, with the
