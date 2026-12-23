@@ -23,7 +23,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [4. Recording and replay](#epic-4-recording-and-replay) | P-01 to P-03 | P-01, P-02 done |
 | [5. Calibration](#epic-5-calibration) | C-01 to C-04 | C-01 to C-03 done |
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | L-01 to L-04 done; L-05, L-06 in progress |
-| [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | X-01 done; X-02 to X-04 in progress |
+| [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | X-01, X-04 done; X-02, X-03 in progress |
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-05, T-07, T-10 in progress |
 | [9. App interface](#epic-9-app-interface) | U-01 to U-09 | U-01 to U-06, U-09 in progress |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | ⬜ |
@@ -167,7 +167,18 @@ As a user, I want to say whether an object is normal, dark or shiny, so that dar
 - [x] Laser brightness goes out as `0xb08`: 1 to 255 becomes 49 to 1045 in even steps. The slider used `0x48d` before, which Revo Scan keeps at 255 or 200 whatever the brightness.
 - [x] We know why dark areas were empty: until now every scan used the Normal settings. In `m4-object-01`, about 4 in 10 image rows show a line only 10 to 40 grey levels above the background, and the line finder needs 40.
 - [x] The window has a choice of object type and `scanner record` has `--object`. Tested without the scanner.
-- [ ] Dark parts of the aluminium profile appear with "Dark / black" or "Shiny metal", and markers are still found.
+- [x] Dark parts of the aluminium profile appear with "Dark / black", and markers are still found. With parallel lines, all four sides of the black profile appear, and all 5,283 frames were tracked (2026-12-23). "Shiny metal" gave weaker lines on it.
+- [x] Faint lines count for cross and parallel patterns. On the black profile, lines are only 4 to 36 grey levels above the background, but the image noise is about 0.4. The line finder now needs 6 instead of 40 there, because the calibration confirms every line. This gave 466,165 points on the sides instead of 309.
+- [x] We know which brightness suits dark objects in each mode. On the black profile (2026-12-23), one full turn per setting, otherwise with the Dark settings:
+
+  | Pattern | Surface found at 193 | At 255 | At 255, with twice the exposure |
+  |---|---|---|---|
+  | Single line | 11,313 | 14,071 | 13,472 |
+  | Cross | 15,642 | 17,223 | 16,525 |
+  | Parallel | 16,123 | 17,100 | 16,926 |
+
+  Surface is the number of 0.5 mm cubes with points in them. Widths and scatter hardly change, and every frame was tracked. So our app starts at **255 for dark objects in every mode**, where Revo Scan uses 193. More gain or exposure did not help clearly in shorter tests, and an exposure of 4000 lowers the rate to 76 frames/s. This is one object and one turn each, and for cross lines a shorter test showed no gain, so that difference is the least certain.
+- [ ] Faint lines also count in single-line mode. It still needs 40, because nothing confirms the line.
 - [ ] The brightness slider visibly changes the laser.
 
 ### D-08 🔨 P2: Know the scanner's temperature
@@ -188,7 +199,7 @@ As a developer, I want raw frames from the depth camera, so that I can process t
 
 ### V-02 🔨 P1: Keep up with full speed
 As a user, I want no lost frames, so that my scan has no gaps.
-- [ ] Sustains about 88 frames/s (about 340 MB/s) for 60 seconds. Reached 88.5 frames/s (340 MB/s) while recording to disk for 10 seconds, with none lost by us; 60 seconds is still to test. In a 50-second recording we lost 44 frames during one pause of about a second, probably the disk. The buffer then grew from 0.36 to 2 seconds; that is still to be tested. The scanner takes about 108 frames/s and skips about 18% itself. Revo Scan receives 88 to 89 too.
+- [x] Sustains about 88 frames/s (about 340 MB/s) for 60 seconds. On 2026-12-23, recording to disk took 88.0 frames/s (338 MB/s) for 60 seconds with none lost by us (`x4-parallel-turn-01`). In an earlier 50-second recording we lost 44 frames during one pause of about a second, probably the disk. The buffer then grew from 0.36 to 2 seconds. The scanner takes about 108 frames/s and skips about 18% itself. Revo Scan receives 88 to 89 too.
 - [x] Dropped frames are counted and shown.
 - [x] The window shows frames received and used per second, and frames lost during capture, which were not reported before. With `m4-object-01`: 89 received, 89 used, and the 44 frames known to be lost (2026-12-23).
 - [ ] The same numbers are read during a scan with the scanner itself.
@@ -197,7 +208,7 @@ As a user, I want no lost frames, so that my scan has no gaps.
 ### V-03 🔨 P1: Read the frame metadata
 As a developer, I want the 100-byte header decoded, so that I know which laser pattern each frame shows.
 - [x] Timestamp (`+0x14`) and direction (`+0x12`) match real frames: direction alternates 1, 0, 1, 0 and the clock always rises, in milliseconds. A frame counter at `+0x50` shows skipped frames, after which the same direction can come twice.
-- [ ] The meaning of each direction value (0, 1, 2, 4, 15) is documented for each mode. Start-up state and cross mode: 0 and 1 are the two diagonal directions of the cross pattern. Single-line mode: always 2. Parallel mode is still to test.
+- [ ] The meaning of each direction value (0, 1, 2, 4, 15) is documented for each mode. Start-up state and cross mode: 0 and 1 are the two diagonal directions of the cross pattern. Single-line mode: always 2. Parallel mode: always 4 (all 6,077 frames, 2026-12-23). The value 15 has not been seen.
 - [x] The header does not report movement (compared still and moving recordings on 2026-12-21): direction only names the pattern, and no other value follows the motion. `+0x04` to `+0x07` hold random-looking values of unknown meaning. Revo Scan's gyroscope requests time out on this scanner, so tracking must use the images.
 
 ### V-04 🔨 P1: Save a test image
@@ -292,6 +303,7 @@ As a user, I want a known object measured correctly, so that we know the method 
 - [ ] Same check with the aluminium profile in `recordings/m4-object-01`: we measure about 49.3 mm long, and 19.75 mm high from the markers, or about 19.87 mm from the plate.
   With calipers (2026-12-23): 49.67 mm long, 19.77 mm wide and 19.86 mm high. The height is not compared, because the profile stands on the plate and points near the plate are removed. In a new live scan, `scans/scan.ply`, we measure 49.25 to 49.4 mm long and 19.74 mm wide. The width, between two flat faces, is only 0.03 mm short. A scale error of 0.6%, as the box suggested, would make it 0.12 mm short, so that is unlikely. **Still open:** the length is about 0.3 to 0.4 mm short. The sawn ends are rough and may not be square, and calipers touch their highest points. The calibration board is still the best check of the scale.
 - [ ] The accuracy target is agreed here, from real data.
+  The datasheet, as quoted by the user, gives a volumetric accuracy of 0.015 + 0.04 mm x L, with L in metres: about 0.016 mm for a 20 mm part and 0.035 mm for 500 mm. We aim for that, but have not reached or tested it. Widths of the 20 mm profile are 0.02 to 0.10 mm below the caliper value (2026-12-23), with the scanner about 8 °C colder than at calibration. A real test needs a warm scanner and a reference part known to a few microns, because calipers are not precise enough.
 
 ### L-06 🔨 P1: Export raw points
 As a user, I want points saved as PLY, so that I can view them in other tools.
@@ -307,7 +319,8 @@ As a developer, I want the laser-plane calibration, so that I can tell many line
 ### X-02 🔨 P1: Identify each line
 As a developer, I want to know which laser line each point belongs to, so that left and right are matched correctly. *Needs X-01.*
 - [x] Wrong-match rate is measured on flat boards: 1 of about 966,000 points is more than 1 mm off without an explanation, over 57 images of the cross and parallel patterns. Another 0.3 to 0.9% lie about 5 mm behind the board. They are not counted as wrong, because they are a real surface: they form their own flat plane, parallel to the board, always behind it and near its edges, in all three patterns. One parallel image (`imgD2`, number 15) gives only 24 points. 90 to 95% of line points find a partner, and points are typically within 0.04 mm of flat.
-- [ ] The same is measured on an object with edges and small parts, where pieces of line are short.
+- [x] The lower limit for faint lines (D-07) adds few wrong matches: on the same boards, 7 of about 980,000 points instead of 0, counted by a slightly different script than above.
+- [ ] The same is measured on an object with edges and small parts, where pieces of line are short. On the black profile, points beside it were mostly the background, whose lines got the name of a nearer line. Now lines out of range are named too before they are left out, and at least a quarter of a piece must fit its line. This lowered such points from 5.4% to 0.2% for cross lines and to under 0.01% for parallel lines. On the boards, 7 of about 965,000 points are still wrong.
 
 ### X-03 🔨 P1: Scan with cross lines
 As a user, I want cross-line mode, so that I can scan faster. *Needs X-02.*
@@ -315,12 +328,18 @@ As a user, I want cross-line mode, so that I can scan faster. *Needs X-02.*
 - [x] The window and `scanner scan` use them. Points closer than 0.1 mm are kept once, and at most 4,000 per frame, because many lines can give over a million points per second.
 - [x] A scan with cross lines works on the scanner. `scans/scan-3.ply` (2026-12-23, dark object setting, about 2 minutes): position known in 10,275 of 11,465 frames, 7 frames skipped because the computer was too slow. Before markers under a line were used (T-01), it was 1,841 of 5,318.
 - [x] Results agree with single-line mode on the same object: typically 0.05 mm apart, 95% within 0.15 mm. Width 19.71 mm, against 19.74 mm with a single line and 19.77 mm by caliper. Length 49.21 and 49.18 mm, against 49.67 mm by caliper. It covers 96% of the single-line surface, and more of the grooves and the hole. About 0.5% of the points float above the object.
+- [x] Turntable scans of the black profile work, with every frame tracked: `scans/profile-cross-02.ply`, and `profile-single-02.ply` for comparison (2026-12-23). The sides are 19.75 and 19.68 mm apart, against 19.77 mm by caliper. Cross lines reach deepest into the T-slots; a single line has the least scatter (0.035 mm against 0.049 mm).
+- [x] The computer keeps up. Faint lines made each frame take about 100 ms on one core, and the window skipped 516 of the first 3,430 frames. Finding and matching lines is now faster with identical results: 52 ms, and no frame was skipped in 39 seconds.
 - [ ] Stopping and starting again is safe. On 2026-12-23 at 09:35:28 the computer's Intel USB controller stopped answering and Windows reset it (USBXHCI event 50), which cut off every USB device for some seconds. The user saw it on stopping and starting again. Seen once; cause not proven. Since then the app waits until 3 seconds after the camera closed before it uses the scanner again, and keeps a log in `logs/scanner.log`. Later the same day the camera reopened twice without problems, 194 and 7 seconds after it closed. A quick Continue, 0.2 seconds after the camera closed, made the app wait and worked too, but took 5.7 seconds.
 
-### X-04 🔨 P2: Scan with parallel lines
+### X-04 ✅ P2: Scan with parallel lines
 As a user, I want parallel-line mode for fine detail. *Needs X-02.*
 - [x] Works on Revo Scan's board images.
-- [ ] Uses `0x3001 11`; confirm on the scanner. It has never been sent by our app.
+- [x] Uses `0x3001 11`. Confirmed on the scanner on 2026-12-23: near-vertical parallel lines in both cameras. Revo Scan sends the same command, with nothing special around it.
+- [x] A turntable scan works. In `recordings/x4-parallel-turn-01` (black 20 x 20 profile standing up, dark object setting, 1.4 turns), the T-slots are visible and the sides are 19.75 and 19.68 mm apart, against 19.77 mm by caliper. Saved as `scans/profile-parallel-01.ply`, and with brightness 255 as `profile-parallel-02.ply`.
+- [x] The computer keeps up: played at its original speed in the window, no frame was skipped in the first 45 seconds.
+
+Not tried yet: parallel lines with the scanner started from the window instead of the command line.
 
 ## Epic 8: Markers, tracking and turntable
 
@@ -330,7 +349,7 @@ Both ways of scanning share the same tracking code. With markers fixed to the tu
 As a user, I want reflective dots found automatically.
 - [x] Ellipse centres are found at sub-pixel precision in both images: within 0.05 px on synthetic images. Markers with a laser line on them are measured by fitting an ellipse to the visible part of the edge (2026-12-23). On `m4-table-turn-01` they lie typically 0.027 mm from their usual place, 95% within 0.074 mm, which is as good as clean markers (0.029 and 0.092 mm). A line that hides too much of the edge still makes the app leave a marker out.
 - [x] Lines that only touch a marker, or pass close beside it, no longer shift its centre. Before, some of those were taken for clean markers. On `m4-object-01` the position is now unknown in 17 of 4,391 frames instead of 98.
-- [x] We confirm which frames show markers clearly: normal single-line frames do, about 33 cm away (`recordings/m3-markers-01`). Cross and parallel modes are still to check.
+- [x] We confirm which frames show markers clearly: normal single-line frames do, about 33 cm away (`recordings/m3-markers-01`). Cross and parallel modes do too, about 26 cm away: every frame of the turntable scans was tracked (2026-12-23).
 
 ### T-02 🔨 P1: Locate markers in 3D
 As a developer, I want each marker's 3D centre and direction.
@@ -368,7 +387,7 @@ As a user, I want to place an object on a marked plate and turn it, so that I ca
 - [x] Points from the plate and background are removed. On the empty table, 13 of 536,333 points are left. Markers are erased before finding the laser line, because they were mistaken for pieces of it and gave 7,000 false points.
 - [x] It works with an object on the plate. `recordings/m4-object-01` shows a piece of aluminium profile, scanned while the table turned and the scanner moved by hand: 203,848 points, 98% of frames tracked.
 - [ ] Views from different sides agree. In that recording, views from above agree on the top face within about 0.1 mm, but steep side views read the plate about 0.15 mm higher than views from above do. See the smooth error in T-06.
-- [ ] After a full turn, the start and end line up; the gap is reported.
+- [ ] After a full turn, the start and end line up; the gap is reported. They do line up in `x4-parallel-turn-01`: the same surfaces are typically 0.065 mm apart after one turn, against 0.045 mm within the first 3 seconds. This was measured with a one-off script; the app doesn't report it yet.
 
 ### T-08 ⬜ P2: Find the rotation axis
 As a user, I want the turntable's axis measured, so that its angle can be used for alignment.

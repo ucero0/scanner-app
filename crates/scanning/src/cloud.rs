@@ -65,7 +65,7 @@ impl View {
         rectifier: &Rectifier,
         settings: &ScanSettings,
     ) -> Result<Self, ScanError> {
-        Ok(Detections::new(raw)?.view(rectifier, settings))
+        Ok(Detections::new(raw, &settings.lines.line_settings())?.view(rectifier, settings))
     }
 }
 

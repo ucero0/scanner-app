@@ -6,6 +6,7 @@
 use std::time::Duration;
 
 use device::{RawFrame, VideoError};
+use recon::LineSettings;
 
 use crate::ScanError;
 use crate::camera_images::Detections;
@@ -73,7 +74,7 @@ pub(crate) fn skip_waiting(camera: &mut impl Laser) {
 }
 
 fn shows_laser(frame: &RawFrame) -> Result<bool, ScanError> {
-    Ok(Detections::new(frame)?.has_line(LINE_ROWS))
+    Ok(Detections::new(frame, &LineSettings::default())?.has_line(LINE_ROWS))
 }
 
 #[cfg(test)]

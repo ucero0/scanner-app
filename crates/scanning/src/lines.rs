@@ -4,9 +4,25 @@ use std::sync::Arc;
 
 use calibration::{LaserLine, LaserLines};
 use device::{LaserPattern, ReadableFile};
+use recon::LineSettings;
 use recording::SessionReader;
 
 use crate::ScanError;
+
+/// Contrast that is enough when the calibration confirms every line. Image noise
+/// is about 0.4 grey levels. On a black profile, 6 gave 1,500 times more points
+/// on its sides than 40, and about 3 of a million were wrong on flat boards.
+const FAINT: u8 = 6;
+
+/// How to find lines in an image. A single line has nothing to confirm it, so
+/// it must be brighter.
+pub(crate) fn line_settings(is_confirmed: bool) -> LineSettings {
+    let mut settings = LineSettings::default();
+    if is_confirmed {
+        settings.min_contrast = FAINT;
+    }
+    settings
+}
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum Lines {
@@ -52,6 +68,10 @@ impl Lines {
             Self::Parallel(lines) => Some(&lines.parallel),
         }
     }
+
+    pub(crate) fn line_settings(&self) -> LineSettings {
+        line_settings(!matches!(self, Self::Single))
+    }
 }
 
 #[cfg(test)]
@@ -76,6 +96,24 @@ mod tests {
             [3, 4, 0, 0].map(Some)
         );
         assert_eq!(count(&Lines::Parallel(all), 2), Some(5));
+    }
+
+    #[test]
+    fn faint_lines_are_found_only_when_the_calibration_confirms_them() {
+        let width = 200;
+        let mut pixels = vec![16; width * 50];
+        for row in pixels.chunks_exact_mut(width) {
+            row[99..102].copy_from_slice(&[22, 28, 22]);
+        }
+        let image = recon::GrayImage::new(&pixels, width).unwrap();
+        let count = |pattern: Lines| recon::find_strokes(image, &pattern.line_settings()).len();
+        let all = Arc::new(LaserLines {
+            cross: [lines(1), lines(1)],
+            parallel: lines(1),
+        });
+        assert_eq!(count(Lines::Single), 0);
+        assert_eq!(count(Lines::Cross(all.clone())), 1);
+        assert_eq!(count(Lines::Parallel(all)), 1);
     }
 
     #[test]

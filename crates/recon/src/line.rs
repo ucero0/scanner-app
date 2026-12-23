@@ -114,20 +114,31 @@ fn find_peaks(pixels: &[u8], row: usize, settings: &LineSettings) -> Vec<StrokeP
         return peaks;
     }
     let height = height_near(pixels, &spans, window);
+    let mut soft = Vec::new();
     let mut x = 0;
-    while x < height.len() {
-        if height[x] < min_contrast {
-            x += 1;
-            continue;
-        }
+    while let Some(start) = next_bright(&height, x, min_contrast) {
+        x = start;
         let length = height[x..].iter().position(|&v| v < min_contrast);
         let end = length.map_or(height.len(), |l| x + l);
-        if let Some(peak) = measure_peak(pixels, &height, x..end, row, settings) {
+        if let Some(peak) = measure_peak(pixels, &height, x..end, row, settings, &mut soft) {
             peaks.push(peak);
         }
         x = end;
     }
     peaks
+}
+
+/// The first pixel from `start` on with at least `min` brightness. Dark blocks
+/// are skipped as a whole.
+fn next_bright(pixels: &[u8], start: usize, min: u8) -> Option<usize> {
+    let mut from = start;
+    for block in pixels.get(start..)?.chunks(BLOCK) {
+        if block.iter().fold(0, |most, &p| most.max(p)) >= min {
+            return Some(from + block.iter().position(|&p| p >= min)?);
+        }
+        from += block.len();
+    }
+    None
 }
 
 /// Space around a line that its soft edges may reach.
@@ -141,15 +152,16 @@ fn measure_peak(
     run: Range<usize>,
     row: usize,
     settings: &LineSettings,
+    // Kept between calls, because there are thousands per image.
+    soft: &mut Vec<f64>,
 ) -> Option<StrokePoint> {
     // Lines cut by the image edge would have a wrong centre.
     let start = run.start.checked_sub(MARGIN)?;
     let around = height.get(start..run.end + MARGIN)?;
     let reach = BLUR.len() / 2;
-    let soft: Vec<f64> = around
-        .windows(BLUR.len())
-        .map(|w| w.iter().zip(BLUR).map(|(&v, b)| f64::from(v) * b).sum())
-        .collect();
+    let blurred = |w: &[u8]| -> f64 { w.iter().zip(BLUR).map(|(&v, b)| f64::from(v) * b).sum() };
+    soft.clear();
+    soft.extend(around.windows(BLUR.len()).map(blurred));
 
     let half = soft.iter().copied().fold(0.0, f64::max) / 2.0;
     let first = soft.iter().position(|&v| v > half)?;
@@ -220,31 +232,21 @@ fn height_above_background(pixels: &[u8], window: usize) -> Vec<u8> {
     pairs.map(|(&p, b)| p.saturating_sub(b)).collect()
 }
 
-/// Sliding minimum or maximum over a centred window of odd size, in linear
-/// time (van Herk's method). Every window is the end of one block and the start
-/// of the next, so two running results per pixel are enough. `neutral` stands
-/// for the space outside the image.
+/// Sliding minimum or maximum over a centred window of odd size. Each step
+/// joins neighbouring windows into wider ones, which the processor can do for
+/// many pixels at once. `neutral` stands for the space outside the image.
 fn slide(values: &[u8], window: usize, neutral: u8, pick: impl Fn(u8, u8) -> u8) -> Vec<u8> {
     let half = window / 2;
-    let mut from_start = vec![neutral; values.len() + 2 * half];
-    from_start[half..half + values.len()].copy_from_slice(values);
-    let mut to_end = from_start.clone();
-    for block in from_start.chunks_mut(window) {
-        let mut best = neutral;
-        for value in block {
-            best = pick(best, *value);
-            *value = best;
-        }
+    let mut joined = vec![neutral; values.len() + 2 * half];
+    joined[half..half + values.len()].copy_from_slice(values);
+    let mut covered = 1;
+    while covered < window {
+        let step = covered.min(window - covered);
+        let pairs = joined.iter().zip(&joined[step..]);
+        joined = pairs.map(|(&a, &b)| pick(a, b)).collect();
+        covered += step;
     }
-    for block in to_end.chunks_mut(window) {
-        let mut best = neutral;
-        for value in block.iter_mut().rev() {
-            best = pick(best, *value);
-            *value = best;
-        }
-    }
-    let ends = &from_start[2 * half..];
-    to_end.iter().zip(ends).map(|(&a, &b)| pick(a, b)).collect()
+    joined
 }
 
 #[cfg(test)]

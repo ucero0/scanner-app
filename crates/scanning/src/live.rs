@@ -230,6 +230,7 @@ fn calculate(
     control: &Control,
     report: &mut impl FnMut(News) -> bool,
 ) -> Result<Outcome, ScanError> {
+    let finder = settings.lines.line_settings();
     let mut scan = Scan::default();
     let mut preview = Preview::default();
     let mut progress = Progress::default();
@@ -258,7 +259,7 @@ fn calculate(
         let seen: Result<Vec<_>, ScanError> = raws
             .par_iter()
             .map(|raw| {
-                let found = Detections::new(raw)?;
+                let found = Detections::new(raw, &finder)?;
                 let mut view = found.view(rectifier, settings);
                 let sight = Sight::new(&view, rectifier);
                 keep_range(&mut view, &range, rectifier);
