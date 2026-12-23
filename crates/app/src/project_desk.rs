@@ -8,7 +8,7 @@ use std::thread;
 use anyhow::{Context, Result};
 use eframe::egui;
 use fusion::{Cloud, CloudPoint, Extent};
-use project::{Match, Placed, Position, Project, ProjectError, Spacing};
+use project::{Base, Evidence, Match, OwnAxes, Placed, Position, Project, ProjectError, Spacing};
 use rayon::prelude::*;
 
 use crate::scene::Drawing;
@@ -27,6 +27,10 @@ pub enum Task {
     AddByPoints(NewScan, [Match; 3]),
     Remove(String),
     Merge(Spacing),
+    /// Puts the part on zero along its own axes (story A-10).
+    AlignOrigin,
+    /// Back to the axes of the first scan.
+    ResetOrigin,
 }
 
 pub enum News {
@@ -38,6 +42,8 @@ pub enum News {
     ToClick(NewScan, Drawing),
     /// The scan is in the project now.
     Added,
+    /// The part has other axes, so all clouds that follow are in new places.
+    Turned,
 }
 
 enum Message {
@@ -60,6 +66,7 @@ pub struct Desk {
     project: Option<Project>,
     /// As they were before the running work.
     positions: Vec<Position>,
+    has_own_axes: bool,
     work: Option<Receiver<Message>>,
     notice: Option<Notice>,
 }
@@ -71,6 +78,7 @@ impl Desk {
             folder: None,
             project: None,
             positions: Vec::new(),
+            has_own_axes: false,
             work: None,
             notice: None,
         }
@@ -86,6 +94,11 @@ impl Desk {
 
     pub fn positions(&self) -> &[Position] {
         &self.positions
+    }
+
+    /// Whether the part has its own axes, and not those of its first scan.
+    pub fn has_own_axes(&self) -> bool {
+        self.has_own_axes
     }
 
     pub fn notice(&self) -> Option<&Notice> {
@@ -163,6 +176,7 @@ impl Desk {
             Ok(Message::Done(project, result)) => {
                 let positions = project.as_ref().map(|p| p.positions().to_vec());
                 self.positions = positions.unwrap_or_default();
+                self.has_own_axes = project.as_ref().is_some_and(Project::has_own_axes);
                 if project.is_none() {
                     // It could not be opened, so another one can be chosen.
                     self.folder = None;
@@ -237,6 +251,17 @@ fn perform(project: &mut Project, task: Task, report: Report) -> Result<String> 
             let done = format!("Removed {name}. Its file is kept: {}", kept.display());
             (done, Spacing::default())
         }
+        Task::AlignOrigin => {
+            let found = project.align_axes()?;
+            report(News::Turned);
+            (describe_origin(&found), Spacing::default())
+        }
+        Task::ResetOrigin => {
+            project.reset_axes()?;
+            report(News::Turned);
+            let done = "The part has the origin of its first scan again.".to_owned();
+            (done, Spacing::default())
+        }
         Task::Merge(spacing) => {
             merge(project, spacing, report)?;
             return Ok(String::new());
@@ -247,6 +272,26 @@ fn perform(project: &mut Project, task: Task, report: Report) -> Result<String> 
         .and_then(|()| merge(project, spacing, report))
         .with_context(|| format!("{done} But the view is not up to date"))?;
     Ok(done)
+}
+
+fn describe_origin(found: &OwnAxes) -> String {
+    let level = if found.is_round {
+        "on the axis of the round part"
+    } else {
+        "under the middle of the part"
+    };
+    let height = match found.base {
+        Base::Face => "on the flat face it stands on",
+        Base::LowestPoints => "at its lowest points, because no flat underside was found",
+    };
+    let place = format!("Zero is now {level}, {height}.");
+    match found.evidence {
+        Evidence::FacesAndWalls | Evidence::RoundShape => place,
+        Evidence::Spread => format!(
+            "{place} The directions are only a guess, because the part has no clear flat faces \
+             or straight walls."
+        ),
+    }
 }
 
 fn added(name: &str, placed: &Placed) -> String {
@@ -376,6 +421,25 @@ mod tests {
     }
 
     #[test]
+    fn a_weak_origin_is_not_shown_as_a_sure_one() {
+        let mut found = OwnAxes {
+            motion: Isometry3::identity(),
+            evidence: Evidence::FacesAndWalls,
+            faces: 0.8,
+            walls: 0.1,
+            base: Base::Face,
+            is_round: false,
+        };
+        let sure = "Zero is now under the middle of the part, on the flat face it stands on.";
+        assert_eq!(describe_origin(&found), sure);
+        found.evidence = Evidence::Spread;
+        found.base = Base::LowestPoints;
+        let text = describe_origin(&found);
+        assert!(text.contains("no flat underside was found"), "{text}");
+        assert!(text.contains("only a guess"), "{text}");
+    }
+
+    #[test]
     fn a_project_is_made_changed_and_opened_again() {
         let folder = tempfile::tempdir().unwrap();
         let file = |name: &str| folder.path().join(name);
@@ -391,6 +455,10 @@ mod tests {
         assert!(desk.open(file("part")));
         assert!(scan_names(&finish(&mut desk)).is_empty());
         assert!(!file("part").join("project.toml").exists());
+        desk.start(Task::AlignOrigin);
+        assert!(finish(&mut desk).is_empty());
+        let problem = Notice::Problem("The project has no scans yet.".to_owned());
+        assert_eq!(desk.notice(), Some(&problem));
 
         desk.start(Task::Add(new("a", "standing")));
         assert!(!desk.open(file("other")), "busy");
@@ -413,6 +481,17 @@ mod tests {
         let problem = Notice::Problem("There is already a scan called b.".to_owned());
         assert_eq!(desk.notice(), Some(&problem));
         assert_eq!(desk.positions().len(), 2);
+
+        for (task, has_own_axes) in [(Task::AlignOrigin, true), (Task::ResetOrigin, false)] {
+            desk.start(task);
+            let news = finish(&mut desk);
+            assert!(matches!(
+                news[..],
+                [News::Turned, News::Scans(_), News::Clean(_)]
+            ));
+            assert_eq!(desk.has_own_axes(), has_own_axes);
+            assert!(matches!(desk.notice(), Some(Notice::Done(_))));
+        }
 
         desk.prepare_clicks(new("b", "side"));
         assert!(matches!(finish(&mut desk)[..], [News::ToClick(..)]));

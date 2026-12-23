@@ -137,6 +137,12 @@ impl CloudLook {
         }
     }
 
+    /// Shows every point again, in the automatic range. For points that moved.
+    pub fn forget_places(&mut self) {
+        self.range = None;
+        self.filters.clear();
+    }
+
     pub fn style(&self, spread: &Spread) -> Style {
         let paint = match self.coloring {
             Coloring::File => Paint::Own,
@@ -312,6 +318,25 @@ mod tests {
         assert_eq!(style.paint, Paint::Along(Axis::Z, [1.0, 2.0]));
         assert!(style.keeps(&[1e9, -1e9, 60.0]));
         assert!(!style.keeps(&[0.0, 0.0, 60.1]));
+    }
+
+    #[test]
+    fn turned_points_keep_their_colors_but_no_old_ranges() {
+        let mut look = CloudLook {
+            dot_pixels: 5.0,
+            range: Some([1.0, 2.0]),
+            filters: vec![Filter {
+                axis: Axis::Z,
+                range: [1.0, 2.0],
+            }],
+            ..CloudLook::single([1, 2, 3])
+        };
+        look.forget_places();
+        let expected = CloudLook {
+            dot_pixels: 5.0,
+            ..CloudLook::single([1, 2, 3])
+        };
+        assert_eq!(look, expected);
     }
 
     #[test]

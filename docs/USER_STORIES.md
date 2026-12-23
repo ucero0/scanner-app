@@ -705,7 +705,7 @@ As a user, I want the merged part to stand straight on zero, so that its origin 
 - [x] The scans keep their places, and scans added later use the same origin. It can be undone (`scanner project origin --reset`).
 - [x] It works on real scans. *Copies of the bust project (4 scans, 0.7 s) and of two scans of the profile (0.3 s), 2026-12-23. The base that each part stands on is flat within 0.05 degrees and 0.01 mm from zero. The other faces of both profiles are square to the axes within 0.17 degrees, and their middle is within 0.1 mm of zero.*
 - [x] A part without clear faces or round shape is reported as a guess.
-- [ ] A button in the window.
+- [x] The Project tab has "Align Origin" and "Reset Origin". A message says where zero is now, and whether the directions are only a guess. Chosen height ranges and filters are cleared, because they would hide the wrong points. *Tried in the real window with a copy of the bust project (2026-12-23): the bust then faces straight forward on its base.*
 - [ ] It is tried with more real parts, including a round one.
 
 ---

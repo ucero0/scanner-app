@@ -17,6 +17,9 @@ pub enum Command {
     /// Opens a card, or closes it when it is open.
     Toggle(Card),
     CloseProject,
+    /// Puts the part on zero along its own axes, or back to those of its first scan.
+    AlignOrigin,
+    ResetOrigin,
     /// Only the scans of the project, or only its clean cloud.
     ShowPartScans,
     ShowCleanCloud,

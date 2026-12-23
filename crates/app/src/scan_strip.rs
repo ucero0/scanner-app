@@ -1,7 +1,7 @@
 //! The strip at the top of the 3D view with what must never be hidden: whether
 //! the laser is on, how to stop, and messages.
 
-use eframe::egui::{self, Align2, Id, Order, Rect, RichText, vec2};
+use eframe::egui::{self, Align2, Id, Margin, Order, Rect, RichText, vec2};
 use solidcraft_theme::Tokens;
 use solidcraft_ui_kit::frame::Side;
 use solidcraft_ui_kit::{self as ui_kit, Button, Container, SHELL_GAP, Surface, type_face};
@@ -11,6 +11,7 @@ use crate::controller::Phase;
 
 /// The room that it takes from the top with one line.
 pub const ROOM: f32 = 52.0;
+const MARGIN: Margin = Margin::symmetric(10, 6);
 
 pub struct Strip<'a> {
     pub phase: Phase,
@@ -25,20 +26,18 @@ pub struct Notice<'a> {
 }
 
 impl Strip<'_> {
-    fn is_empty(&self) -> bool {
-        self.phase == Phase::Ready
-            && !self.is_laser_on
-            && !self.is_table_moving
-            && self.notices.is_empty()
+    fn has_controls(&self) -> bool {
+        self.phase != Phase::Ready || self.is_laser_on || self.is_table_moving
     }
 
     pub fn show(&self, context: &egui::Context, view: Rect) -> Option<Command> {
-        if self.is_empty() {
+        if !self.has_controls() && self.notices.is_empty() {
             return None;
         }
         let tokens = Tokens::get();
         let frame =
             Container::new(context, Surface::Panel).frame(context, tokens.panel, Side::Left);
+        let frame = frame.inner_margin(MARGIN);
         // Above cards, so that nothing can cover the way to stop.
         let area = egui::Area::new(Id::unique("scan strip"))
             .order(Order::Foreground)
@@ -48,7 +47,11 @@ impl Strip<'_> {
         let shown = area.show(context, |ui| {
             frame.show(ui, |ui| {
                 ui.set_max_width((view.width() * 0.5).max(320.0));
-                let clicked = ui.horizontal(|ui| self.controls(ui, &tokens)).inner;
+                let clicked = if self.has_controls() {
+                    ui.horizontal(|ui| self.controls(ui, &tokens)).inner
+                } else {
+                    None
+                };
                 for notice in &self.notices {
                     let color = if notice.is_problem {
                         tokens.warning

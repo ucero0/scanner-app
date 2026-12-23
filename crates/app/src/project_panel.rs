@@ -118,6 +118,14 @@ impl ProjectPanel {
         self.clean.is_some()
     }
 
+    pub fn has_scans(&self) -> bool {
+        !self.scans.is_empty()
+    }
+
+    pub fn has_own_axes(&self) -> bool {
+        self.desk.has_own_axes()
+    }
+
     pub fn is_clean_visible(&self) -> bool {
         self.is_clean_visible
     }
@@ -158,6 +166,18 @@ impl ProjectPanel {
         }
     }
 
+    pub fn align_origin(&mut self) {
+        if self.is_free() {
+            self.desk.start(Task::AlignOrigin);
+        }
+    }
+
+    pub fn reset_origin(&mut self) {
+        if self.is_free() {
+            self.desk.start(Task::ResetOrigin);
+        }
+    }
+
     fn forget_view(&mut self) {
         self.scans.clear();
         self.clean = None;
@@ -179,6 +199,13 @@ impl ProjectPanel {
 
     fn show(&mut self, news: News, uploader: &Uploader) -> Result<(), TooManyPoints> {
         match news {
+            News::Turned => {
+                let shown = self.scans.iter_mut().map(|(_, shown)| shown);
+                let shown = shown.chain(&mut self.clean).map(|shown| &mut shown.look);
+                let looks = shown.chain(self.looks.values_mut());
+                looks.for_each(CloudLook::forget_places);
+                self.is_new_view = true;
+            }
             News::Scans(scans) => {
                 // The old ones are out of date, but not how they look.
                 for (name, shown) in self.scans.drain(..) {
@@ -193,10 +220,7 @@ impl ProjectPanel {
                     let shown = Shown::new(uploader, drawing, look)?;
                     self.scans.push((name, shown));
                 }
-                if self.is_new_view && !self.scans.is_empty() {
-                    self.is_new_view = false;
-                    self.show_all();
-                }
+                self.show_new_view();
             }
             News::Clean(drawing) => {
                 let look = self.looks.remove(&CloudId::Clean);
@@ -206,6 +230,7 @@ impl ProjectPanel {
                     ..CloudLook::new(height)
                 });
                 self.clean = Some(Shown::new(uploader, drawing, look)?);
+                self.show_new_view();
             }
             News::ToClick(scan, drawing) => {
                 let extent = drawing.extent;
@@ -234,6 +259,14 @@ impl ProjectPanel {
         let scans = scans.filter(|(name, _)| !self.hidden.contains(name));
         let clean = self.clean.iter().filter(|_| self.is_clean_visible);
         scans.map(|(_, shown)| shown).chain(clean)
+    }
+
+    /// Moves the camera once, when the first visible cloud is there.
+    fn show_new_view(&mut self) {
+        if self.is_new_view && self.visible().next().is_some() {
+            self.is_new_view = false;
+            self.show_all();
+        }
     }
 
     pub fn show_all(&mut self) {

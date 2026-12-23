@@ -278,6 +278,14 @@ impl Viewer {
                 self.project.close();
                 self.card = None;
             }
+            Command::AlignOrigin => {
+                self.shows_project = true;
+                self.project.align_origin();
+            }
+            Command::ResetOrigin => {
+                self.shows_project = true;
+                self.project.reset_origin();
+            }
             Command::ShowPartScans => {
                 self.shows_project = true;
                 self.project.show_scans();
@@ -408,6 +416,15 @@ impl Viewer {
                         .enabled(is_free),
                     self.card_tool(Card::Merge, "Merge Again", "merge")
                         .enabled(is_free),
+                ],
+            },
+            Group {
+                name: "Origin",
+                tools: vec![
+                    Tool::new(Command::AlignOrigin, "Align Origin", "origin")
+                        .enabled(is_free && self.project.has_scans()),
+                    Tool::new(Command::ResetOrigin, "Reset Origin", "origin_reset")
+                        .enabled(is_free && self.project.has_own_axes()),
                 ],
             },
             Group {
