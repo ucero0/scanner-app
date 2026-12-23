@@ -6,10 +6,11 @@ mod tree;
 
 use std::fs;
 use std::io;
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use alignment::{AlignError, Alignment, Surface, align, balance, drift, measure};
-use fusion::{Cloud, ColoredPoint, PlyError, read_ply, write_colored_ply};
+use fusion::{Cloud, PlyError, merge, read_ply, write_colored_ply};
 use nalgebra::{Isometry3, Point3, Vector3};
 use rayon::prelude::*;
 use thiserror::Error;
@@ -21,10 +22,8 @@ const TREE_FILE: &str = "project.toml";
 const SCAN_FOLDER: &str = "scans";
 /// Removed scans go here, because the project may hold the only copy.
 const REMOVED_FOLDER: &str = "removed";
-/// All scans together.
+/// All scans merged into one clean cloud.
 const COMBINED_FILE: &str = "combined.ply";
-/// For points of scans without colours.
-const NO_COLOR: [u8; 3] = [200; 3];
 /// When scans of one position share less surface, the part was moved.
 const MIN_SHARED: f64 = 0.5;
 /// When the shape disagrees more with the markers, in millimetres, the part was
@@ -35,6 +34,28 @@ const MAX_DRIFT: f64 = 0.1;
 pub struct Project {
     folder: PathBuf,
     tree: Tree,
+}
+
+/// The distance between the points of the merged cloud, in millimetres.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spacing(f32);
+
+impl Spacing {
+    /// Scans have no more points than the lower limit asks for, and the upper one
+    /// leaves hardly any shape.
+    pub const LIMITS: RangeInclusive<f32> = 0.05..=5.0;
+
+    pub fn new(millimetres: f32) -> Option<Self> {
+        let is_allowed = Self::LIMITS.contains(&millimetres);
+        is_allowed.then_some(Self(millimetres))
+    }
+}
+
+impl Default for Spacing {
+    /// On real scans, 0.1 mm was no less noisy and took five times as long.
+    fn default() -> Self {
+        Self(0.2)
+    }
 }
 
 /// How a scan found its place.
@@ -170,9 +191,9 @@ impl Project {
         }
     }
 
-    /// Writes all scans into one file, each in its place. Returns its path and
+    /// Merges all scans into one clean cloud and writes it. Returns its path and
     /// the number of points. Without scans the file goes away.
-    pub fn combine(&self) -> Result<(PathBuf, usize), ProjectError> {
+    pub fn combine(&self, spacing: Spacing) -> Result<(PathBuf, usize), ProjectError> {
         let path = self.folder.join(COMBINED_FILE);
         let scans: Vec<_> = self.tree.scans().collect();
         if scans.is_empty() {
@@ -183,22 +204,11 @@ impl Project {
                 _ => Ok((path, 0)),
             };
         }
-        let parts = scans.par_iter().map(|(scan, to_part)| {
-            let cloud = read(&self.scan_path(scan))?;
-            let motion = to_part.cast::<f32>();
-            let colors = cloud.colors.into_iter().flatten();
-            let colors = colors.chain(std::iter::repeat(NO_COLOR));
-            let points = cloud.points.iter().zip(colors);
-            Ok(points
-                .map(|(point, color)| ColoredPoint {
-                    position: motion * point.position,
-                    to_scanner: motion * point.to_scanner,
-                    color,
-                })
-                .collect())
-        });
-        let parts: Vec<Vec<_>> = parts.collect::<Result<_, ProjectError>>()?;
-        let points = parts.concat();
+        let scans = scans
+            .par_iter()
+            .map(|(scan, to_part)| Ok((read(&self.scan_path(scan))?, *to_part)));
+        let scans: Vec<_> = scans.collect::<Result<_, ProjectError>>()?;
+        let points = merge(&scans, spacing.0);
         write_colored_ply(&path, &points, &[]).map_err(|source| ProjectError::Scan {
             path: path.clone(),
             source,

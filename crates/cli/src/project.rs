@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use clap::Subcommand;
-use project::{Placed, Project, ProjectError};
+use project::{Placed, Project, ProjectError, Spacing};
 
 use crate::align::describe;
 
@@ -28,6 +28,13 @@ pub enum ProjectAction {
     },
     /// Take a scan out. Its file is kept in the folder "removed"
     Remove { project: PathBuf, name: String },
+    /// Merge all scans into one clean cloud again, with another point spacing
+    Merge {
+        project: PathBuf,
+        /// Distance between the points in millimetres, from 0.05 to 5
+        #[arg(long, default_value = "0.2", value_parser = parse_spacing)]
+        spacing: Spacing,
+    },
     /// Show the positions and their scans
     List { project: PathBuf },
 }
@@ -44,8 +51,9 @@ pub fn perform(action: ProjectAction) -> Result<()> {
             let mut project = Project::open(&project)?;
             let kept = project.remove(&name)?;
             println!("Removed {name}; its file is now {}", kept.display());
-            combine(&project)
+            combine(&project, Spacing::default())
         }
+        ProjectAction::Merge { project, spacing } => combine(&Project::open(&project)?, spacing),
         ProjectAction::List { project } => {
             list(&Project::open(&project)?);
             Ok(())
@@ -83,21 +91,26 @@ fn add(folder: &Path, scan: &Path, position: &str, name: Option<String>) -> Resu
             describe(&fit);
         }
     }
-    combine(&project)
+    combine(&project, Spacing::default())
 }
 
-fn combine(project: &Project) -> Result<()> {
+fn parse_spacing(text: &str) -> Result<Spacing, String> {
+    let spacing = text.parse().ok().and_then(Spacing::new);
+    spacing.ok_or_else(|| "use a number from 0.05 to 5".into())
+}
+
+fn combine(project: &Project, spacing: Spacing) -> Result<()> {
     let start = Instant::now();
     let (path, points) = project
-        .combine()
+        .combine(spacing)
         .context("the change is saved, but not the combined cloud")?;
     if points == 0 {
         println!("The project has no scans now");
     } else {
         println!(
-            "Saved {points} points to {} in {:.2} s",
-            path.display(),
-            start.elapsed().as_secs_f64()
+            "Merged into {points} points in {:.2} s: {}",
+            start.elapsed().as_secs_f64(),
+            path.display()
         );
     }
     Ok(())

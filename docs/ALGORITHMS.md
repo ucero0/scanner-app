@@ -31,5 +31,6 @@ There is no complete Rust equivalent of Open3D, so this is the largest part of t
 
 | Part | Method | Story | Status |
 |---|---|---|---|
-| Fusion and mesh | To choose with real data: TSDF with marching cubes, or a point-based method | M-01, M-03 | Not chosen |
+| Merging scans | Point-based: points are averaged in cubes, then each new point moves to the surface of its neighbours. Neighbours that face another way hardly count, which keeps edges sharp; scans with less noise count more | M-01, M-02, A-07 | In use |
+| Mesh | To choose with real data, such as marching cubes | M-03 | Not chosen |
 | Mesh simplification | To try first: SolidCore's mesh reduction code (Apache 2.0) | M-05 | Planned |

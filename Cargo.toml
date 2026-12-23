@@ -51,5 +51,8 @@ unwrap_used = "warn"
 [profile.dev.package.alignment]
 opt-level = 3
 
+[profile.dev.package.fusion]
+opt-level = 3
+
 [profile.dev.package.recon]
 opt-level = 3

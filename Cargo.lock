@@ -869,6 +869,7 @@ name = "fusion"
 version = "0.1.0"
 dependencies = [
  "nalgebra",
+ "rayon",
  "tempfile",
  "thiserror 2.0.21",
 ]

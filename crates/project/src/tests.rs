@@ -105,13 +105,14 @@ fn a_tree_of_two_positions_reopens_the_same() {
     for (scan, at) in project.tree.scans().zip([rest, turned, lying]) {
         assert!(error(&scan.1, &at) < 0.02, "{scan:?}");
     }
-    let (path, count) = project.combine().unwrap();
-    assert_eq!(count, 3 * lump().len());
+    let (path, count) = project.combine(Spacing::default()).unwrap();
+    // One layer of points on the lump instead of three.
+    assert!(count > 0 && count < lump().len(), "{count}");
     let before = fs::read(&path).unwrap();
 
     let reopened = Project::open(&desk.project()).unwrap();
     assert_eq!(reopened.tree, project.tree);
-    reopened.combine().unwrap();
+    reopened.combine(Spacing::default()).unwrap();
     assert_eq!(fs::read(&path).unwrap(), before);
     for (scan, original) in reopened.tree.scans().zip([first, second, third]) {
         let copy = fs::read(reopened.scan_path(scan.0)).unwrap();
@@ -164,6 +165,14 @@ fn a_new_position_corrects_the_ones_before() {
 }
 
 #[test]
+fn only_useful_spacings_are_accepted() {
+    for bad in [0.0, 0.04, 5.1, -0.2, f32::NAN, f32::INFINITY] {
+        assert_eq!(Spacing::new(bad), None);
+    }
+    assert_eq!(Spacing::new(0.2), Some(Spacing::default()));
+}
+
+#[test]
 fn removing_keeps_the_file_and_the_other_places() {
     let desk = Desk::new();
     let rest = Isometry3::identity();
@@ -191,7 +200,7 @@ fn removing_keeps_the_file_and_the_other_places() {
     assert_eq!(files, ["002.ply", "003.ply"]);
     project.remove("first").unwrap();
     project.remove("second").unwrap();
-    assert_eq!(project.combine().unwrap().1, 0);
+    assert_eq!(project.combine(Spacing::default()).unwrap().1, 0);
 }
 
 #[test]

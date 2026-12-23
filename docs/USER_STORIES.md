@@ -26,10 +26,10 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | X-01, X-04 done; X-02, X-03 in progress |
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-05, T-07, T-10 in progress |
 | [9. App interface](#epic-9-app-interface) | U-01 to U-09 | U-01 to U-06, U-09 in progress |
-| [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | ⬜ |
+| [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | M-01, M-02 in progress |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | H-01 to H-03 in progress |
 | [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
-| [13. Several positions](#epic-13-several-positions) | A-01 to A-09 | A-01, A-02 and A-04 to A-06 done, A-03 in progress |
+| [13. Several positions](#epic-13-several-positions) | A-01 to A-09 | A-01, A-02 and A-04 to A-06 done, A-03 and A-07 in progress |
 
 ## Milestones
 
@@ -505,11 +505,11 @@ As a user, I want to control the app with the play, M, + and − buttons on the 
 
 ## Epic 10: Fusion and mesh
 
-### M-01 ⬜ P2: Merge frames
-As a user, I want one clean cloud at a chosen point spacing.
+### M-01 🔨 P2: Merge frames
+As a user, I want one clean cloud at a chosen point spacing. *Built with A-07 for the scans of a project, from 0.05 to 5 mm. A single scan needs a project for it.*
 
-### M-02 ⬜ P2: Remove noise
-As a user, I want isolated points removed.
+### M-02 🔨 P2: Remove noise
+As a user, I want isolated points removed. *Built with A-07 for the scans of a project: pieces with fewer than 60 points are left out.*
 
 ### M-03 ⬜ P2: Create a mesh
 As a user, I want a surface I can print or import into CAD.
@@ -658,10 +658,14 @@ As a user, I want small errors not to add up along the tree. *Needs A-04.*
 - [x] With three or more positions, the last one fits as well as the first. *Every added scan adjusts all positions together; the first stays. Tested with five made-up views around an object, where errors that had added up went away. On the real bust with four positions (2026-12-23), all pairs fit within 0.004 mm as well as when aligned alone, and the worst place went from 0.048 to 0.038 mm off.*
 - [x] It stays fast: adding the fourth scan takes 1.2 s in total, of which the adjusting takes about 0.45 s.
 
-### A-07 ⬜ P2: One clean cloud
+### A-07 🔨 P2: One clean cloud
 As a user, I want one cloud with even spacing, less noise and sharp edges. *Includes M-01 and M-02.*
-- [ ] Widths are checked against a caliper.
-- [ ] Adding a scan recalculates only the places it touches, in less than 1 second.
+- [x] The spacing is even. *At 0.2 mm, 96% of the bust's points had their nearest neighbour 0.20 to 0.28 mm away (2026-12-23); a test with a made-up ball checks it too.*
+- [x] There is less noise. *Around the flat sides of the profile, the points spread by 0.034 mm instead of 0.066 mm.*
+- [x] Two scans that differ a little make one layer. *On the bust's nose, the HD scan was up to 0.23 mm off and first left a second layer. Now the scan with less noise decides.*
+- [x] Edges stay sharp on a made-up block with a 90-degree edge: points reach within 0.15 mm of it.
+- [ ] Widths are checked against a caliper. *Merging doesn't change them by more than 0.003 mm. The profile measures 19.66 and 19.77 mm; the caliper said 19.77 mm for one side. The other side and the bust are not measured yet.*
+- [ ] Adding a scan recalculates only the places it touches, in less than 1 second. *For now everything is merged again, because balancing (A-06) moves all scans a little: 0.98 s for four bust scans with 2.3 million points, after 1.2 s for finding the place. More scans take longer.*
 
 ### A-08 ⬜ P2: The tree in the window
 As a user, I want to add, hide, align and colour scans in the window.
