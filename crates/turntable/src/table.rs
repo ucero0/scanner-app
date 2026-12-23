@@ -174,10 +174,13 @@ impl<L: Link> Turntable<L> {
 
     /// Stops all movement.
     pub fn stop(&mut self) -> Result<(), TurntableError> {
+        // Before the command, because the turn can end before its answer.
+        if let Some(turn) = &mut self.turn {
+            turn.is_stopped = true;
+        }
         // Both are tried, even if the first fails.
         let turn = self.command(Command::StopTurn);
         if let Some(turn) = &mut self.turn {
-            turn.is_stopped = true;
             turn.deadline = Some(Instant::now() + STOP_PATIENCE);
         }
         let tilt = self.command(Command::StopTilt);
@@ -457,8 +460,12 @@ mod tests {
 
     #[test]
     fn a_stopped_turn_tells_how_far_it_got() {
-        for direction in [1.0, -1.0] {
-            let (mut table, _) = table();
+        // In a real scan the end came first, and the turn counted as complete.
+        for (direction, ends_first) in [(1.0, false), (-1.0, false), (1.0, true), (-1.0, true)] {
+            let (mut table, switches) = table();
+            if ends_first {
+                switches.end_before_answer();
+            }
             table.turn(angle(direction * 360.0), turn_speed()).unwrap();
             std::thread::sleep(Duration::from_millis(60));
             table.stop().unwrap();

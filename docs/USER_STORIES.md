@@ -25,7 +25,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | L-01 to L-04 done; L-05, L-06 in progress |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | X-01, X-04 done; X-02, X-03 in progress |
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-05, T-07, T-10 in progress |
-| [9. App interface](#epic-9-app-interface) | U-01 to U-09 | U-01 to U-06, U-09 in progress |
+| [9. App interface](#epic-9-app-interface) | U-01 to U-11 | U-10 done, U-01 to U-06, U-09 and U-11 in progress |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | M-01, M-02 in progress |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | H-01 to H-03 in progress |
 | [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
@@ -504,7 +504,7 @@ As a user, I want to control the app with the play, M, + and − buttons on the 
 - [ ] We find out how the scanner reports its buttons. In Revo Scan, the play button runs the same start and pause code as its window. Its library looks for a second USB data channel (HID), but this scanner showed only one.
 - [ ] The real buttons send their presses to the queue.
 
-### U-10 🔨 P2: SolidCraft's look
+### U-10 ✅ P2: SolidCraft's look
 As a user, I want the app to look and work like SolidCraft, so that a later move there is easy. *The app stays a program of its own.*
 - [x] The window uses SolidCraft's own interface kit, colours and typeface, dark and light, with our own icons, because theirs may only be used in SolidCraft. *Tried in the real window with a saved scan, a project and a recording (2026-12-23).*
 - [x] It is laid out the same: title bar, ribbon with tabs, Browser tree over the 3D view, compass, tool bar at the bottom and cards on the right.
@@ -513,7 +513,7 @@ As a user, I want the app to look and work like SolidCraft, so that a later move
 - [x] "LASER ON", Pause, Stop and "Stop Turntable" have a strip above everything else, because another ribbon tab would hide the buttons.
 - [x] Playing `a6-bust-face-laser` still used all 88 frames per second.
 - [x] A laser turn works with the scanner and the turntable. *Black aluminium profile, "Dark / Black", parallel lines, 30 s (`scan-11`, 2026-12-23): 427,380 points, the position known in all 2,649 frames. "LASER ON", Pause, Stop and "Stop Turntable" showed during the turn; it ended by itself and the camera closed. With "Normal", a turn before it found only 3,352 points.*
-- [ ] Pressing "Stop Turntable" and closing the window during a scan are tried on the real ones.
+- [x] "Stop Turntable" and closing the window work during a real scan (2026-12-23). *"Stop Turntable" stops the table and pauses the scan with the laser off, and Resume scans on. In the first try the scan ended instead: the table told the end of its turn before it answered the stop command, so the turn counted as complete. A test now covers that order. Closing stops the scan, the laser and the table and asks about the unsaved scan; a second press closes the app, and the table stood still afterwards.*
 
 *Different from SolidCraft on purpose:* the surface is shaded, because fine details are hard to see without it (a switch turns it off), and the clean cloud starts with dots of 4 pixels instead of 2, because it has fewer points.
 

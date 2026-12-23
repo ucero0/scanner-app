@@ -59,6 +59,7 @@ struct Shared {
     refuses_next: bool,
     is_silent: bool,
     is_disconnected: bool,
+    ends_before_answer: bool,
 }
 
 /// Lets a test look inside and cause problems.
@@ -76,6 +77,11 @@ impl Switches {
 
     pub fn refuse_next(&self) {
         self.lock().refuses_next = true;
+    }
+
+    /// Tells the end of a stopped turn before it answers the command.
+    pub fn end_before_answer(&self) {
+        self.lock().ends_before_answer = true;
     }
 
     pub fn go_silent(&self) {
@@ -175,9 +181,14 @@ impl Link for Simulator {
             self.pieces.push_back("+FAIL,ERR=004;".to_owned());
             return Ok(());
         }
+        let is_turn_stopped = message == "+CT,STOP;" && self.is_turning;
+        let ends_first = self.switches.lock().ends_before_answer;
+        if is_turn_stopped && ends_first {
+            self.end_turn();
+        }
         let answer = self.answer(message);
         self.pieces.push_back(answer);
-        if message == "+CT,STOP;" && self.is_turning {
+        if is_turn_stopped && !ends_first {
             self.end_turn();
         }
         Ok(())
