@@ -350,7 +350,7 @@ As a user, I want to see scanner status and start, pause and stop.
 - [x] The first Start with the scanner shows a laser warning and needs a second press.
 - [x] Start, Pause, Resume, Stop and Save run on the scanner, with 1,158 frames tracked and none skipped (2026-12-21). First frames came 3.3 s after Start, and the final cloud was ready 0.9 s after Stop. Pause closes the camera, because that is the known way to turn the laser off.
 - [x] The laser is seen to go off at Pause and at Stop. Watched by the user on 2026-12-21; the camera had closed 0.8 s after each press, and the "LASER ON" sign stayed until then.
-- [ ] Parts scanned before and after a pause line up. In the first test the table kept turning, so they shared no surface to compare.
+- [x] Parts scanned before and after a pause line up. The same surface differs by typically 0.028 mm (95% within 0.11 mm) across the pause, and by 0.026 to 0.030 mm within one part (`live-02`, 2026-12-23, scanner 12 °C colder than at calibration).
 - [ ] The window shows whether the scanner is connected, and its temperature.
 
 ### U-02 ⬜ P1: Camera preview
@@ -363,8 +363,9 @@ As a user, I want points to appear as I scan, and to rotate, pan and zoom.
 - [x] Points appear while a recording plays at its original speed. `m4-object-01` (50 s, 4,391 frames): no frame skipped, points ready for drawing typically 17 ms after their frame (95% within 29 ms), about one of eight processor cores busy, and the final cloud is byte for byte the one from `scanner scan` (2026-12-21).
 - [x] Points appear while the scanner itself is running (2026-12-21).
 - [x] Markers are drawn too, as flat discs on the plate: green when the scanner sees them now, gray otherwise, with both counts and a "Show markers" switch. Tried with `m4-object-01`, including the switch, Pause and Stop (2026-12-23).
-- [ ] Markers are tried with the scanner itself.
-- [ ] Display stays smooth and never slows capture. (Reading has its own thread: frames that don't fit in the queue are skipped, counted and shown. None were skipped in 16 s with the scanner; a long scan is still to be tried.)
+- [x] Markers are tried with the scanner itself: 5 to 18 in view while tracking, 24 found in total (2026-12-23).
+- [ ] We know why the scanner saw no marker for about 12 s in that test. Tracking came back by itself, and what was scanned afterwards lines up.
+- [ ] Display stays smooth and never slows capture. (Reading has its own thread: frames that don't fit in the queue are skipped, counted and shown. None were skipped in 48 s with the scanner; a long scan is still to be tried.)
 
 ### U-04 ⬜ P1: Distance guide
 As a user, I want to see if I'm too close or too far.
