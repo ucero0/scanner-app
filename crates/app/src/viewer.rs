@@ -20,7 +20,7 @@ use crate::loading::{Message, Source};
 const BACKGROUND: Color32 = Color32::from_rgb(24, 26, 31);
 const WARNING: Color32 = Color32::from_rgb(255, 170, 80);
 /// Markers that the scanner sees now, and all others.
-const IN_VIEW: Color32 = Color32::from_rgb(235, 45, 50);
+const IN_VIEW: Color32 = Color32::from_rgb(60, 225, 75);
 const OUT_OF_VIEW: Color32 = Color32::from_rgb(150, 155, 165);
 /// Diameter in millimetres.
 const MARKER_SIZE: f32 = 6.0;
@@ -452,16 +452,16 @@ impl Viewer {
 
     fn draw(&self, ui: &Ui, area: egui::Rect, shown: &Shown) {
         let size = area.size() * ui.ctx().pixels_per_point();
-        let magnification = self.camera.magnification() * size.y;
         let is_scanning = self.controller.phase() == Phase::Scanning;
         let markers = shown.markers.iter().filter(|_| self.shows_markers);
         let picture = Picture {
             markers: markers.map(|m| marker_dot(m, is_scanning)).collect(),
-            marker_size: MARKER_SIZE * magnification,
+            marker_size: MARKER_SIZE,
+            magnification: self.camera.magnification() * size.y,
             matrix: self.camera.matrix(size.x / size.y),
             size: size.into(),
             heights: shown.extent.heights,
-            dot_size: self.dot_size * magnification,
+            dot_size: self.dot_size,
             cloud: shown.cloud.clone(),
         };
         let callback = egui_wgpu::Callback::new_paint_callback(area, picture);
@@ -549,8 +549,8 @@ fn state_text(phase: Phase) -> &'static str {
 
 /// While paused or finished, the scanner sees nothing.
 fn marker_dot(marker: &MapMarker, is_scanning: bool) -> MarkerDot {
-    let is_red = marker.is_in_view && is_scanning;
-    let color = if is_red { IN_VIEW } else { OUT_OF_VIEW };
+    let is_green = marker.is_in_view && is_scanning;
+    let color = if is_green { IN_VIEW } else { OUT_OF_VIEW };
     let [red, green, blue, _] = color.to_normalized_gamma_f32();
     MarkerDot {
         position: marker.position.into(),
@@ -708,7 +708,7 @@ mod tests {
     }
 
     #[test]
-    fn only_markers_seen_during_a_scan_are_red() {
+    fn only_markers_seen_during_a_scan_are_green() {
         let color = |is_in_view, is_scanning| {
             let position = Point3::origin();
             let marker = MapMarker {

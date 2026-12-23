@@ -9,6 +9,9 @@ use thiserror::Error;
 
 const MIN_DOT_PIXELS: f32 = 1.5;
 const MIN_MARKER_PIXELS: f32 = 6.0;
+/// Corners of a dot, and of a disc with 32 sides as in points.wgsl.
+const DOT_VERTICES: u32 = 4;
+const MARKER_VERTICES: u32 = 12 * 32;
 /// x, y and z.
 const POINT_BYTES: u64 = 3 * size_of::<f32>() as u64;
 /// Position and colour.
@@ -120,7 +123,7 @@ struct View {
     dot_size: f32,
     min_dot_size: f32,
     marker_size: f32,
-    min_marker_size: f32,
+    marker_growth: f32,
 }
 
 // The graphics card refuses other sizes when the window opens.
@@ -133,8 +136,10 @@ struct Renderer {
     view: wgpu::Buffer,
 }
 
-/// Draws one kind of dot.
+/// Draws many copies of one shape.
 struct Layer {
+    /// Corners of the shape.
+    vertices: u32,
     pipeline: wgpu::RenderPipeline,
     view_group: wgpu::BindGroup,
 }
@@ -144,7 +149,7 @@ impl Layer {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.view_group, &[]);
         pass.set_vertex_buffer(0, dots.slice(..));
-        pass.draw(0..4, 0..count);
+        pass.draw(0..self.vertices, 0..count);
     }
 }
 
@@ -161,7 +166,7 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let layer = |name, dot| {
+        let layer = |name, dot, topology, vertices| {
             let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(name),
                 layout: None,
@@ -172,7 +177,7 @@ impl Renderer {
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                 },
                 primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleStrip,
+                    topology,
                     ..Default::default()
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
@@ -201,6 +206,7 @@ impl Renderer {
                 }],
             });
             Layer {
+                vertices,
                 pipeline,
                 view_group,
             }
@@ -212,6 +218,8 @@ impl Renderer {
                 step_mode: wgpu::VertexStepMode::Instance,
                 attributes: &wgpu::vertex_attr_array![0 => Float32x3],
             },
+            wgpu::PrimitiveTopology::TriangleStrip,
+            DOT_VERTICES,
         );
         let markers = layer(
             "place_marker",
@@ -220,6 +228,8 @@ impl Renderer {
                 step_mode: wgpu::VertexStepMode::Instance,
                 attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
             },
+            wgpu::PrimitiveTopology::TriangleList,
+            MARKER_VERTICES,
         );
         Self {
             points,
@@ -239,9 +249,11 @@ pub struct Picture {
     pub size: [f32; 2],
     /// Heights with the first and last colour, in millimetres.
     pub heights: [f32; 2],
-    /// Pixels covered by a dot at a distance of 1 mm.
+    /// Diameters in millimetres.
     pub dot_size: f32,
     pub marker_size: f32,
+    /// Pixels covered by 1 mm at a distance of 1 mm.
+    pub magnification: f32,
 }
 
 /// The markers of the picture being drawn.
@@ -263,10 +275,10 @@ impl CallbackTrait for Picture {
             matrix: self.matrix.into(),
             size: self.size,
             heights: self.heights,
-            dot_size: self.dot_size,
+            dot_size: self.dot_size * self.magnification,
             min_dot_size: MIN_DOT_PIXELS,
             marker_size: self.marker_size,
-            min_marker_size: MIN_MARKER_PIXELS,
+            marker_growth: MIN_MARKER_PIXELS / (self.marker_size * self.magnification),
         };
         queue.write_buffer(&renderer.view, 0, bytemuck::bytes_of(&view));
         if !self.markers.is_empty() {

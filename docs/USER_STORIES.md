@@ -362,7 +362,7 @@ As a user, I want points to appear as I scan, and to rotate, pan and zoom.
 - [x] The graphics card has room to spare: 200,000 points could be drawn about 2,500 times a second and 5 million over 300 times (RTX 2070 SUPER, 2026-12-21). The screen's own rate is the limit, which was 30 Hz on the 4K screen.
 - [x] Points appear while a recording plays at its original speed. `m4-object-01` (50 s, 4,391 frames): no frame skipped, points ready for drawing typically 17 ms after their frame (95% within 29 ms), about one of eight processor cores busy, and the final cloud is byte for byte the one from `scanner scan` (2026-12-21).
 - [x] Points appear while the scanner itself is running (2026-12-21).
-- [x] Markers are drawn too: red when the scanner sees them now, gray otherwise, with both counts and a "Show markers" switch. Tried with `m4-object-01`, including the switch, Pause and Stop (2026-12-23).
+- [x] Markers are drawn too, as flat discs on the plate: green when the scanner sees them now, gray otherwise, with both counts and a "Show markers" switch. Tried with `m4-object-01`, including the switch, Pause and Stop (2026-12-23).
 - [ ] Markers are tried with the scanner itself.
 - [ ] Display stays smooth and never slows capture. (Reading has its own thread: frames that don't fit in the queue are skipped, counted and shown. None were skipped in 16 s with the scanner; a long scan is still to be tried.)
 
