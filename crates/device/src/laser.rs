@@ -26,13 +26,78 @@ pub enum CommandError {
     Link(#[from] ReadError),
 }
 
+/// What is being scanned. Each kind has the settings that Revo Scan uses for
+/// it on a MetroY Ultra (its logs of November and December 2026).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Surface {
+    #[default]
+    Normal,
+    /// Dark or black: sends little light back.
+    Dark,
+    /// Shiny metal: sends most light away from the cameras.
+    Shiny,
+}
+
+/// Camera settings that belong together.
+struct CameraLevels {
+    /// 16 means 1x.
+    gain: u32,
+    exposure: u32,
+    level_b07: u32,
+}
+
+impl Surface {
+    pub const ALL: [Self; 3] = [Self::Normal, Self::Dark, Self::Shiny];
+
+    /// The laser brightness Revo Scan starts with.
+    pub fn brightness(self) -> u32 {
+        match self {
+            Self::Normal => 44,
+            Self::Dark => 193,
+            Self::Shiny => 90,
+        }
+    }
+
+    fn camera_levels(self) -> CameraLevels {
+        let (gain, exposure, level_b07) = match self {
+            Self::Normal => (0x10, 200, 42),
+            Self::Dark => (0x20, 1_000, 4),
+            Self::Shiny => (0x10, 800, 10),
+        };
+        CameraLevels {
+            gain,
+            exposure,
+            level_b07,
+        }
+    }
+}
+
+/// How to start laser mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaserSetup {
+    pub pattern: LaserPattern,
+    pub surface: Surface,
+    /// From 1 to 255.
+    pub brightness: u32,
+}
+
+impl LaserSetup {
+    pub fn new(pattern: LaserPattern, surface: Surface) -> Self {
+        Self {
+            pattern,
+            surface,
+            brightness: surface.brightness(),
+        }
+    }
+}
+
 /// Laser mode with one pattern. Dropping it turns the laser off.
 pub struct LaserMode(Guard<Scanner>);
 
 impl LaserMode {
     /// Turns the laser on. Start the stereo video first, as Revo Scan does.
-    pub fn start(scanner: Scanner, pattern: LaserPattern) -> Result<Self, CommandError> {
-        Guard::start(scanner, pattern, PAUSE).map(Self)
+    pub fn start(scanner: Scanner, setup: LaserSetup) -> Result<Self, CommandError> {
+        Guard::start(scanner, setup, PAUSE).map(Self)
     }
 
     /// From 1 to 255. Changes the running laser.
@@ -53,7 +118,7 @@ struct Guard<L: Link> {
 }
 
 impl<L: Link> Guard<L> {
-    fn start(link: L, pattern: LaserPattern, pause: Duration) -> Result<Self, CommandError> {
+    fn start(link: L, setup: LaserSetup, pause: Duration) -> Result<Self, CommandError> {
         // The guard exists before the first command, so a failure halfway
         // still turns the laser off.
         let mut guard = Self {
@@ -61,7 +126,7 @@ impl<L: Link> Guard<L> {
             pause,
             sent: Vec::new(),
         };
-        for setting in on_sequence(pattern) {
+        for setting in on_sequence(setup) {
             guard.apply(setting)?;
         }
         Ok(guard)
@@ -89,27 +154,28 @@ impl<L: Link> Drop for Guard<L> {
     }
 }
 
-fn on_sequence(pattern: LaserPattern) -> [Setting; 14] {
+fn on_sequence(setup: LaserSetup) -> [Setting; 14] {
+    let levels = setup.surface.camera_levels();
     [
         Setting::DepthRange {
             near: 200,
             far: 600,
         },
-        Setting::Pattern(pattern),
+        Setting::Pattern(setup.pattern),
         Setting::SwitchB01(false),
         Setting::Projector(false),
         Setting::ReturnScan(false),
-        Setting::Gain(0x10),
-        Setting::LevelB07(42),
+        Setting::Gain(levels.gain),
+        Setting::LevelB07(levels.level_b07),
         Setting::SwitchB01(true),
         Setting::LaserPower(true),
         Setting::Timing {
             frame_time: 7_000,
-            exposure: 200,
+            exposure: levels.exposure,
         },
-        Setting::LaserBrightness(255),
-        Setting::LevelB08(218),
-        Setting::LevelB07(42),
+        Setting::Level48D(255),
+        Setting::LaserBrightness(setup.brightness),
+        Setting::LevelB07(levels.level_b07),
         Setting::LaserPower(true),
     ]
 }
@@ -154,13 +220,17 @@ mod tests {
         }
     }
 
+    fn setup(pattern: LaserPattern) -> LaserSetup {
+        LaserSetup::new(pattern, Surface::Normal)
+    }
+
     fn run(pattern: LaserPattern, fail_at: Option<usize>) -> (bool, String) {
         let commands = Rc::new(RefCell::new(Vec::new()));
         let link = FakeLink {
             commands: commands.clone(),
             fail_at,
         };
-        let started = Guard::start(link, pattern, Duration::ZERO).is_ok();
+        let started = Guard::start(link, setup(pattern), Duration::ZERO).is_ok();
         let text = commands.borrow().join("|");
         (started, text)
     }
@@ -180,6 +250,33 @@ mod tests {
     }
 
     #[test]
+    fn every_surface_has_the_logged_settings() {
+        for (surface, expected) in [
+            (
+                Surface::Normal,
+                "0x903 16|0xb07 42|0x910 7000|0x911 200|0xb08 218|0xb07 42",
+            ),
+            (
+                Surface::Dark,
+                "0x903 32|0xb07 4|0x910 7000|0x911 1000|0xb08 802|0xb07 4",
+            ),
+            (
+                Surface::Shiny,
+                "0x903 16|0xb07 10|0x910 7000|0x911 800|0xb08 398|0xb07 10",
+            ),
+        ] {
+            let setup = LaserSetup::new(LaserPattern::Single, surface);
+            let writes = on_sequence(setup)
+                .into_iter()
+                .flat_map(|s| s.writes().unwrap());
+            let light = [0x903, 0x910, 0x911, 0xB07, 0xB08];
+            let writes = writes.filter(|w| light.contains(&w.register()));
+            let text: Vec<_> = writes.map(|w| w.to_string()).collect();
+            assert_eq!(text.join("|"), expected);
+        }
+    }
+
+    #[test]
     fn brightness_changes_within_limits_only() {
         let commands = Rc::new(RefCell::new(Vec::new()));
         let link = FakeLink {
@@ -187,12 +284,12 @@ mod tests {
             fail_at: None,
         };
         // `LaserMode` only opens real scanners, so this tests what it calls.
-        let mut guard = Guard::start(link, LaserPattern::Single, Duration::ZERO).unwrap();
+        let mut guard = Guard::start(link, setup(LaserPattern::Single), Duration::ZERO).unwrap();
         commands.borrow_mut().clear();
         guard.apply(Setting::LaserBrightness(25)).unwrap();
         assert!(guard.apply(Setting::LaserBrightness(0)).is_err());
         assert!(guard.apply(Setting::LaserBrightness(256)).is_err());
-        assert_eq!(commands.borrow().join("|"), "0x48d 25");
+        assert_eq!(commands.borrow().join("|"), "0xb08 143");
     }
 
     #[test]

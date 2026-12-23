@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 
 use anyhow::{Context, Result};
+use device::{LaserPattern, LaserSetup, Surface};
 use eframe::egui;
 use fusion::CloudPoint;
 
@@ -13,10 +14,10 @@ use crate::buttons::{Button, Dial};
 use crate::library::{Kind, free_name};
 use crate::loading::{Job, Message, Source};
 
-/// Laser brightness in the window goes from 1 to this.
-pub const BRIGHTEST: u32 = 10;
-/// The scanner's own highest value.
-const FULL_POWER: u32 = 255;
+/// Laser brightness goes from 1 to this, as in Revo Scan.
+pub const BRIGHTEST: u32 = 255;
+/// How much one press of + or - changes it.
+const BRIGHTNESS_STEP: i32 = 15;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -63,6 +64,7 @@ pub struct Controller {
     asked: Option<Question>,
     is_laser_accepted: bool,
     dial: Dial,
+    surface: Surface,
     brightness: u32,
     notice: Option<String>,
 }
@@ -78,7 +80,8 @@ impl Controller {
             asked: None,
             is_laser_accepted: false,
             dial: Dial::Zoom,
-            brightness: BRIGHTEST,
+            surface: Surface::Normal,
+            brightness: Surface::Normal.brightness(),
             notice: None,
         }
     }
@@ -101,6 +104,10 @@ impl Controller {
 
     pub fn brightness(&self) -> u32 {
         self.brightness
+    }
+
+    pub fn surface(&self) -> Surface {
+        self.surface
     }
 
     /// A problem, a question or a confirmation for the user.
@@ -164,8 +171,12 @@ impl Controller {
         }
         // The old job must be gone before the camera opens again.
         self.job = None;
-        let power = self.power();
-        self.job = Some(Job::scan(source, power, self.context.clone()));
+        let laser = LaserSetup {
+            pattern: LaserPattern::Single,
+            surface: self.surface,
+            brightness: self.brightness,
+        };
+        self.job = Some(Job::scan(source, laser, self.context.clone()));
         self.phase = Phase::Scanning;
         true
     }
@@ -196,7 +207,15 @@ impl Controller {
     pub fn set_brightness(&mut self, level: u32) {
         self.brightness = level.clamp(1, BRIGHTEST);
         if let Some(control) = self.control() {
-            control.set_brightness(self.power());
+            control.set_brightness(self.brightness);
+        }
+    }
+
+    /// Only between scans, because the camera has to start with it.
+    pub fn set_surface(&mut self, surface: Surface) {
+        if self.phase == Phase::Ready {
+            self.surface = surface;
+            self.set_brightness(surface.brightness());
         }
     }
 
@@ -226,7 +245,10 @@ impl Controller {
         match self.dial {
             Dial::Zoom => Reaction::Zoom(step),
             Dial::Brightness => {
-                self.set_brightness(self.brightness.saturating_add_signed(step));
+                self.set_brightness(
+                    self.brightness
+                        .saturating_add_signed(step * BRIGHTNESS_STEP),
+                );
                 Reaction::None
             }
         }
@@ -294,10 +316,6 @@ impl Controller {
 
     fn control(&self) -> Option<&scanning::Control> {
         self.job.as_ref()?.control()
-    }
-
-    fn power(&self) -> u32 {
-        self.brightness * FULL_POWER / BRIGHTEST
     }
 
     fn may_discard(&mut self) -> bool {
@@ -455,13 +473,31 @@ mod tests {
         assert_eq!(controller.press(Button::Minus), Reaction::Zoom(-1));
         controller.press(Button::Mode);
         assert_eq!(controller.press(Button::Plus), Reaction::None);
-        assert_eq!((controller.brightness(), controller.power()), (10, 255));
+        assert_eq!(controller.brightness(), 44 + 15);
         for _ in 0..20 {
             controller.press(Button::Minus);
         }
-        assert_eq!((controller.brightness(), controller.power()), (1, 25));
+        assert_eq!(controller.brightness(), 1);
+        for _ in 0..20 {
+            controller.press(Button::Plus);
+        }
+        assert_eq!(controller.brightness(), 255);
         controller.press(Button::Mode);
         assert_eq!(controller.press(Button::Plus), Reaction::Zoom(1));
+    }
+
+    #[test]
+    fn the_object_type_sets_the_brightness_between_scans_only() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut controller = controller(Source::Recording(recording(folder.path())));
+        controller.set_surface(Surface::Dark);
+        assert_eq!(controller.brightness(), 193);
+        assert!(controller.start());
+        controller.set_surface(Surface::Shiny);
+        assert_eq!(controller.surface(), Surface::Dark);
+        assert_eq!(controller.brightness(), 193);
+        controller.stop();
+        finish(&mut controller);
     }
 
     #[test]

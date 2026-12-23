@@ -9,8 +9,8 @@ use crate::temperature::Reading;
 use anyhow::{Result, bail};
 use clap::{Args, ValueEnum};
 use device::{
-    LaserPattern, RawFrame, ReadableFile, STEREO_HEIGHT, STEREO_WIDTH, Scanner, StereoFrame,
-    VideoCamera, video_formats,
+    LaserPattern, LaserSetup, RawFrame, ReadableFile, STEREO_HEIGHT, STEREO_WIDTH, Scanner,
+    StereoFrame, Surface, VideoCamera, video_formats,
 };
 use image::{ExtendedColorType, save_buffer};
 use recording::{FrameSource, Pace, SessionReader, SessionWriter};
@@ -26,6 +26,9 @@ pub struct CameraArgs {
     /// Set up laser mode with this pattern. This changes scanner settings
     #[arg(long)]
     pattern: Option<Pattern>,
+    /// What is being scanned. Dark and shiny use a brighter laser
+    #[arg(long, requires = "pattern", default_value = "normal")]
+    object: Object,
 }
 
 impl CameraArgs {
@@ -45,6 +48,23 @@ enum Pattern {
     Cross,
     Single,
     Parallel,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Object {
+    Normal,
+    Dark,
+    Shiny,
+}
+
+impl From<Object> for Surface {
+    fn from(object: Object) -> Self {
+        match object {
+            Object::Normal => Self::Normal,
+            Object::Dark => Self::Dark,
+            Object::Shiny => Self::Shiny,
+        }
+    }
 }
 
 impl From<Pattern> for LaserPattern {
@@ -71,7 +91,8 @@ impl Live {
         let flag = interrupted.clone();
         ctrlc::set_handler(move || flag.store(true, Ordering::Relaxed))?;
 
-        let camera = LaserCamera::start(args.pattern.map(Into::into))?;
+        let setup = |pattern: Pattern| LaserSetup::new(pattern.into(), args.object.into());
+        let camera = LaserCamera::start(args.pattern.map(setup))?;
         Ok(Self {
             camera,
             interrupted,

@@ -39,7 +39,7 @@ impl Allowed {
 }
 
 const RETURN_SCAN: u16 = 0x488;
-const LASER_BRIGHTNESS: u16 = 0x48D;
+const LEVEL_48D: u16 = 0x48D;
 const DEPTH_RANGE: u16 = 0x707;
 const GAIN: u16 = 0x903;
 const FRAME_TIME: u16 = 0x910;
@@ -48,7 +48,7 @@ const SWITCH_B01: u16 = 0xB01;
 const LASER_POWER: u16 = 0xB04;
 const PROJECTOR: u16 = 0xB05;
 const LEVEL_B07: u16 = 0xB07;
-const LEVEL_B08: u16 = 0xB08;
+const LASER_BRIGHTNESS: u16 = 0xB08;
 const PATTERN: u16 = 0x3001;
 
 const ON_OFF: Allowed = Allowed::OneOf(&[0, 1]);
@@ -62,7 +62,7 @@ const MILLIMETRES: Allowed = Allowed::Range(200, 600);
 /// exposure can never exceed its frame.
 const APPROVED: &[(u16, &[Allowed])] = &[
     (RETURN_SCAN, &[ON_OFF]),
-    (LASER_BRIGHTNESS, &[Allowed::Range(1, 255)]),
+    (LEVEL_48D, &[Allowed::Range(1, 255)]),
     (DEPTH_RANGE, &[MILLIMETRES, MILLIMETRES]),
     (GAIN, &[GAIN_CODES]),
     (FRAME_TIME, &[Allowed::Range(7_000, 60_000)]),
@@ -71,7 +71,7 @@ const APPROVED: &[(u16, &[Allowed])] = &[
     (LASER_POWER, &[ON_OFF]),
     (PROJECTOR, &[ON_OFF]),
     (LEVEL_B07, &[Allowed::Range(0, 255)]),
-    (LEVEL_B08, &[Allowed::Range(49, 1_045)]),
+    (LASER_BRIGHTNESS, &[Allowed::Range(49, 1_045)]),
     (PATTERN, &[Allowed::OneOf(&[7, 9, 11])]),
 ];
 
@@ -141,7 +141,11 @@ pub enum Setting {
     },
     Pattern(LaserPattern),
     LaserPower(bool),
+    /// The laser brightness as Revo Scan shows it, from 1 to 255.
     LaserBrightness(u32),
+    /// Part of the start-up sequence; meaning not confirmed. Revo Scan sends
+    /// 255 or 200, whatever brightness the user chose.
+    Level48D(u32),
     /// Sensor gain code, where 16 means 1x.
     Gain(u32),
     /// Always sent together: changing only the frame time stalls the video.
@@ -153,10 +157,9 @@ pub enum Setting {
     ReturnScan(bool),
     /// Part of the start-up sequence; meaning not confirmed.
     SwitchB01(bool),
-    /// Part of the start-up sequence; probably a brightness level.
+    /// Probably the light for the markers: Revo Scan lowers it when it raises
+    /// exposure or gain.
     LevelB07(u32),
-    /// Part of the start-up sequence; meaning not confirmed.
-    LevelB08(u32),
 }
 
 impl Setting {
@@ -175,7 +178,14 @@ impl Setting {
             Self::Pattern(LaserPattern::Single) => one(PATTERN, 9),
             Self::Pattern(LaserPattern::Parallel) => one(PATTERN, 11),
             Self::LaserPower(on) => one(LASER_POWER, on.into()),
-            Self::LaserBrightness(level) => one(LASER_BRIGHTNESS, level),
+            Self::LaserBrightness(level) => {
+                let code = brightness_code(level).ok_or(SettingError::Value {
+                    register: LASER_BRIGHTNESS,
+                    value: level,
+                })?;
+                one(LASER_BRIGHTNESS, code)
+            }
+            Self::Level48D(level) => one(LEVEL_48D, level),
             Self::Gain(code) => one(GAIN, code),
             Self::Timing {
                 frame_time,
@@ -188,9 +198,15 @@ impl Setting {
             Self::ReturnScan(on) => one(RETURN_SCAN, on.into()),
             Self::SwitchB01(on) => one(SWITCH_B01, on.into()),
             Self::LevelB07(level) => one(LEVEL_B07, level),
-            Self::LevelB08(level) => one(LEVEL_B08, level),
         }
     }
+}
+
+/// Turns 1 to 255 into 49 to 1045 in even steps. This gives every pair of
+/// brightness and command in Revo Scan's logs.
+fn brightness_code(level: u32) -> Option<u32> {
+    let steps = (1..=255).contains(&level).then(|| level - 1)?;
+    Some(49 + (steps * 996 + 127) / 254)
 }
 
 #[cfg(test)]
@@ -242,9 +258,9 @@ mod tests {
             timing(7_000, 199),
             timing(7_000, 6_001),
             Setting::LevelB07(256),
-            Setting::LevelB08(48),
-            Setting::LevelB08(1_046),
-            Setting::LevelB08(u32::MAX),
+            Setting::LaserBrightness(u32::MAX),
+            Setting::Level48D(0),
+            Setting::Level48D(256),
         ];
         for setting in bad {
             let result = setting.writes();
@@ -270,6 +286,27 @@ mod tests {
     }
 
     #[test]
+    fn brightness_gives_the_logged_commands() {
+        let logged = [
+            (4, 61),
+            (27, 151),
+            (28, 155),
+            (44, 218),
+            (46, 225),
+            (80, 359),
+            (90, 398),
+            (179, 747),
+            (193, 802),
+            (204, 845),
+            (255, 1_045),
+        ];
+        for (level, code) in logged {
+            let expected = format!("0xb08 {code}");
+            assert_eq!(text(&[Setting::LaserBrightness(level)]), [expected]);
+        }
+    }
+
+    #[test]
     fn frame_time_always_comes_with_exposure() {
         assert_eq!(text(&[timing(7_000, 200)]), ["0x910 7000", "0x911 200"]);
     }
@@ -287,8 +324,8 @@ mod tests {
             Setting::SwitchB01(true),
             Setting::LaserPower(true),
             timing(7_000, 200),
-            Setting::LaserBrightness(255),
-            Setting::LevelB08(218),
+            Setting::Level48D(255),
+            Setting::LaserBrightness(44),
             Setting::LevelB07(42),
             Setting::LaserPower(true),
         ];

@@ -14,7 +14,7 @@ mod stereo_frame;
 mod temperature;
 mod video;
 
-pub use laser::{CommandError, LaserMode};
+pub use laser::{CommandError, LaserMode, LaserSetup, Surface};
 pub use reader::ReadError;
 pub use scanner::{ConnectError, Scanner, ScannerInfo, find_scanners};
 pub use settings::{LaserPattern, RegisterWrite, Setting, SettingError};

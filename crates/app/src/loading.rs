@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, JoinHandle};
 
 use anyhow::Result;
-use device::{ReadableFile, Scanner};
+use device::{LaserSetup, ReadableFile, Scanner};
 use eframe::egui;
 use fusion::{CloudPoint, Extent};
 use nalgebra::Point3;
@@ -79,13 +79,13 @@ impl Job {
     }
 
     /// **Turns the laser on** when the source is the scanner.
-    pub fn scan(source: Source, brightness: u32, context: egui::Context) -> Self {
-        let control = Arc::new(Control::new(brightness));
+    pub fn scan(source: Source, laser: LaserSetup, context: egui::Context) -> Self {
+        let control = Arc::new(Control::new(laser.brightness));
         let (messages, thread) = run(context, {
             let control = control.clone();
             move |report| {
                 let settings = ScanSettings::default();
-                match scan(&source, settings, &control, report) {
+                match scan(&source, laser, settings, &control, report) {
                     Ok(scanned) => complete(scanned.points, scanned.markers, scanned.problem),
                     Err(error) => Message::Failed(format!("The scan failed: {error:#}")),
                 }
@@ -148,6 +148,7 @@ struct Scanned {
 
 fn scan(
     source: &Source,
+    laser: LaserSetup,
     settings: ScanSettings,
     control: &Control,
     report: Report,
@@ -164,7 +165,7 @@ fn scan(
             // The laser commands need this connection again, so it closes here.
             let file = Scanner::connect()?.read_file(calibration)?;
             let recordings = find_folder(Kind::Recording);
-            let start = || Ok(LiveScanner::start()?);
+            let start = || Ok(LiveScanner::start(laser)?);
             calculate(
                 start,
                 &file,

@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use device::{
-    LaserMode, LaserPattern, RawFrame, Scanner, StereoFrame, VideoCamera, VideoError, VideoStream,
+    LaserMode, LaserSetup, RawFrame, Scanner, StereoFrame, VideoCamera, VideoError, VideoStream,
     video_formats,
 };
 use recording::{FrameSource, RecordingError, SessionReader};
@@ -12,8 +12,6 @@ use crate::ScanError;
 
 /// Windows needs a moment before the first frame.
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
-/// What laser mode starts with.
-const FULL_BRIGHTNESS: u32 = 255;
 
 /// A source that can be paused.
 pub trait LiveSource: FrameSource + Send {
@@ -46,9 +44,9 @@ pub struct LaserCamera {
 }
 
 impl LaserCamera {
-    /// **Turns the laser on**, even without a pattern. A pattern also changes
+    /// **Turns the laser on**, even without a setup. A setup also changes
     /// the scanner's settings.
-    pub fn start(pattern: Option<LaserPattern>) -> Result<Self, ScanError> {
+    pub fn start(setup: Option<LaserSetup>) -> Result<Self, ScanError> {
         let format = video_formats(VideoCamera::Stereo)?
             .into_iter()
             .find(StereoFrame::is_format)
@@ -58,8 +56,8 @@ impl LaserCamera {
             stream: VideoStream::start(VideoCamera::Stereo, &format)?,
         };
         camera.stream.next_frame(FIRST_FRAME_TIMEOUT)?;
-        if let Some(pattern) = pattern {
-            camera.laser = Some(LaserMode::start(Scanner::connect()?, pattern)?);
+        if let Some(setup) = setup {
+            camera.laser = Some(LaserMode::start(Scanner::connect()?, setup)?);
             // Frames that arrived during set-up have mixed settings.
             while camera.stream.next_frame(Duration::ZERO).is_ok() {}
         }
@@ -77,20 +75,20 @@ impl LaserCamera {
     }
 }
 
-/// The scanner in single-line mode. A pause closes the camera, because only
+/// The scanner during a scan. A pause closes the camera, because only
 /// that is known to turn the laser off. Markers let the scan continue later,
 /// from wherever the scanner is then.
 pub struct LiveScanner {
     camera: Option<LaserCamera>,
-    brightness: u32,
+    setup: LaserSetup,
 }
 
 impl LiveScanner {
     /// **Turns the laser on.**
-    pub fn start() -> Result<Self, ScanError> {
+    pub fn start(setup: LaserSetup) -> Result<Self, ScanError> {
         let mut scanner = Self {
             camera: None,
-            brightness: FULL_BRIGHTNESS,
+            setup,
         };
         scanner.resume()?;
         Ok(scanner)
@@ -110,20 +108,19 @@ impl LiveSource for LiveScanner {
     }
 
     fn resume(&mut self) -> Result<(), ScanError> {
-        self.camera = Some(LaserCamera::start(Some(LaserPattern::Single))?);
-        let wanted = std::mem::replace(&mut self.brightness, FULL_BRIGHTNESS);
-        self.set_brightness(wanted)
+        self.camera = Some(LaserCamera::start(Some(self.setup))?);
+        Ok(())
     }
 
     fn set_brightness(&mut self, level: u32) -> Result<(), ScanError> {
-        if level == self.brightness {
+        if level == self.setup.brightness {
             return Ok(());
         }
         let laser = self.camera.as_mut().and_then(|c| c.laser.as_mut());
         if let Some(laser) = laser {
             laser.set_brightness(level)?;
         }
-        self.brightness = level;
+        self.setup.brightness = level;
         Ok(())
     }
 }

@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
+use device::Surface;
 use eframe::egui::{self, Color32, PointerButton, RichText, Sense, Ui};
 use eframe::egui_wgpu::{self, RenderState, depth_format_from_bits};
 use fusion::{CloudPoint, Extent};
@@ -381,6 +382,7 @@ impl Viewer {
                 self.save();
             }
             ui.separator();
+            ui.add_enabled_ui(phase == Phase::Ready, |ui| self.surface_choice(ui));
             let mut brightness = self.controller.brightness();
             ui.label("Laser brightness");
             if ui
@@ -401,6 +403,22 @@ impl Viewer {
             ui.label(RichText::new(notice).color(WARNING).size(15.0));
         }
         ui.add_space(6.0);
+    }
+
+    fn surface_choice(&mut self, ui: &mut Ui) {
+        let current = self.controller.surface();
+        let mut chosen = current;
+        ui.label("Object");
+        egui::ComboBox::from_id_salt("surface")
+            .selected_text(surface_name(current))
+            .show_ui(ui, |ui| {
+                for surface in Surface::ALL {
+                    ui.selectable_value(&mut chosen, surface, surface_name(surface));
+                }
+            });
+        if chosen != current {
+            self.controller.set_surface(chosen);
+        }
     }
 
     fn show_all(&mut self) {
@@ -536,6 +554,14 @@ fn file_list(
             }
         });
     chosen
+}
+
+fn surface_name(surface: Surface) -> &'static str {
+    match surface {
+        Surface::Normal => "Normal",
+        Surface::Dark => "Dark / black",
+        Surface::Shiny => "Shiny metal",
+    }
 }
 
 fn state_text(phase: Phase) -> &'static str {

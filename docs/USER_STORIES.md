@@ -132,10 +132,21 @@ As a user, I want the app to survive an unplugged cable or scanner reset, so tha
 - [ ] The app detects a lost scanner or stalled video and reports it.
 - [ ] After reconnection it replays the full start-up sequence.
 
-### D-07 ⬜ P2: Adjust exposure, gain and laser brightness
-As a user, I want to adjust brightness, so that I can scan dark and shiny objects.
-- [ ] Controls for exposure, gain and laser brightness, with safe limits. (Laser brightness is built, from 10% to 100%, but not tried on the scanner.)
-- [ ] Changes apply without restarting the stream.
+### D-07 🔨 P1: Choose the object type
+As a user, I want to say whether an object is normal, dark or shiny, so that dark areas don't stay empty.
+- [x] We know what Revo Scan changes for each type. Its own log and the commands it sent at the same moment (November and December 2026) agree every time:
+
+  | Object type | Exposure `0x911` | Gain `0x903` | Laser brightness | `0xb07` |
+  |---|---|---|---|---|
+  | Normal | 200 | 1x | 44 | 42 |
+  | Dark/Black | 1000 | 2x | 193 | 4 |
+  | Metallic Shiny Object | 800 | 1x | 90 | 10 |
+
+- [x] Laser brightness goes out as `0xb08`: 1 to 255 becomes 49 to 1045 in even steps. The slider used `0x48d` before, which Revo Scan keeps at 255 or 200 whatever the brightness.
+- [x] We know why dark areas were empty: until now every scan used the Normal settings. In `m4-object-01`, about 4 in 10 image rows show a line only 10 to 40 grey levels above the background, and the line finder needs 40.
+- [x] The window has a choice of object type and `scanner record` has `--object`. Tested without the scanner.
+- [ ] Dark parts of the aluminium profile appear with "Dark / black" or "Shiny metal", and markers are still found.
+- [ ] The brightness slider visibly changes the laser.
 
 ### D-08 🔨 P2: Know the scanner's temperature
 As a user, I want to know when the scanner is much colder or warmer than at calibration, so that I can trust precise measurements.
@@ -364,7 +375,7 @@ As a user, I want points to appear as I scan, and to rotate, pan and zoom.
 - [x] Points appear while the scanner itself is running (2026-12-21).
 - [x] Markers are drawn too, as flat discs on the plate: green when the scanner sees them now, gray otherwise, with both counts and a "Show markers" switch. Tried with `m4-object-01`, including the switch, Pause and Stop (2026-12-23).
 - [x] Markers are tried with the scanner itself: 5 to 18 in view while tracking, 24 found in total (2026-12-23).
-- [ ] We know why the scanner saw no marker for about 12 s in that test. Tracking came back by itself, and what was scanned afterwards lines up.
+- [x] Tracking comes back by itself. In that test the user moved the scanner and no marker was in view for about 12 s; what was scanned afterwards lines up.
 - [ ] Display stays smooth and never slows capture. (Reading has its own thread: frames that don't fit in the queue are skipped, counted and shown. None were skipped in 48 s with the scanner; a long scan is still to be tried.)
 
 ### U-04 ⬜ P1: Distance guide
