@@ -103,7 +103,7 @@ pub fn draw(painter: &Painter, view: Rect, progress: &Progress, range: &Distance
 /// One line that says whether the object is being scanned well.
 fn verdict(progress: &Progress) -> (String, Color32) {
     let Some(distance) = progress.distance else {
-        let text = if progress.is_lost {
+        let text = if progress.is_lost() {
             "Not scanning: the position is unknown"
         } else {
             "Point the laser at the object"
@@ -172,7 +172,7 @@ mod tests {
         let progress = Progress {
             distance,
             left_out,
-            is_lost,
+            unplaced: if is_lost { usize::MAX } else { 0 },
             ..Default::default()
         };
         verdict(&progress).0

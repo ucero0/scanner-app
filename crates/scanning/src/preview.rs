@@ -247,6 +247,45 @@ mod tests {
     }
 
     #[test]
+    fn nothing_is_added_while_tracking_is_lost() {
+        let settings = ScanSettings::default();
+        let views = views();
+        let too_few = |view: &View| View {
+            markers: view.markers[..3].to_vec(),
+            ..view.clone()
+        };
+        // Another plate, where the same markers lie in other places.
+        let unknown = |view: &View| View {
+            markers: (view.markers.iter().zip(1..))
+                .map(|(m, i)| m + Vector3::x() * f64::from(i * i % 23) * 3.0)
+                .collect(),
+            ..view.clone()
+        };
+        let lost = views[60..80].iter().map(too_few);
+        let lost = lost.chain(views[80..100].iter().map(unknown));
+        // Then back to a known area, far from where it was lost.
+        let all = views[..60].iter().cloned().chain(lost);
+        let all = all.chain(views[10..30].iter().cloned());
+
+        let (mut scan, mut preview) = (Scan::default(), Preview::default());
+        for (frame, view) in (0..).zip(all) {
+            let laser = view.laser.clone();
+            let pose = scan.add(view);
+            assert_eq!(pose.is_none(), (60..100).contains(&frame), "frame {frame}");
+            if let Some(pose) = pose {
+                preview.add(&laser, frame, &pose.motion, scan.markers(), &settings);
+            }
+        }
+        let finished = scan.finish(&rectifier()).unwrap();
+        assert_eq!(finished.tracked, 80);
+        let object = finished.object(&settings);
+        assert_eq!((object.len(), preview.shown().len()), (80 * 20, 80 * 20));
+        assert!(object.iter().all(|p| !(60..100).contains(&p.frame)));
+        // What came after the loss lies where it belongs.
+        assert!(object.iter().all(|p| (p.position.z - 20.0).abs() < 0.01));
+    }
+
+    #[test]
     fn with_many_lines_the_same_place_is_kept_once() {
         let calibration = calibration::LaserLines {
             cross: [Vec::new(), Vec::new()],

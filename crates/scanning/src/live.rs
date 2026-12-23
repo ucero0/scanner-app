@@ -30,6 +30,9 @@ const FRAME_TIMEOUT: Duration = Duration::from_secs(2);
 const PAUSE_CHECK: Duration = Duration::from_millis(50);
 /// Time between camera images. More would cost time and look no better.
 const IMAGE_INTERVAL: Duration = Duration::from_millis(66);
+/// Single frames without a position are normal and don't matter. This many in a
+/// row, a quarter of a second, mean that tracking is lost.
+const LOST_FRAMES: usize = 22;
 /// Enough points to know how large the cloud is.
 const EXTENT_SAMPLE: usize = 20_000;
 
@@ -44,8 +47,8 @@ pub struct Progress {
     pub lost: usize,
     /// `None` during the first moments.
     pub rate: Option<FrameRate>,
-    /// Whether the newest frame could not be placed.
-    pub is_lost: bool,
+    /// How many of the newest frames in a row could not be placed.
+    pub unplaced: usize,
     /// Markers that both cameras see in the newest frame. This can include
     /// ones that aren't in the map yet.
     pub markers_in_view: usize,
@@ -53,6 +56,13 @@ pub struct Progress {
     pub distance: Option<Distance>,
     /// Share of the object's points now that the distance filter leaves out.
     pub left_out: f64,
+}
+
+impl Progress {
+    /// Whether the user should be warned that nothing is added (story U-05).
+    pub fn is_lost(&self) -> bool {
+        self.unplaced >= LOST_FRAMES
+    }
 }
 
 /// News for the 3D view.
@@ -270,7 +280,10 @@ fn calculate(
         for (view, sight) in views {
             progress.markers_in_view = view.markers.len();
             newest_pose = scan.add(view);
-            progress.is_lost = newest_pose.is_none();
+            progress.unplaced = match newest_pose {
+                Some(_) => 0,
+                None => progress.unplaced + 1,
+            };
             if let (Some(pose), Some(view)) = (&newest_pose, scan.views().last()) {
                 progress.tracked += 1;
                 let frame = progress.frames as u32;
@@ -463,12 +476,25 @@ mod tests {
         });
         assert!(matches!(result, Err(ScanError::NoMarkers)));
         assert_eq!(last.frames + last.dropped, 150);
-        assert!(last.is_lost && last.tracked == 0);
+        assert_eq!((last.unplaced, last.tracked), (last.frames, 0));
         let most = start.elapsed().as_millis() / IMAGE_INTERVAL.as_millis() + 1;
         assert!(
             images <= most,
             "{images} images, but at most {most} are due"
         );
+    }
+
+    #[test]
+    fn a_few_frames_without_a_position_are_not_a_loss() {
+        let is_lost = |unplaced| {
+            let progress = Progress {
+                unplaced,
+                ..Default::default()
+            };
+            progress.is_lost()
+        };
+        assert!(!is_lost(0) && !is_lost(LOST_FRAMES - 1));
+        assert!(is_lost(LOST_FRAMES));
     }
 
     #[test]

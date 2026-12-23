@@ -1,6 +1,6 @@
 //! Finds how the scanner moved by recognising the pattern of markers (story
-//! T-03). Only distances between markers are used, so no earlier position is
-//! needed.
+//! T-03). Only distances between markers are used, so the scanner is also found
+//! again after it was lost (story T-05).
 
 use nalgebra::{Isometry3, Matrix3, Point3, Rotation3, Translation3, UnitQuaternion, Vector3};
 
@@ -8,6 +8,13 @@ use nalgebra::{Isometry3, Matrix3, Point3, Rotation3, Translation3, UnitQuaterni
 const TOLERANCE: f64 = 0.5;
 /// Three markers can fit a wrong place by chance; a fourth confirms it.
 pub const MIN_MARKERS: usize = 4;
+/// Away from the last known place, four can fit by chance too. With 40 markers
+/// in the map, up to 3 in 1,000 views of unknown markers did.
+pub const MIN_MARKERS_WHEN_LOST: usize = 5;
+/// How far markers can seem to move between two known places, in millimetres,
+/// before the scanner counts as lost. Hand movements stay far below this in the
+/// 11 ms between frames.
+const NEAR: f64 = 10.0;
 /// Triangles smaller than this, in millimetres, give an unsteady position.
 const MIN_HEIGHT: f64 = 8.0;
 /// How many triangles of seen markers to try.
@@ -25,9 +32,10 @@ pub struct Pose {
     pub error: f64,
 }
 
-/// Recognises markers in the map. `None` when there are too few, or when they
-/// fit in more than one place, as markers in even rows do.
-pub fn find_pose(seen: &[Point3<f64>], map: &[Point3<f64>]) -> Option<Pose> {
+/// Recognises markers in the map. `last` is the last known motion. `None` when
+/// there are too few markers, or when they fit in more than one place, as
+/// markers in even rows do.
+pub fn find_pose(seen: &[Point3<f64>], map: &[Point3<f64>], last: &Isometry3<f64>) -> Option<Pose> {
     let mut poses: Vec<Pose> = Vec::new();
     for corners in triangles(seen).take(TRIES) {
         for places in matching_triangles(corners.map(|i| seen[i]), map) {
@@ -49,7 +57,14 @@ pub fn find_pose(seen: &[Point3<f64>], map: &[Point3<f64>]) -> Option<Pose> {
         let shared = p.pairs.iter().filter(|x| best.pairs.contains(x)).count();
         2 * shared < p.pairs.len() && p.pairs.len() as f64 > RIVAL_SHARE * best.pairs.len() as f64
     };
-    (!poses.iter().any(is_rival)).then(|| best.clone())
+    let is_sure = best.pairs.len() >= MIN_MARKERS_WHEN_LOST || is_near(best, seen, last);
+    (is_sure && !poses.iter().any(is_rival)).then(|| best.clone())
+}
+
+/// Whether the recognised markers are about where `last` puts them.
+fn is_near(pose: &Pose, seen: &[Point3<f64>], last: &Isometry3<f64>) -> bool {
+    let moved = |s: usize| (pose.motion * seen[s] - last * seen[s]).norm();
+    pose.pairs.iter().all(|&(s, _)| moved(s) < NEAR)
 }
 
 /// Well-spread triangles, using different markers early on.
@@ -198,7 +213,7 @@ mod tests {
                 .collect();
             seen.insert(0, Point3::new(5.0, 9.0, 200.0));
             seen.push(Point3::new(-40.0, 31.0, 280.0));
-            let pose = find_pose(&seen, &map).unwrap();
+            let pose = find_pose(&seen, &map, &Isometry3::identity()).unwrap();
             assert_eq!(pose.pairs.len(), 14);
             assert!(pose.pairs.iter().all(|&(s, m)| m == 3 * (s - 1)));
             let turn = pose.motion.rotation.angle_to(&truth.rotation).to_degrees();
@@ -215,26 +230,51 @@ mod tests {
         let map: Vec<_> = (0..50)
             .map(|i| Point3::new(11.0 * f64::from(i % 10), 11.0 * f64::from(i / 10), 0.0))
             .collect();
-        assert_eq!(find_pose(&view(&map, &turned(10.0), 3), &map), None);
-        assert_eq!(find_pose(&view(&map[..30], &turned(10.0), 3), &map), None);
+        let last = turned(10.0);
+        assert_eq!(find_pose(&view(&map, &last, 3), &map, &last), None);
+        assert_eq!(find_pose(&view(&map[..30], &last, 3), &map, &last), None);
     }
 
     #[test]
     fn refuses_too_few_unknown_or_lined_up_markers() {
         let map = plate(40);
-        let seen = view(&map, &turned(20.0), 4);
-        assert!(find_pose(&seen[..4], &map).is_some());
-        assert_eq!(find_pose(&seen[..3], &map), None);
-        assert_eq!(find_pose(&[], &map), None);
-        assert_eq!(find_pose(&seen, &[]), None);
+        let last = turned(20.0);
+        let seen = view(&map, &last, 4);
+        assert!(find_pose(&seen[..4], &map, &last).is_some());
+        assert_eq!(find_pose(&seen[..3], &map, &last), None);
+        assert_eq!(find_pose(&[], &map, &last), None);
+        assert_eq!(find_pose(&seen, &[], &last), None);
         let mut random = noise(99);
         let other: Vec<_> = (0..12)
             .map(|_| Point3::new(100.0 * random(), 100.0 * random(), 300.0))
             .collect();
-        assert_eq!(find_pose(&other, &map), None);
+        assert_eq!(find_pose(&other, &map, &last), None);
         let line: Vec<_> = [0.0, 13.0, 31.0, 58.0]
             .map(|x| Point3::new(x, 0.0, 0.0))
             .to_vec();
-        assert_eq!(find_pose(&line, &line), None);
+        assert_eq!(find_pose(&line, &line, &Isometry3::identity()), None);
+    }
+
+    #[test]
+    fn four_markers_are_enough_only_near_the_last_place() {
+        let map = plate(40);
+        let seen = view(&map, &turned(20.0), 4);
+        let is_found = |count, last| find_pose(&seen[..count], &map, &turned(last)).is_some();
+        assert!(is_found(4, 21.0));
+        assert!(!is_found(4, 60.0));
+        assert!(is_found(5, 60.0));
+    }
+
+    /// Four of 15 unknown markers fitted by chance in 8 of 3,000 such views.
+    #[test]
+    fn unknown_markers_are_not_recognised_by_chance() {
+        let map = plate(40);
+        for seed in 0..5000 {
+            let mut random = noise(seed);
+            let mut place = || Point3::new(75.0 * random(), 75.0 * random(), 0.0);
+            let seen: Vec<_> = (0..15).map(|_| place()).collect();
+            // The scanner was last seen elsewhere.
+            assert_eq!(find_pose(&seen, &map, &turned(20.0)), None, "seed {seed}");
+        }
     }
 }

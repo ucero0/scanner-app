@@ -1,6 +1,6 @@
 //! The markers found so far (story T-04).
 
-use nalgebra::Point3;
+use nalgebra::{Isometry3, Point3};
 
 use crate::pose::{MIN_MARKERS, Pose, find_pose};
 
@@ -18,6 +18,9 @@ pub struct MarkerMap {
     /// How often each known marker was seen.
     sightings: Vec<u32>,
     candidates: Vec<Candidate>,
+    /// The last known motion. The first view defines the map, so it starts with
+    /// none.
+    last: Isometry3<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -39,6 +42,7 @@ impl MarkerMap {
             known: seen.to_vec(),
             sightings: vec![1; seen.len()],
             candidates: Vec::new(),
+            last: Isometry3::identity(),
         })
     }
 
@@ -50,7 +54,8 @@ impl MarkerMap {
     /// ones that are new.
     /// `None` means tracking is lost; the map then stays unchanged.
     pub fn track(&mut self, seen: &[Point3<f64>]) -> Option<Pose> {
-        let pose = find_pose(seen, &self.known)?;
+        let pose = find_pose(seen, &self.known, &self.last)?;
+        self.last = pose.motion;
         for &(s, marker) in &pose.pairs {
             let place = pose.motion * seen[s];
             include(&mut self.known[marker], &mut self.sightings[marker], place);

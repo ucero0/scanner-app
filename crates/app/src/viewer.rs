@@ -8,7 +8,7 @@ use eframe::egui::{self, Color32, PointerButton, RichText, Sense, Ui};
 use eframe::egui_wgpu::{self, RenderState, depth_format_from_bits};
 use fusion::{CloudPoint, Extent};
 use nalgebra::{Point3, Vector2};
-use scanning::{DistanceRange, FrameRate, MIN_MARKERS, MapMarker, Progress};
+use scanning::{DistanceRange, FrameRate, MapMarker, Progress};
 
 use crate::DEPTH_BITS;
 use crate::buttons::{Button, Remote};
@@ -19,6 +19,7 @@ use crate::controller::{BRIGHTEST, Controller, Phase, Reaction, save_folder};
 use crate::distance_gauge;
 use crate::library::{self, Entry, Kind};
 use crate::loading::{Message, Source};
+use crate::tracking_warning;
 
 const BACKGROUND: Color32 = Color32::from_rgb(24, 26, 31);
 const WARNING: Color32 = Color32::from_rgb(255, 170, 80);
@@ -552,6 +553,7 @@ impl Viewer {
         if let (Phase::Scanning, Some(progress)) = (self.controller.phase(), &self.progress) {
             let range = self.controller.range();
             distance_gauge::draw(ui.painter(), area, progress, &range);
+            tracking_warning::draw(ui.painter(), area, progress);
         }
     }
 
@@ -730,14 +732,6 @@ fn progress_lines(progress: &Progress, phase: Phase) -> Vec<(String, Color32)> {
     if progress.dropped > 0 {
         let dropped = with_spaces(progress.dropped);
         lines.push((format!("{dropped} frames skipped: too slow"), WARNING));
-    }
-    if phase == Phase::Scanning && progress.is_lost {
-        let text = if progress.markers_in_view < MIN_MARKERS {
-            format!("Not enough markers in view: at least {MIN_MARKERS} are needed")
-        } else {
-            "These markers don't match the ones found before".to_owned()
-        };
-        lines.push((text, WARNING));
     }
     lines
 }

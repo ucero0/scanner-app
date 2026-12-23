@@ -24,8 +24,8 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [5. Calibration](#epic-5-calibration) | C-01 to C-04 | C-01 to C-03 done |
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | L-01 to L-04 done; L-05, L-06 in progress |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | X-01 done; X-02 to X-04 in progress |
-| [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-04, T-07 in progress |
-| [9. App interface](#epic-9-app-interface) | U-01 to U-09 | U-01 to U-04, U-06, U-09 in progress |
+| [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-05, T-07 in progress |
+| [9. App interface](#epic-9-app-interface) | U-01 to U-09 | U-01 to U-06, U-09 in progress |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | ⬜ |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | 🔒 partly |
 | [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
@@ -340,7 +340,7 @@ As a developer, I want each marker's 3D centre and direction.
 
 ### T-03 🔨 P1: Track position from markers
 As a user, I want the app to know how the scanner and object move relative to each other, so that all sides line up.
-- [x] Position is calculated from well-spread markers (`find_pose`). It needs four without an earlier position: three can fit a wrong place by chance.
+- [x] Position is calculated from well-spread markers (`find_pose`). It needs four near the last known position, because three can fit a wrong place by chance. After a loss it needs five (T-05).
 - [x] Wrong matches are rejected, and so are layouts that fit in more than one place, such as even rows. Tested on synthetic plates with noise, hidden markers and reflections.
 - [x] It works on a real recording with markers placed **at random** (`scanner track`). On `recordings/m4-table-still-01` it tracks all 179 frames, with markers typically within 0.017 mm of the map, and follows the scanner drifting by about 4 mm and 1.5 degrees. On `recordings/m4-table-turn-01` it tracks all 1,776 frames over 173 degrees of table turn.
 - [ ] Laser and marker data taken at different moments are time-aligned.
@@ -350,9 +350,11 @@ As a user, I want new markers added as I move.
 - [x] A new marker enters the map after five sightings in the same place, so brief reflections stay out. Tested on a synthetic full turn. Every later sighting improves its average position.
 - [ ] Returning to the start position gives a measured drift.
 
-### T-05 ⬜ P2: Recover lost tracking
+### T-05 🔨 P2: Recover lost tracking
 As a user, I want scanning to resume when I return to a known area.
-- [ ] No points are added while tracking is lost.
+- [x] No points are added while tracking is lost. Tested on a recording put together from two real ones: `m4-object-01`, then 5 seconds of `m2-single-01` (a statue without markers), then `m4-object-01` again. Of 1,140 frames, exactly the 700 of `m4-object-01` were used, and tracking came back by itself (2026-12-23).
+- [x] Unknown markers are not mistaken for known ones. Until 2026-12-23, four markers were always enough. In simulated views of unknown markers, with 40 markers in the map, up to 3 in 1,000 fitted a wrong place by chance, or one every few seconds at 88 frames per second. With 60 in the map it was up to 16 in 1,000. Five or more never fitted by chance in 60,000 views. Now a match of only four must lie within 10 mm of the last known position. `m4-object-01` still gives the same file, byte for byte.
+- [ ] It is tried with the scanner itself, including a fast movement with few markers in view.
 
 ### T-06 ⬜ P2: Refine all positions
 As a user, I want the full scan optimised at the end, so that errors don't build up.
@@ -427,8 +429,12 @@ As a user, I want to see if I'm too close or too far, and to choose which distan
 - [x] Saved scans keep the distance of every point to the cameras.
 - [ ] Find out why the scatter differs between passes from similar distances. The dark surface or the angle may matter more than the distance.
 
-### U-05 ⬜ P1: Tracking warning
+### U-05 🔨 P1: Tracking warning
 As a user, I want a clear signal when tracking is lost.
+- [x] A large red sign and a red frame around the 3D view appear when the position has been unknown for 22 frames in a row (a quarter of a second). They go away once it is known again. Tried in the real window with the recording described in T-05 (2026-12-23).
+- [x] The sign says what to do, and how many markers are in view and needed: four to start, five after a loss.
+- [x] Short gaps give no warning. The longest in `m4-object-01` is 14 frames.
+- [ ] It is tried with the scanner itself, and can be noticed while looking at the object.
 
 ### U-06 🔨 P2: Save and open projects
 As a user, I want to continue my work later.

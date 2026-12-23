@@ -100,11 +100,14 @@ impl Scan {
     /// again.
     pub fn finish(&self, rectifier: &Rectifier) -> Result<Finished, ScanError> {
         let map = self.map.as_ref().ok_or(ScanError::NoMarkers)?;
-        let motions: Vec<_> = self
-            .views
-            .iter()
-            .map(|v| find_pose(&v.markers, map.markers()).map(|p| p.motion))
-            .collect();
+        // As in the map, which starts with the first view it knows.
+        let mut last = Isometry3::identity();
+        let place = |view: &View| {
+            let pose = find_pose(&view.markers, map.markers(), &last)?;
+            last = pose.motion;
+            Some(last)
+        };
+        let motions: Vec<_> = self.views.iter().map(place).collect();
         let first = motions
             .iter()
             .flatten()

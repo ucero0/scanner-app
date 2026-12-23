@@ -33,7 +33,7 @@ pub use meter::FrameRate;
 pub use preview::MapMarker;
 pub use recon::{Dot, Stroke};
 pub use source::{LaserCamera, LiveScanner, LiveSource, let_scanner_rest};
-pub use tracking::MIN_MARKERS;
+pub use tracking::{MIN_MARKERS, MIN_MARKERS_WHEN_LOST};
 
 #[derive(Debug, Error)]
 pub enum ScanError {
