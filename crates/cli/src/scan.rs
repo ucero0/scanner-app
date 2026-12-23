@@ -4,7 +4,7 @@ use std::time::Instant;
 use anyhow::{Result, bail};
 use device::{RawFrame, ReadableFile};
 use recording::{Pace, SessionReader};
-use scanning::{Scan, ScanSettings, View, laser_sheet, load_rectifier};
+use scanning::{Lines, Scan, ScanSettings, View, laser_sheet, load_rectifier};
 
 use crate::frames::process_all;
 use crate::points::{print_error, save_cloud};
@@ -23,6 +23,7 @@ pub fn build_cloud(
     let mut reader = SessionReader::open(folder, Pace::OnRequest)?;
     let file = reader.calibration_file(ReadableFile::StereoCalibration.file_name())?;
     let rectifier = load_rectifier(&file)?;
+    settings.lines = Lines::of_recording(&reader)?;
     if let Some(board) = board {
         settings.laser.sheet = Some(laser_sheet(board, &rectifier)?);
     }

@@ -12,8 +12,8 @@ There is no complete Rust equivalent of Open3D, so this is the largest part of t
 | Triangulation | Depth = focal length × baseline / disparity | C-03 | In use |
 | Laser line centre | Midpoint between the half-brightness edges on each image row | L-01 | In use |
 | Line matching | Same rectified row, and optionally the laser plane; unclear matches are dropped | L-03 | In use for a single line |
-| Line identification | Laser planes | X-02 | Planned |
-| Marker detection | Groups of bright pixels that fill an ellipse, with a contrast-weighted centre | T-01 | In use |
+| Line identification | Calibrated curve per line; each piece of line gets the name that fits most of its rows | X-02 | In use |
+| Marker detection | Groups of bright pixels that fill an ellipse, with a contrast-weighted centre. Next to a laser line: an ellipse through the visible edge | T-01 | In use |
 
 ## Kinematics: position and movement
 

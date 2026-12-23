@@ -2,20 +2,25 @@
 //! (story U-02).
 
 use device::{RawFrame, STEREO_HEIGHT, STEREO_WIDTH, StereoFrame};
-use recon::{Dot, DotKind, Stroke, build_profile, erase_dots};
+use recon::{Dot, DotKind, Stroke, erase_dots};
 use tracking::locate_markers;
 
 use crate::cloud::{ScanSettings, View};
-use crate::images::{dots, laser_strokes};
+use crate::images::{dots, laser_strokes, match_strokes};
 use crate::{Rectifier, ScanError};
 
 /// Shown images have half the width and height, which is enough for a window.
 const SHRINK: usize = 2;
+/// Many lines on a large surface give four times as many. All frames stay in
+/// memory, and the next ones show the same places again.
+const MOST_POINTS: usize = 4_000;
 
 /// Lines and markers in the left and the right image, before matching.
 pub(crate) struct Detections {
     dots: [Vec<Dot>; 2],
     strokes: [Vec<Stroke>; 2],
+    /// Tells which lines of the pattern the frame shows.
+    direction: u8,
 }
 
 impl Detections {
@@ -29,17 +34,26 @@ impl Detections {
         erase_dots(&mut left, STEREO_WIDTH, &dots[0]);
         erase_dots(&mut right, STEREO_WIDTH, &dots[1]);
         let strokes = laser_strokes(&left, &right)?;
-        Ok(Self { dots, strokes })
+        Ok(Self {
+            dots,
+            strokes,
+            direction: frame.direction(),
+        })
     }
 
     /// Matches both images to get places in 3D.
     pub fn view(&self, rectifier: &Rectifier, settings: &ScanSettings) -> View {
         let [left, right] = &self.dots;
         let markers = locate_markers(left, right, rectifier, &settings.markers);
-        let [left, right] = &self.strokes;
+        let lines = settings.lines.in_frame(self.direction);
+        let mut laser = match_strokes(&self.strokes, rectifier, lines, &settings.laser).points;
+        if lines.is_some() {
+            let step = laser.len().div_ceil(MOST_POINTS).max(1);
+            laser = laser.into_iter().step_by(step).collect();
+        }
         View {
             markers: markers.iter().map(|m| m.position).collect(),
-            laser: build_profile(left, right, rectifier, &settings.laser).points,
+            laser,
         }
     }
 }

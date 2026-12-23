@@ -1,6 +1,8 @@
 //! Where the frames of a running scan come from.
 
-use std::time::Duration;
+use std::sync::{Mutex, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use device::{
     LaserMode, LaserSetup, RawFrame, Scanner, StereoFrame, VideoCamera, VideoError, VideoStream,
@@ -12,6 +14,39 @@ use crate::ScanError;
 
 /// Windows needs a moment before the first frame.
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Rest for the scanner after its camera closes. Once, starting again soon
+/// after a stop came together with a failure of the computer's USB controller,
+/// which cut off every USB device (2026-12-23). The cause is not proven.
+const REST: Duration = Duration::from_secs(3);
+
+/// When this program last closed the camera.
+static CLOSED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Waits until the scanner had time to rest since the camera closed. Call it
+/// before anything else is sent to the scanner.
+pub fn let_scanner_rest() {
+    let closed = *CLOSED.lock().unwrap_or_else(PoisonError::into_inner);
+    let left = rest_left(closed.map(|time| time.elapsed()));
+    if !left.is_zero() {
+        tracing::info!(?left, "waiting before using the scanner again");
+        thread::sleep(left);
+    }
+}
+
+fn rest_left(since_closed: Option<Duration>) -> Duration {
+    since_closed.map_or(Duration::ZERO, |time| REST.saturating_sub(time))
+}
+
+/// Notes when the camera is closed. It is dropped after the camera.
+struct Closed;
+
+impl Drop for Closed {
+    fn drop(&mut self) {
+        tracing::info!("camera closed");
+        *CLOSED.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+    }
+}
 
 /// A source that can be paused.
 pub trait LiveSource: FrameSource + Send {
@@ -37,16 +72,19 @@ impl LiveSource for SessionReader {
 }
 
 /// The stereo camera with the laser on. Fields drop in order: laser off, then
-/// camera off.
+/// camera off, then the note about it.
 pub struct LaserCamera {
     laser: Option<LaserMode>,
     stream: VideoStream,
+    _closed: Closed,
 }
 
 impl LaserCamera {
     /// **Turns the laser on**, even without a setup. A setup also changes
     /// the scanner's settings.
     pub fn start(setup: Option<LaserSetup>) -> Result<Self, ScanError> {
+        let_scanner_rest();
+        tracing::info!("opening the camera");
         let format = video_formats(VideoCamera::Stereo)?
             .into_iter()
             .find(StereoFrame::is_format)
@@ -54,8 +92,10 @@ impl LaserCamera {
         let mut camera = Self {
             laser: None,
             stream: VideoStream::start(VideoCamera::Stereo, &format)?,
+            _closed: Closed,
         };
         camera.stream.next_frame(FIRST_FRAME_TIMEOUT)?;
+        tracing::info!("the first frame arrived");
         if let Some(setup) = setup {
             camera.laser = Some(LaserMode::start(Scanner::connect()?, setup)?);
             // Frames that arrived during set-up have mixed settings.
@@ -122,5 +162,19 @@ impl LiveSource for LiveScanner {
         }
         self.setup.brightness = level;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_scanner_rests_only_after_the_camera_closed() {
+        let seconds = Duration::from_secs;
+        assert_eq!(rest_left(None), Duration::ZERO);
+        assert_eq!(rest_left(Some(Duration::ZERO)), REST);
+        assert_eq!(rest_left(Some(seconds(1))), REST - seconds(1));
+        assert_eq!(rest_left(Some(REST + seconds(1))), Duration::ZERO);
     }
 }

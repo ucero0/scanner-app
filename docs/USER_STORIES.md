@@ -6,7 +6,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 
 **Priority:** **P1** = needed for a first real 3D scan · **P2** = needed for a usable app · **P3** = later
 
-**Decided:** the app supports **both turntable and handheld** scanning (2026-12-21). Turntable comes first, because it can work with single-line mode alone and doesn't need the undecoded `metroExtra.bin`.
+**Decided:** the app supports **both turntable and handheld** scanning (2026-12-21). Turntable comes first, because it can work with single-line mode alone and doesn't need `metroExtra.bin`, which was decoded later.
 
 **Also decided:** the app is for **personal use on this PC**, so installer and sharing work is low priority.
 
@@ -23,7 +23,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [4. Recording and replay](#epic-4-recording-and-replay) | P-01 to P-03 | P-01, P-02 done |
 | [5. Calibration](#epic-5-calibration) | C-01 to C-04 | C-01 to C-03 done |
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | L-01 to L-04 done; L-05, L-06 in progress |
-| [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | 🔒 partly |
+| [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | X-01 done; X-02 to X-04 in progress |
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-04, T-07 in progress |
 | [9. App interface](#epic-9-app-interface) | U-01 to U-09 | U-01 to U-03, U-06, U-09 in progress |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | ⬜ |
@@ -168,6 +168,8 @@ As a developer, I want raw frames from the depth camera, so that I can process t
 As a user, I want no lost frames, so that my scan has no gaps.
 - [ ] Sustains about 88 frames/s (about 340 MB/s) for 60 seconds. Reached 88.5 frames/s (340 MB/s) while recording to disk for 10 seconds, with none lost by us; 60 seconds is still to test. In a 50-second recording we lost 44 frames during one pause of about a second, probably the disk. The buffer then grew from 0.36 to 2 seconds; that is still to be tested. The scanner takes about 108 frames/s and skips about 18% itself. Revo Scan receives 88 to 89 too.
 - [x] Dropped frames are counted and shown.
+- [x] The window shows frames received and used per second, and frames lost during capture, which were not reported before. With `m4-object-01`: 89 received, 89 used, and the 44 frames known to be lost (2026-12-23).
+- [ ] The same numbers are read during a scan with the scanner itself.
 - [x] Slow processing never blocks capture: a separate thread receives frames and drops them when the queue is full.
 
 ### V-03 🔨 P1: Read the frame metadata
@@ -265,7 +267,8 @@ As a user, I want a known object measured correctly, so that we know the method 
   First try on 2026-12-21, a cardboard box about 19 cm away (`recordings/m3-box-01`): height 90.5 to 90.6 mm against 91.1 with calipers, width 119.5 to 120.2 mm against 120.8. **Not passed:** we read 0.5 to 1.3 mm too small. It could be the box's rounded edges or a real scale error of about 0.6%; this test can't tell. The box was also nearer than 200 mm, and its top was cut off in the left image, so sizes came from its edges in a one-off script.
 - [ ] Repeat with something that has no edges to judge: distances between the dots on the calibration board, measured by the user. We measure a spacing of 20.000 mm in every position (varies by 0.002). That only shows we agree with the calibration, which assumes a spacing, so the real board must be measured: 8 spaces should be 160.0 mm.
 - [ ] Same check with 50 markers the user put on the box (`scanner markers`): we measure 10.989 mm across and 11.013 mm down, so 98.90 mm over 9 spaces and 44.05 mm over 4. Waiting for the caliper measurements.
-- [ ] Same check with the aluminium profile in `recordings/m4-object-01`: we measure about 49.3 mm long, and 19.75 mm high from the markers, or about 19.87 mm from the plate. Waiting for the caliper measurements.
+- [ ] Same check with the aluminium profile in `recordings/m4-object-01`: we measure about 49.3 mm long, and 19.75 mm high from the markers, or about 19.87 mm from the plate.
+  With calipers (2026-12-23): 49.67 mm long, 19.77 mm wide and 19.86 mm high. The height is not compared, because the profile stands on the plate and points near the plate are removed. In a new live scan, `scans/scan.ply`, we measure 49.25 to 49.4 mm long and 19.74 mm wide. The width, between two flat faces, is only 0.03 mm short. A scale error of 0.6%, as the box suggested, would make it 0.12 mm short, so that is unlikely. **Still open:** the length is about 0.3 to 0.4 mm short. The sawn ends are rough and may not be square, and calipers touch their highest points. The calibration board is still the best check of the scale.
 - [ ] The accuracy target is agreed here, from real data.
 
 ### L-06 🔨 P1: Export raw points
@@ -274,24 +277,28 @@ As a user, I want points saved as PLY, so that I can view them in other tools.
 
 ## Epic 7: Cross and parallel lines
 
-### X-01 🔒 P1: Decode `metroExtra.bin`
+### X-01 ✅ P1: Decode `metroExtra.bin`
 As a developer, I want the laser-plane calibration, so that I can tell many lines apart.
-- [ ] The file layout is documented. (First look: serial, date, then numbers that appear to be grouped in 240-row bands.)
-- [ ] Predicted lines match lines seen in a recording.
-- [ ] **Fallback:** if it can't be decoded, we calculate the laser planes ourselves from the flat-board images listed under Epic 4.
+- [x] The file layout is documented, in `crates/calibration/src/laser_lines.rs` (2026-12-23). It holds 17 lines for each cross direction, 15 parallel lines and the single line. For each line, a curve gives the place in the right image from the place in the left one. No fallback was needed.
+- [x] Predicted lines match lines seen in a recording. On `m2-cross-01`, the block with the frame's direction number (0 or 1) gives about 1,600 to 1,800 points per frame, and the other blocks give none.
 
-### X-02 🔒 P1: Identify each line
+### X-02 🔨 P1: Identify each line
 As a developer, I want to know which laser line each point belongs to, so that left and right are matched correctly. *Needs X-01.*
-- [ ] Wrong-match rate is measured on reference recordings.
+- [x] Wrong-match rate is measured on flat boards: 1 of about 966,000 points is more than 1 mm off without an explanation, over 57 images of the cross and parallel patterns. Another 0.3 to 0.9% lie about 5 mm behind the board. They are not counted as wrong, because they are a real surface: they form their own flat plane, parallel to the board, always behind it and near its edges, in all three patterns. One parallel image (`imgD2`, number 15) gives only 24 points. 90 to 95% of line points find a partner, and points are typically within 0.04 mm of flat.
+- [ ] The same is measured on an object with edges and small parts, where pieces of line are short.
 
-### X-03 ⬜ P1: Scan with cross lines
+### X-03 🔨 P1: Scan with cross lines
 As a user, I want cross-line mode, so that I can scan faster. *Needs X-02.*
-- [ ] Both line directions are separated and reconstructed.
-- [ ] Results agree with single-line mode on the same object.
+- [x] Both line directions are separated and reconstructed, about 11 ms per frame on one core (`scanner points recordings/m2-cross-01`). The shape of the statue shows in both, with no stray points seen.
+- [x] The window and `scanner scan` use them. Points closer than 0.1 mm are kept once, and at most 4,000 per frame, because many lines can give over a million points per second.
+- [x] A scan with cross lines works on the scanner. `scans/scan-3.ply` (2026-12-23, dark object setting, about 2 minutes): position known in 10,275 of 11,465 frames, 7 frames skipped because the computer was too slow. Before markers under a line were used (T-01), it was 1,841 of 5,318.
+- [x] Results agree with single-line mode on the same object: typically 0.05 mm apart, 95% within 0.15 mm. Width 19.71 mm, against 19.74 mm with a single line and 19.77 mm by caliper. Length 49.21 and 49.18 mm, against 49.67 mm by caliper. It covers 96% of the single-line surface, and more of the grooves and the hole. About 0.5% of the points float above the object.
+- [ ] Stopping and starting again is safe. On 2026-12-23 at 09:35:28 the computer's Intel USB controller stopped answering and Windows reset it (USBXHCI event 50), which cut off every USB device for some seconds. The user saw it on stopping and starting again. Seen once; cause not proven. Since then the app waits until 3 seconds after the camera closed before it uses the scanner again, and keeps a log in `logs/scanner.log`.
 
-### X-04 ⬜ P2: Scan with parallel lines
+### X-04 🔨 P2: Scan with parallel lines
 As a user, I want parallel-line mode for fine detail. *Needs X-02.*
-- [ ] Uses `0x3001 11`; confirm on the scanner.
+- [x] Works on Revo Scan's board images.
+- [ ] Uses `0x3001 11`; confirm on the scanner. It has never been sent by our app.
 
 ## Epic 8: Markers, tracking and turntable
 
@@ -299,7 +306,8 @@ Both ways of scanning share the same tracking code. With markers fixed to the tu
 
 ### T-01 ✅ P1: Detect markers
 As a user, I want reflective dots found automatically.
-- [x] Ellipse centres are found at sub-pixel precision in both images: within 0.05 px on synthetic images. Markers under the laser line are skipped, because it shifts their centres.
+- [x] Ellipse centres are found at sub-pixel precision in both images: within 0.05 px on synthetic images. Markers with a laser line on them are measured by fitting an ellipse to the visible part of the edge (2026-12-23). On `m4-table-turn-01` they lie typically 0.027 mm from their usual place, 95% within 0.074 mm, which is as good as clean markers (0.029 and 0.092 mm). A line that hides too much of the edge still makes the app leave a marker out.
+- [x] Lines that only touch a marker, or pass close beside it, no longer shift its centre. Before, some of those were taken for clean markers. On `m4-object-01` the position is now unknown in 17 of 4,391 frames instead of 98.
 - [x] We confirm which frames show markers clearly: normal single-line frames do, about 33 cm away (`recordings/m3-markers-01`). Cross and parallel modes are still to check.
 
 ### T-02 🔨 P1: Locate markers in 3D
@@ -369,6 +377,7 @@ As a user, I want left and right live images with detected lines and markers dra
 - [x] Both images appear under the 3D view during a scan, up to 15 times a second, with laser lines in blue and markers outlined in green. Tried in the real window with `m4-object-01` (2026-12-23).
 - [x] It changes nothing in the scan: that recording was played with no frame skipped, and `scanner scan` still gives the same file, byte for byte.
 - [x] After a scan, the last images stay and are labelled as such.
+- [ ] Find out what gives 20 to 30 tiny false markers together at the bottom of the right image, around frame 2,160 of `m4-object-01`. The finished scan still has its usual 30 markers.
 - [ ] The "Show camera images" switch, resizing and Pause are tried in the real window.
 - [ ] It is tried with the scanner itself.
 
@@ -485,5 +494,4 @@ As a developer, I want the licences of all libraries checked before sharing the 
 | What accuracy do you need? | L-05, C-04 | Your decision, after the first real data |
 | What video format does Windows offer? | V-01 | Test on the scanner |
 | What does each direction value mean? | V-03, X-02, T-01 | Record real frames |
-| What is the layout of `metroExtra.bin`? | X-01 | Analyse the file against recordings |
 | Does the laser stay on if the app crashes? | D-05 | Controlled test |

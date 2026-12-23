@@ -8,7 +8,7 @@ use calibration::StereoCalibration;
 use clap::{Parser, Subcommand};
 use device::{ConnectError, ReadableFile, Scanner, find_scanners};
 use recon::ProfileSettings;
-use scanning::ScanSettings;
+use scanning::{Lines, ScanSettings};
 use tracing_subscriber::EnvFilter;
 use tracking::MarkerSettings;
 
@@ -251,6 +251,7 @@ fn main() -> Result<()> {
                     far,
                     sheet: None,
                 },
+                lines: Lines::Single,
                 above,
                 keep_all,
             };

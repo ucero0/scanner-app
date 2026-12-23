@@ -3,12 +3,12 @@
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
-use device::Surface;
+use device::{LaserPattern, Surface};
 use eframe::egui::{self, Color32, PointerButton, RichText, Sense, Ui};
 use eframe::egui_wgpu::{self, RenderState, depth_format_from_bits};
 use fusion::{CloudPoint, Extent};
 use nalgebra::{Point3, Vector2};
-use scanning::{MIN_MARKERS, MapMarker, Progress};
+use scanning::{FrameRate, MIN_MARKERS, MapMarker, Progress};
 
 use crate::DEPTH_BITS;
 use crate::buttons::{Button, Remote};
@@ -79,6 +79,7 @@ impl Viewer {
     pub fn new(
         context: &eframe::CreationContext<'_>,
         file: Option<PathBuf>,
+        problem: Option<anyhow::Error>,
     ) -> Result<Self, &'static str> {
         let render: &RenderState = context
             .wgpu_render_state
@@ -107,6 +108,9 @@ impl Viewer {
             graphics_card: render.adapter.get_info().name,
         };
         viewer.refresh();
+        if let Some(problem) = problem {
+            viewer.controller.notify(format!("{problem:#}"));
+        }
         if let Some(file) = file {
             viewer.open(file);
         }
@@ -374,7 +378,7 @@ impl Viewer {
                 .clicked()
         };
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if phase == Phase::Paused {
                 if button(ui, "Resume", true) {
                     self.controller.resume();
@@ -392,7 +396,22 @@ impl Viewer {
                 self.save();
             }
             ui.separator();
-            ui.add_enabled_ui(phase == Phase::Ready, |ui| self.surface_choice(ui));
+            // Next to the buttons, where a narrow window can't hide it.
+            ui.label(state_text(phase));
+            if self.controller.is_laser_on() {
+                ui.label(RichText::new("LASER ON").strong().color(WARNING));
+                // Nothing else announces the moment it goes off.
+                ui.ctx().request_repaint();
+            }
+            ui.separator();
+            if matches!(self.controller.source(), Some(Source::Recording(_))) {
+                ui.label("Object and laser lines as recorded");
+            } else {
+                ui.add_enabled_ui(phase == Phase::Ready, |ui| {
+                    self.surface_choice(ui);
+                    self.pattern_choice(ui);
+                });
+            }
             let mut brightness = self.controller.brightness();
             ui.label("Laser brightness");
             if ui
@@ -400,13 +419,6 @@ impl Viewer {
                 .changed()
             {
                 self.controller.set_brightness(brightness);
-            }
-            ui.separator();
-            ui.label(state_text(phase));
-            if self.controller.is_laser_on() {
-                ui.label(RichText::new("LASER ON").strong().color(WARNING));
-                // Nothing else announces the moment it goes off.
-                ui.ctx().request_repaint();
             }
         });
         if let Some(notice) = self.controller.notice() {
@@ -429,6 +441,19 @@ impl Viewer {
         if chosen != current {
             self.controller.set_surface(chosen);
         }
+    }
+
+    fn pattern_choice(&mut self, ui: &mut Ui) {
+        let current = self.controller.pattern();
+        let mut chosen = current;
+        egui::ComboBox::from_id_salt("pattern")
+            .selected_text(pattern_name(current))
+            .show_ui(ui, |ui| {
+                for pattern in LaserPattern::ALL {
+                    ui.selectable_value(&mut chosen, pattern, pattern_name(pattern));
+                }
+            });
+        self.controller.set_pattern(chosen);
     }
 
     fn show_all(&mut self) {
@@ -582,6 +607,14 @@ fn surface_name(surface: Surface) -> &'static str {
     }
 }
 
+fn pattern_name(pattern: LaserPattern) -> &'static str {
+    match pattern {
+        LaserPattern::Single => "Single line",
+        LaserPattern::Cross => "Cross lines",
+        LaserPattern::Parallel => "Parallel lines",
+    }
+}
+
 fn state_text(phase: Phase) -> &'static str {
     match phase {
         Phase::Ready => "Ready",
@@ -616,6 +649,15 @@ fn progress_lines(progress: &Progress, phase: Phase) -> Vec<(String, Color32)> {
     let (tracked, frames) = (with_spaces(progress.tracked), with_spaces(progress.frames));
     let text = format!("Position known in {tracked} of {frames} frames");
     let mut lines = vec![(text, Color32::LIGHT_GRAY)];
+    if let (Phase::Scanning, Some(rate)) = (phase, progress.rate) {
+        let FrameRate { received, used } = rate;
+        let text = format!("Frames per second: {received:.0} received, {used:.0} used");
+        lines.push((text, Color32::LIGHT_GRAY));
+    }
+    if progress.lost > 0 {
+        let lost = with_spaces(progress.lost);
+        lines.push((format!("{lost} frames lost during capture"), WARNING));
+    }
     if progress.dropped > 0 {
         let dropped = with_spaces(progress.dropped);
         lines.push((format!("{dropped} frames skipped: too slow"), WARNING));
@@ -764,6 +806,25 @@ mod tests {
         let gray = color(false, true);
         assert_ne!(color(true, true), gray);
         assert_eq!(color(true, false), gray, "a pause turns the camera off");
+    }
+
+    #[test]
+    fn the_frame_rate_shows_only_during_a_scan_but_losses_stay() {
+        let progress = Progress {
+            lost: 1234,
+            rate: Some(FrameRate {
+                received: 88.4,
+                used: 80.6,
+            }),
+            ..Default::default()
+        };
+        let has = |phase, text: &str| {
+            let lines = progress_lines(&progress, phase);
+            lines.iter().any(|(line, _)| line == text)
+        };
+        let rate = "Frames per second: 88 received, 81 used";
+        assert!(has(Phase::Scanning, rate) && !has(Phase::Paused, rate));
+        assert!(has(Phase::Ready, "1 234 frames lost during capture"));
     }
 
     #[test]

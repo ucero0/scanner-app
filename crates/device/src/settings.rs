@@ -131,6 +131,26 @@ pub enum LaserPattern {
     Parallel,
 }
 
+impl LaserPattern {
+    pub const ALL: [Self; 3] = [Self::Single, Self::Cross, Self::Parallel];
+
+    fn code(self) -> u32 {
+        match self {
+            Self::Cross => 7,
+            Self::Single => 9,
+            Self::Parallel => 11,
+        }
+    }
+
+    /// The last pattern chosen by commands that were saved as text.
+    pub fn from_sent(commands: &[String]) -> Option<Self> {
+        let is_choice =
+            |pattern: &Self, command: &str| command == format!("{PATTERN:#x} {}", pattern.code());
+        let mut newest_first = commands.iter().rev();
+        newest_first.find_map(|c| Self::ALL.into_iter().find(|p| is_choice(p, c)))
+    }
+}
+
 /// A setting the app may change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Setting {
@@ -174,9 +194,7 @@ impl Setting {
                 }
                 Ok(vec![write])
             }
-            Self::Pattern(LaserPattern::Cross) => one(PATTERN, 7),
-            Self::Pattern(LaserPattern::Single) => one(PATTERN, 9),
-            Self::Pattern(LaserPattern::Parallel) => one(PATTERN, 11),
+            Self::Pattern(pattern) => one(PATTERN, pattern.code()),
             Self::LaserPower(on) => one(LASER_POWER, on.into()),
             Self::LaserBrightness(level) => {
                 let code = brightness_code(level).ok_or(SettingError::Value {
@@ -332,5 +350,17 @@ mod tests {
         let expected = "0x707 200 600|0x3001 7|0xb01 0|0xb05 0|0x488 0|0x903 16|0xb07 42|\
                         0xb01 1|0xb04 1|0x910 7000|0x911 200|0x48d 255|0xb08 218|0xb07 42|0xb04 1";
         assert_eq!(text(&sequence).join("|"), expected);
+    }
+
+    #[test]
+    fn the_pattern_is_found_in_saved_commands() {
+        for pattern in LaserPattern::ALL {
+            let writes = Setting::Pattern(pattern).writes().unwrap();
+            let mut saved = vec!["0x3001 5".to_owned(), "0x3001 7".to_owned()];
+            saved.extend(writes.iter().map(ToString::to_string));
+            saved.push("0xb04 1".to_owned());
+            assert_eq!(LaserPattern::from_sent(&saved), Some(pattern));
+        }
+        assert_eq!(LaserPattern::from_sent(&[]), None);
     }
 }

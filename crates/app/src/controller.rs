@@ -66,6 +66,7 @@ pub struct Controller {
     is_laser_accepted: bool,
     dial: Dial,
     surface: Surface,
+    pattern: LaserPattern,
     brightness: u32,
     notice: Option<String>,
 }
@@ -82,6 +83,7 @@ impl Controller {
             is_laser_accepted: false,
             dial: Dial::Zoom,
             surface: Surface::Normal,
+            pattern: LaserPattern::Single,
             brightness: Surface::Normal.brightness(),
             notice: None,
         }
@@ -109,6 +111,12 @@ impl Controller {
 
     pub fn surface(&self) -> Surface {
         self.surface
+    }
+
+    /// The laser lines for the next scan with the scanner. A recording has its
+    /// own.
+    pub fn pattern(&self) -> LaserPattern {
+        self.pattern
     }
 
     /// A problem, a question or a confirmation for the user.
@@ -173,7 +181,7 @@ impl Controller {
         // The old job must be gone before the camera opens again.
         self.job = None;
         let laser = LaserSetup {
-            pattern: LaserPattern::Single,
+            pattern: self.pattern,
             surface: self.surface,
             brightness: self.brightness,
         };
@@ -217,6 +225,13 @@ impl Controller {
         if self.phase == Phase::Ready {
             self.surface = surface;
             self.set_brightness(surface.brightness());
+        }
+    }
+
+    /// Only between scans, like the surface.
+    pub fn set_pattern(&mut self, pattern: LaserPattern) {
+        if self.phase == Phase::Ready {
+            self.pattern = pattern;
         }
     }
 
@@ -519,6 +534,8 @@ mod tests {
         assert_eq!(controller.brightness(), 193);
         assert!(controller.start());
         controller.set_surface(Surface::Shiny);
+        controller.set_pattern(LaserPattern::Cross);
+        assert_eq!(controller.pattern(), LaserPattern::Single);
         assert_eq!(controller.surface(), Surface::Dark);
         assert_eq!(controller.brightness(), 193);
         controller.stop();

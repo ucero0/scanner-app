@@ -7,13 +7,16 @@ use nalgebra::{Isometry3, Point3};
 use recon::ProfileSettings;
 use tracking::{MarkerMap, MarkerSettings, Plate, Pose, find_pose};
 
+use crate::Lines;
 use crate::ScanError;
 use crate::camera_images::Detections;
+use crate::thinning::Thinner;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScanSettings {
     pub markers: MarkerSettings,
     pub laser: ProfileSettings,
+    pub lines: Lines,
     /// Points lower than this over the plate are removed, in millimetres.
     pub above: f64,
     pub keep_all: bool,
@@ -29,6 +32,7 @@ impl Default for ScanSettings {
                 far: markers.far,
                 sheet: None,
             },
+            lines: Lines::Single,
             above: 1.0,
             keep_all: false,
         }
@@ -36,6 +40,11 @@ impl Default for ScanSettings {
 }
 
 impl ScanSettings {
+    /// Whether points that are very close together are removed.
+    pub(crate) fn thins(&self) -> bool {
+        self.lines != Lines::Single
+    }
+
     /// Whether to keep a point that was already moved to the plate.
     pub(crate) fn keeps(&self, plate: &Plate, point: &Point3<f64>) -> bool {
         self.keep_all || (plate.covers(point) && point.z >= self.above)
@@ -124,8 +133,10 @@ pub struct Finished {
 impl Finished {
     /// The points that belong to the object.
     pub fn object(&self, settings: &ScanSettings) -> Vec<CloudPoint> {
+        let mut thinner = Thinner::default();
         let kept = self.points.iter();
         kept.filter(|(p, _)| settings.keeps(&self.plate, p))
+            .filter(|(p, _)| !settings.thins() || thinner.is_new(p))
             .map(|&(p, frame)| CloudPoint {
                 position: p.cast(),
                 frame,

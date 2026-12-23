@@ -5,6 +5,7 @@ use nalgebra::{Isometry3, Point3};
 use tracking::{Plate, Pose};
 
 use crate::ScanSettings;
+use crate::thinning::Thinner;
 
 /// The plate becomes better known as more markers appear. Points are chosen
 /// again only when it changed by more than this, in millimetres.
@@ -32,6 +33,7 @@ pub struct MapMarker {
 pub struct Preview {
     /// All points in the marker map, with the number of their frame.
     placed: Vec<(Point3<f64>, u32)>,
+    thinner: Thinner,
     plate: Option<Plate>,
     /// Moves the map to the picture. It rarely changes, so that the picture is
     /// steady while the plate is still being discovered.
@@ -53,8 +55,9 @@ impl Preview {
         settings: &ScanSettings,
     ) -> Change {
         let first = self.placed.len();
-        self.placed
-            .extend(laser.iter().map(|p| (motion * p, frame)));
+        let new = laser.iter().map(|p| motion * p);
+        let new = new.filter(|p| !settings.thins() || self.thinner.is_new(p));
+        self.placed.extend(new.map(|p| (p, frame)));
         let plate = Plate::new(markers, &Point3::from(motion.translation.vector));
         let is_changed = match (&self.plate, &plate) {
             (_, None) => false,
@@ -197,6 +200,30 @@ mod tests {
         for (a, b) in [(0, 1000), (7, 2500), (300, 2799)] {
             let length = |c: &[CloudPoint]| (c[a].position - c[b].position).norm();
             assert!((length(&drawn) - length(&finished)).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn with_many_lines_the_same_place_is_kept_once() {
+        let calibration = calibration::LaserLines {
+            cross: [Vec::new(), Vec::new()],
+            parallel: Vec::new(),
+        };
+        let settings = ScanSettings {
+            lines: crate::Lines::Cross(std::sync::Arc::new(calibration)),
+            ..Default::default()
+        };
+        let (mut scan, mut preview) = (Scan::default(), Preview::default());
+        for (frame, view) in (0..).zip(views()) {
+            let laser = view.laser.clone();
+            let pose = scan.add(view).expect("every frame shows enough markers");
+            preview.add(&laser, frame, &pose.motion, scan.markers(), &settings);
+        }
+        let finished = scan.finish().unwrap().object(&settings);
+        // 200 places, seen 14 times each. A place on the edge of a small cube
+        // can end up in several of them.
+        for count in [finished.len(), preview.shown().len()] {
+            assert!((200..=800).contains(&count), "{count}");
         }
     }
 

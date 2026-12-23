@@ -3,11 +3,11 @@
 use std::fs;
 use std::path::Path;
 
-use calibration::{Rectifier, StereoCalibration};
+use calibration::{LaserLine, Rectifier, StereoCalibration};
 use device::STEREO_WIDTH;
 use recon::{
     Dot, DotKind, GrayImage, LineSettings, PlaneFit, Profile, ProfileSettings, Stroke,
-    build_profile, find_dots, find_strokes,
+    build_many_lines, build_profile, find_dots, find_strokes,
 };
 
 use crate::ScanError;
@@ -28,10 +28,24 @@ pub fn laser_profile(
     left: &[u8],
     right: &[u8],
     rectifier: &Rectifier,
+    lines: Option<&[LaserLine]>,
     settings: &ProfileSettings,
 ) -> Result<Profile, ScanError> {
-    let [left, right] = laser_strokes(left, right)?;
-    Ok(build_profile(&left, &right, rectifier, settings))
+    let strokes = laser_strokes(left, right)?;
+    Ok(match_strokes(&strokes, rectifier, lines, settings))
+}
+
+/// `lines` are the lines of a pattern with many, or `None` for a single one.
+pub(crate) fn match_strokes(
+    [left, right]: &[Vec<Stroke>; 2],
+    rectifier: &Rectifier,
+    lines: Option<&[LaserLine]>,
+    settings: &ProfileSettings,
+) -> Profile {
+    match lines {
+        Some(lines) => build_many_lines(left, right, rectifier, lines, settings),
+        None => build_profile(left, right, rectifier, settings),
+    }
 }
 
 /// Pieces of laser line in the left and the right image.
@@ -59,7 +73,7 @@ pub fn board_profiles(folder: &Path, rectifier: &Rectifier) -> Result<Vec<Profil
         .take_while(|&i| path('L', i).exists())
         .map(|i| {
             let (left, right) = (read('L', i)?, read('R', i)?);
-            laser_profile(&left, &right, rectifier, &ProfileSettings::default())
+            laser_profile(&left, &right, rectifier, None, &ProfileSettings::default())
         })
         .collect()
 }

@@ -145,6 +145,8 @@ dependencies = [
  "scanning",
  "tempfile",
  "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -2274,6 +2276,7 @@ dependencies = [
  "recon",
  "recording",
  "thiserror 2.0.21",
+ "tracing",
  "tracking",
 ]
 

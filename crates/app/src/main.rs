@@ -7,6 +7,7 @@ mod cloud_view;
 mod controller;
 mod library;
 mod loading;
+mod log_file;
 mod viewer;
 
 use std::path::PathBuf;
@@ -20,6 +21,8 @@ use viewer::Viewer;
 const DEPTH_BITS: u8 = 32;
 
 fn main() -> Result<()> {
+    // The app is still useful without a log.
+    let log_problem = log_file::start().err();
     let file = std::env::args_os().nth(1).map(PathBuf::from);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -35,7 +38,7 @@ fn main() -> Result<()> {
             // Without this, Ctrl+C would end the program with the laser on.
             let window = context.egui_ctx.clone();
             ctrlc::set_handler(move || window.send_viewport_cmd(egui::ViewportCommand::Close))?;
-            Ok(Box::new(Viewer::new(context, file)?))
+            Ok(Box::new(Viewer::new(context, file, log_problem)?))
         }),
     )
     .map_err(|e| anyhow!("could not open the window: {e}"))

@@ -109,7 +109,10 @@ fn locate(
         .then_some(found)
 }
 
-fn rectify(stroke: &Stroke, map: impl Fn(Point2<f64>) -> Point2<f64>) -> Vec<Point2<f64>> {
+pub(crate) fn rectify(
+    stroke: &Stroke,
+    map: impl Fn(Point2<f64>) -> Point2<f64>,
+) -> Vec<Point2<f64>> {
     let pixel = |p: &crate::StrokePoint| Point2::new(p.x, p.row as f64);
     stroke.iter().map(|p| map(pixel(p))).collect()
 }

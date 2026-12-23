@@ -1,7 +1,7 @@
 //! Scans while frames arrive (story U-03). Reading never waits for the
 //! calculations: frames that don't fit in the queue are dropped and counted.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -15,6 +15,7 @@ use crate::ScanError;
 use crate::camera_images::{CameraImages, Detections};
 use crate::cloud::{Finished, Scan, ScanSettings};
 use crate::control::{Control, State};
+use crate::meter::{FrameRate, Meter};
 use crate::preview::{Change, MapMarker, Preview};
 use crate::source::LiveSource;
 
@@ -29,12 +30,17 @@ const IMAGE_INTERVAL: Duration = Duration::from_millis(66);
 /// Enough points to know how large the cloud is.
 const EXTENT_SAMPLE: usize = 20_000;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Progress {
     pub frames: usize,
     pub tracked: usize,
     /// Frames that came too fast to be used.
     pub dropped: usize,
+    /// Frames lost before they could be read. For a recording, frames that
+    /// are missing in it.
+    pub lost: usize,
+    /// `None` during the first moments.
+    pub rate: Option<FrameRate>,
     /// Whether the newest frame could not be placed.
     pub is_lost: bool,
     /// Markers that both cameras see in the newest frame. This can include
@@ -74,12 +80,12 @@ pub fn run_live(
     mut report: impl FnMut(Update) -> bool,
 ) -> Result<Outcome, ScanError> {
     let (sender, frames) = bounded(QUEUE_FRAMES);
-    let dropped = AtomicUsize::new(0);
+    let meter = Mutex::new(Meter::default());
     thread::scope(|scope| {
-        let dropped = &dropped;
+        let meter = &meter;
         // The queue ends when its sender is gone, so the reader must own it.
-        scope.spawn(move || read(source, sender, dropped, control));
-        let result = calculate(frames, dropped, rectifier, settings, control, &mut report);
+        scope.spawn(move || read(source, sender, meter, control));
+        let result = calculate(frames, meter, rectifier, settings, control, &mut report);
         // After an error the reader may still be running, or paused.
         control.cancel();
         result
@@ -91,10 +97,10 @@ type Queued = Result<RawFrame, ScanError>;
 fn read(
     source: &mut impl LiveSource,
     queue: Sender<Queued>,
-    dropped: &AtomicUsize,
+    meter: &Mutex<Meter>,
     control: &Control,
 ) {
-    let result = read_frames(source, &queue, dropped, control);
+    let result = read_frames(source, &queue, meter, control);
     // Laser off first, whatever happened.
     source.pause();
     control.set_source_on(false);
@@ -107,7 +113,7 @@ fn read(
 fn read_frames(
     source: &mut impl LiveSource,
     queue: &Sender<Queued>,
-    dropped: &AtomicUsize,
+    meter: &Mutex<Meter>,
     control: &Control,
 ) -> Result<(), ScanError> {
     loop {
@@ -119,6 +125,7 @@ fn read_frames(
                 if control.wait_while_paused() == State::Running {
                     control.set_source_on(true);
                     source.resume()?;
+                    lock(meter).restart();
                 }
                 continue;
             }
@@ -128,19 +135,24 @@ fn read_frames(
         let Some(frame) = source.next_frame(FRAME_TIMEOUT)? else {
             return Ok(());
         };
-        match queue.try_send(Ok(frame)) {
-            Ok(()) => {}
-            Err(TrySendError::Full(_)) => {
-                dropped.fetch_add(1, Ordering::Relaxed);
-            }
+        let (time, number) = (Instant::now(), frame.number);
+        let is_used = match queue.try_send(Ok(frame)) {
+            Ok(()) => true,
+            Err(TrySendError::Full(_)) => false,
             Err(TrySendError::Disconnected(_)) => return Ok(()),
-        }
+        };
+        lock(meter).add(time, number, is_used);
     }
+}
+
+fn lock(meter: &Mutex<Meter>) -> MutexGuard<'_, Meter> {
+    // Counts stay usable, even if another thread panicked.
+    meter.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn calculate(
     frames: Receiver<Queued>,
-    dropped: &AtomicUsize,
+    meter: &Mutex<Meter>,
     rectifier: &Rectifier,
     settings: &ScanSettings,
     control: &Control,
@@ -201,7 +213,12 @@ fn calculate(
             }
             progress.frames += 1;
         }
-        progress.dropped = dropped.load(Ordering::Relaxed);
+        {
+            let meter = lock(meter);
+            progress.dropped = meter.dropped();
+            progress.lost = meter.lost();
+            progress.rate = meter.rate();
+        }
         let shown = preview.shown();
         let sample = shown.iter().step_by(shown.len() / EXTENT_SAMPLE + 1);
         let update = Update {
@@ -232,7 +249,7 @@ fn calculate(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     use device::{STEREO_HEIGHT, STEREO_WIDTH};
     use recording::{FrameSource, RecordingError};

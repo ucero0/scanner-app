@@ -27,7 +27,7 @@ pub use video::{RawFrame, VideoCamera, VideoError, VideoFormat, VideoStream, vid
 pub enum ReadableFile {
     /// Stereo calibration, as OpenCV YAML.
     StereoCalibration,
-    /// Laser-plane calibration, in a format we have not decoded yet.
+    /// Where each laser line of the cross and parallel patterns shines.
     LaserCalibration,
     /// Temperature during calibration, as JSON.
     CalibrationTemperature,

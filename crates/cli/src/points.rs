@@ -8,7 +8,7 @@ use fusion::{CloudPoint, write_ply};
 use nalgebra::Point3;
 use recon::{LineFit, PlaneFit, Profile, ProfileSettings};
 use recording::{FrameSource, Pace, SessionReader};
-use scanning::{board_profiles, laser_profile, laser_sheet, load_rectifier};
+use scanning::{Lines, board_profiles, laser_profile, laser_sheet, load_rectifier};
 
 pub fn from_recording(
     folder: &Path,
@@ -23,6 +23,7 @@ pub fn from_recording(
     if let Some(board) = board {
         settings.sheet = Some(laser_sheet(board, &rectifier)?);
     }
+    let lines = Lines::of_recording(&reader)?;
     let mut raw = None;
     for _ in 0..=frame {
         raw = reader.next_frame(Duration::ZERO)?;
@@ -31,14 +32,17 @@ pub fn from_recording(
     let stereo = StereoFrame::new(&raw)?;
 
     let start = Instant::now();
-    let profile = laser_profile(stereo.left(), stereo.right(), &rectifier, &settings)?;
+    let lines = lines.in_frame(stereo.direction());
+    let profile = laser_profile(stereo.left(), stereo.right(), &rectifier, lines, &settings)?;
     println!("Processed in {:.1} ms", start.elapsed().as_secs_f64() * 1e3);
     print_profile(&profile);
     if profile.points.is_empty() {
         bail!("no 3D points; is the object outside the --near and --far range?");
     }
     print_extent(&profile.points);
-    if let Some(plane) = PlaneFit::new(&profile.points) {
+    if lines.is_none()
+        && let Some(plane) = PlaneFit::new(&profile.points)
+    {
         // One laser line is a flat sheet of light, whatever it hits.
         print_error("Distance from one flat sheet", &profile.points, |p| {
             plane.distance(p)

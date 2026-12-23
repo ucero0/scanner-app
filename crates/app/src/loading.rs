@@ -13,8 +13,8 @@ use fusion::{CloudPoint, Extent};
 use nalgebra::Point3;
 use recording::{Pace, SessionReader};
 use scanning::{
-    CameraImages, Control, LiveScanner, LiveSource, Outcome, ScanSettings, Update, laser_sheet,
-    load_rectifier, run_live,
+    CameraImages, Control, Lines, LiveScanner, LiveSource, Outcome, ScanSettings, Update,
+    laser_sheet, let_scanner_rest, load_rectifier, run_live,
 };
 
 use crate::library::{Kind, find_folder, laser_images};
@@ -28,7 +28,7 @@ pub enum Source {
 
 pub enum Message {
     /// A scan in progress. Its images are in `Job::take_images`.
-    Growing(Update),
+    Growing(Box<Update>),
     /// The complete cloud.
     Complete {
         points: Arc<Vec<CloudPoint>>,
@@ -97,9 +97,17 @@ impl Job {
                     }
                     report(update)
                 };
+                tracing::info!(?source, ?laser, "scan started");
                 match scan(&source, laser, settings, &control, report) {
-                    Ok(scanned) => complete(scanned.points, scanned.markers, scanned.problem),
-                    Err(error) => Message::Failed(format!("The scan failed: {error:#}")),
+                    Ok(scanned) => {
+                        let (points, problem) = (scanned.points.len(), &scanned.problem);
+                        tracing::info!(points, ?problem, "scan finished");
+                        complete(scanned.points, scanned.markers, scanned.problem)
+                    }
+                    Err(error) => {
+                        tracing::warn!("no scan: {error:#}");
+                        Message::Failed(format!("The scan failed: {error:#}"))
+                    }
                 }
             }
         });
@@ -135,7 +143,7 @@ fn run(
     let (sender, messages): (Sender<Message>, _) = channel();
     let thread = thread::spawn(move || {
         let last = work(&mut |update| {
-            let is_wanted = sender.send(Message::Growing(update)).is_ok();
+            let is_wanted = sender.send(Message::Growing(Box::new(update))).is_ok();
             context.request_repaint();
             is_wanted
         });
@@ -168,7 +176,7 @@ struct Scanned {
 fn scan(
     source: &Source,
     laser: LaserSetup,
-    settings: ScanSettings,
+    mut settings: ScanSettings,
     control: &Control,
     report: Report,
 ) -> Result<Scanned> {
@@ -177,12 +185,19 @@ fn scan(
         Source::Recording(folder) => {
             let reader = SessionReader::open(folder, Pace::RealTime)?;
             let file = reader.calibration_file(calibration.file_name())?;
+            settings.lines = Lines::of_recording(&reader)?;
             let neighbours = folder.parent();
             calculate(|| Ok(reader), &file, neighbours, settings, control, report)
         }
         Source::Scanner => {
+            let_scanner_rest();
             // The laser commands need this connection again, so it closes here.
-            let file = Scanner::connect()?.read_file(calibration)?;
+            let scanner = Scanner::connect()?;
+            let file = scanner.read_file(calibration)?;
+            settings.lines = Lines::new(laser.pattern, || {
+                Ok(scanner.read_file(ReadableFile::LaserCalibration)?)
+            })?;
+            drop(scanner);
             let recordings = find_folder(Kind::Recording);
             let start = || Ok(LiveScanner::start(laser)?);
             calculate(

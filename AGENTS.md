@@ -52,7 +52,7 @@ The HID command channel runs commands with **full rights on the scanner**. A mis
 
 - **Work by story.** Name the story ID, meet its checks, then update its status in `docs/USER_STORIES.md`. Mark it ✅ only when every check has passed.
 - **Separate facts from guesses.** Almost nothing in the reference has been tested on hardware. When a test confirms or disproves something, correct the reference and say how it was tested.
-- **Don't guess unknowns** such as direction values or the `metroExtra.bin` layout. Test them, or list them as open.
+- **Don't guess unknowns** such as unconfirmed direction values. Test them, or list them as open.
 - **Keep versions as listed** in `docs/TECH_STACK.md`. In particular `wgpu` stays at 30, as `eframe` 0.38 requires it. Update the doc if a version changes.
 - **Keep code origin clean.** No Revopoint DLLs or pasted decompiled code. No code from CloudClean, which has no licence; its protocol facts are fine.
 - **Keep recordings out of OneDrive and Git**, apart from short test extracts. Raw video is about 20 GB per minute.

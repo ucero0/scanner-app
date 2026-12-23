@@ -1,24 +1,27 @@
 //! Finds round dots: printed dark ones and bright reflective markers
 //! (story T-01).
 
+use std::ops::RangeInclusive;
+
 use nalgebra::{Point2, Vector2};
 
 use crate::GrayImage;
+use crate::crossed::{LINE_SHARE, RING_SHARE, SOFT, cores, measure_crossed};
 
 /// A pixel is dark below this share of the local average brightness.
 const DARK_SHARE: f64 = 0.6;
 /// A pixel is bright above this multiple of the local average brightness.
-const BRIGHT_SHARE: f64 = 1.5;
+pub(crate) const BRIGHT_SHARE: f64 = 1.5;
 /// Darker pixels never count as bright, whatever surrounds them.
-const MIN_BRIGHT: u8 = 50;
+pub(crate) const MIN_BRIGHT: u8 = 50;
 /// Half the size of the area used for the local average, in pixels.
 const AVERAGE_REACH: usize = 40;
 /// Accepted dot size in pixels.
-const AREA: std::ops::RangeInclusive<usize> = 30..=3000;
+pub(crate) const AREA: RangeInclusive<usize> = 30..=3000;
 /// Longest accepted shape: a round dot seen at an angle looks like an ellipse.
-const MAX_STRETCH: f64 = 2.5;
+pub(crate) const MAX_STRETCH: f64 = 2.5;
 /// How completely a shape must fill its ellipse. Ring pieces fail this.
-const FILL: std::ops::RangeInclusive<f64> = 0.9..=1.1;
+const FILL: RangeInclusive<f64> = 0.9..=1.1;
 /// The spread of a single square pixel. Whole pixels hide it, so it must be
 /// added; soft edges blur the shape by it, so it must be taken away.
 const PIXEL_SPREAD: f64 = 1.0 / 12.0;
@@ -70,19 +73,83 @@ pub struct Dot {
 /// Returns dots from top to bottom.
 pub fn find_dots(image: GrayImage<'_>, kind: DotKind) -> Vec<Dot> {
     let marked = marked_pixels(image, kind);
-    shapes(marked, image.width())
+    let cores = match kind {
+        DotKind::Dark => Vec::new(),
+        DotKind::Bright => cores(image, &marked.grid, &marked.positions),
+    };
+    let mut dots: Vec<_> = shapes(marked.positions, image)
         .iter()
         .filter(|shape| is_dot(shape))
-        // A laser line across a marker saturates it and shifts its centre.
-        .filter(|shape| kind == DotKind::Dark || !is_saturated(image, shape))
-        .filter_map(|shape| measure(image, shape))
-        .collect()
+        .filter_map(|shape| Some((shape, measure(image, shape)?)))
+        // A laser line on or beside a marker shifts its average position, so
+        // those are measured in another way.
+        .filter(|(shape, dot)| kind == DotKind::Dark || !has_line(image, shape, dot))
+        .map(|(_, dot)| dot)
+        .collect();
+    for core in &cores {
+        let (x, y) = core[core.len() / 2];
+        let place = Point2::new(x as f64, y as f64);
+        if dots.iter().any(|dot| dot.covers(&place)) {
+            continue;
+        }
+        if let Some(dot) = measure_crossed(image, core)
+            && !dots.iter().any(|other| other.covers(&dot.center))
+        {
+            dots.push(dot);
+        }
+    }
+    dots.sort_by(|a, b| a.center.y.total_cmp(&b.center.y));
+    dots
 }
 
-type Pixel = (usize, usize);
+impl Dot {
+    fn covers(&self, place: &Point2<f64>) -> bool {
+        self.share(place) <= 1.0
+    }
 
-fn is_saturated(image: GrayImage<'_>, shape: &[Pixel]) -> bool {
-    shape.iter().any(|&(x, y)| image.at(x, y) == u8::MAX)
+    /// Distance from the centre, where one means the edge.
+    pub(crate) fn share(&self, place: &Point2<f64>) -> f64 {
+        let offset = place - self.center;
+        let [u, v] = self.radii.map(|r| offset.dot(&r) / r.norm_squared());
+        u.hypot(v)
+    }
+}
+
+pub(crate) type Pixel = (usize, usize);
+
+/// Whether a part of the marker is clearly brighter than the rest, or
+/// something else is bright in the area that [`measure`] uses.
+fn has_line(image: GrayImage<'_>, shape: &[Pixel], dot: &Dot) -> bool {
+    let inside = median(shape.iter().map(|&(x, y)| image.at(x, y)).collect());
+    let is_line = |&(x, y): &Pixel| f64::from(image.at(x, y)) > LINE_SHARE * inside;
+    if shape.iter().any(is_line) {
+        return true;
+    }
+    let Some((columns, rows)) = area(image, shape) else {
+        return false;
+    };
+    let size = dot.radii[1].norm();
+    let is_outside = |&(x, y): &Pixel| {
+        let place = Point2::new(x as f64, y as f64);
+        dot.share(&place) > (size + SOFT) / size
+    };
+    rows.flat_map(|y| columns.clone().map(move |x| (x, y)))
+        .filter(is_outside)
+        .any(|(x, y)| f64::from(image.at(x, y)) > RING_SHARE * inside)
+}
+
+/// The columns and rows of a dot with its soft edge. A dot cut by the image
+/// edge would have a wrong centre, so it has none.
+fn area(
+    image: GrayImage<'_>,
+    shape: &[Pixel],
+) -> Option<(RangeInclusive<usize>, RangeInclusive<usize>)> {
+    let left = shape.iter().map(|p| p.0).min()?.checked_sub(MARGIN)?;
+    let top = shape.iter().map(|p| p.1).min()?.checked_sub(MARGIN)?;
+    let right = shape.iter().map(|p| p.0).max()? + MARGIN;
+    let bottom = shape.iter().map(|p| p.1).max()? + MARGIN;
+    let fits = right < image.width() && bottom < image.height();
+    fits.then_some((left..=right, top..=bottom))
 }
 
 /// Which pixels belong to a dot, and the same as a list, row by row.
@@ -163,11 +230,14 @@ fn around(position: usize, size: usize) -> (usize, usize) {
 }
 
 /// Groups touching marked pixels.
-fn shapes(marked: Marked, width: usize) -> Vec<Vec<Pixel>> {
-    let mut open = marked.grid;
-    let height = open.len() / width;
+pub(crate) fn shapes(positions: Vec<usize>, image: GrayImage<'_>) -> Vec<Vec<Pixel>> {
+    let (width, height) = (image.width(), image.height());
+    let mut open = vec![false; width * height];
+    for &position in &positions {
+        open[position] = true;
+    }
     let mut shapes = Vec::new();
-    for start in marked.positions {
+    for start in positions {
         if !open[start] {
             continue;
         }
@@ -239,14 +309,8 @@ impl Ellipse {
 }
 
 fn measure(image: GrayImage<'_>, shape: &[Pixel]) -> Option<Dot> {
-    let left = shape.iter().map(|p| p.0).min()?.checked_sub(MARGIN)?;
-    let top = shape.iter().map(|p| p.1).min()?.checked_sub(MARGIN)?;
-    let right = shape.iter().map(|p| p.0).max()? + MARGIN;
-    let bottom = shape.iter().map(|p| p.1).max()? + MARGIN;
-    // A dot cut by the image edge would have a wrong centre.
-    if right >= image.width() || bottom >= image.height() {
-        return None;
-    }
+    let (columns, rows) = area(image, shape)?;
+    let ((left, right), (top, bottom)) = (columns.into_inner(), rows.into_inner());
     let border = (left..=right)
         .flat_map(|x| [image.at(x, top), image.at(x, bottom)])
         .chain((top..=bottom).flat_map(|y| [image.at(left, y), image.at(right, y)]));
@@ -283,7 +347,7 @@ fn measure(image: GrayImage<'_>, shape: &[Pixel]) -> Option<Dot> {
     })
 }
 
-fn median(mut values: Vec<u8>) -> f64 {
+pub(crate) fn median(mut values: Vec<u8>) -> f64 {
     values.sort_unstable();
     values.get(values.len() / 2).copied().unwrap_or(0).into()
 }
@@ -338,21 +402,56 @@ mod tests {
         }
     }
 
-    #[test]
-    fn finds_bright_markers_but_not_those_under_the_laser() {
+    const MARKER: Point2<f64> = Point2::new(100.3, 90.6);
+
+    /// A marker of 18 pixels with a laser line, if any, as wide as `line` says,
+    /// this far from the marker's centre.
+    fn marker(line: Option<(f64, f64)>) -> Vec<Dot> {
         // Turning the picture's tones around makes the dot bright: 115 on 0.
-        let bright = |saturate: bool| {
-            let dark = draw(|x, y| (x - 100.3).hypot(y - 90.6) < 9.0);
-            let mut pixels: Vec<u8> = dark.iter().map(|p| 140 - p).collect();
-            if saturate {
-                pixels[90 * SIZE + 98] = 255;
+        let dark = draw(|x, y| (x - MARKER.x).hypot(y - MARKER.y) < 9.0);
+        let mut pixels: Vec<u8> = dark.iter().map(|p| 140 - p).collect();
+        if let Some((offset, width)) = line {
+            for (i, pixel) in pixels.iter_mut().enumerate() {
+                let (x, y) = ((i % SIZE) as f64, (i / SIZE) as f64);
+                // Slightly tilted, as the scanner shows it.
+                let away = (x - MARKER.x - offset + 0.2 * (y - MARKER.y)).abs();
+                let share = (width / 2.0 + 0.5 - away).clamp(0.0, 1.0);
+                // A marker sends back far more light than its dark ring.
+                let light = if *pixel > 60 { 200.0 } else { 80.0 };
+                *pixel = (f64::from(*pixel) + share * light).min(255.0) as u8;
             }
-            find_dots(GrayImage::new(&pixels, SIZE).unwrap(), DotKind::Bright)
-        };
-        let found = bright(false);
+        }
+        find_dots(GrayImage::new(&pixels, SIZE).unwrap(), DotKind::Bright)
+    }
+
+    #[test]
+    fn finds_bright_markers_with_and_without_a_laser_line() {
+        let found = marker(None);
         assert_eq!(found.len(), 1);
-        assert!((found[0].center - Point2::new(100.3, 90.6)).norm() < 0.05);
-        assert!(bright(true).is_empty());
+        assert!((found[0].center - MARKER).norm() < 0.05);
+        for offset in (-13..=13).map(f64::from) {
+            let found = marker(Some((offset, 3.0)));
+            // A line along the edge can hide too much of a small marker, which
+            // is then left out.
+            assert!(found.len() == 1 || offset.abs() > 4.0, "{offset}");
+            for dot in found {
+                let error = (dot.center - MARKER).norm();
+                assert!(error < 0.12, "{offset}: {error}");
+                let [long, short] = dot.radii.map(|r| r.norm());
+                assert!(long < 9.25 && short > 8.75, "{offset}: {long} {short}");
+            }
+        }
+    }
+
+    #[test]
+    fn ignores_markers_that_are_mostly_hidden_and_lines_alone() {
+        assert!(marker(Some((0.0, 16.0))).is_empty());
+        let mut pixels = vec![10; SIZE * SIZE];
+        for y in 0..SIZE {
+            pixels[y * SIZE + 95..y * SIZE + 101].fill(200);
+        }
+        let image = GrayImage::new(&pixels, SIZE).unwrap();
+        assert!(find_dots(image, DotKind::Bright).is_empty());
     }
 
     #[test]
