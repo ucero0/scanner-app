@@ -5,15 +5,15 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use calibration::Rectifier;
-use device::{RawFrame, StereoFrame};
+use device::recorded_model;
+use device_api::{RawFrame, StereoFrame};
 use nalgebra::{Isometry3, Point3};
 use recon::DotKind;
 use recording::{Pace, SessionReader};
-use scanning::{dots, recorded_rectifier};
+use scanning::{dots, process_all, recorded_rectifier};
 use tracking::{MarkerMap, MarkerSettings, locate_markers};
 
 use crate::dots::root_mean_square;
-use crate::frames::process_all;
 
 /// Turns are added up in steps of at least this many degrees. Adding every
 /// frame would also add up the tiny jitter between frames.
@@ -38,7 +38,7 @@ fn see_markers(
 
 pub fn follow(folder: &Path, settings: &MarkerSettings, save: Option<&Path>) -> Result<()> {
     let mut table = String::from(TABLE_HEADER);
-    let mut reader = SessionReader::open(folder, Pace::OnRequest)?;
+    let mut reader = SessionReader::open(folder, Pace::OnRequest, recorded_model)?;
     let model = reader.model();
     let rectifier = recorded_rectifier(&reader)?;
 
@@ -49,7 +49,7 @@ pub fn follow(folder: &Path, settings: &MarkerSettings, save: Option<&Path>) -> 
     let (mut frames, mut lost) = (0, 0);
     let (mut turned, mut reported) = (0.0, 0.0);
     let (mut errors, mut finding, mut tracking) = (Vec::new(), Duration::ZERO, Duration::ZERO);
-    let look = |raw: &RawFrame| {
+    let look = |raw: &RawFrame| -> Result<_> {
         let start = Instant::now();
         let points = see_markers(&model.stereo_frame(raw)?, &rectifier, settings)?;
         Ok((raw.time.as_secs_f64(), points, start.elapsed()))

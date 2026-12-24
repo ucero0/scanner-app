@@ -3,7 +3,7 @@
 //! Windows calls the format YUY2 1600x1200, but the bytes are two 8-bit grey
 //! images, left above right. The first 100 bytes are data, not pixels.
 
-use crate::{FrameSizeError, RawFrame, StereoFrame, VideoFormat};
+use device_api::{FrameSizeError, RawFrame, StereoFrame, VideoFormat};
 
 pub(super) const WIDTH: usize = 1600;
 pub(super) const HEIGHT: usize = 1200;

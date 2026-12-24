@@ -30,6 +30,20 @@ pub trait Link {
     fn receive(&mut self, patience: Duration) -> Result<Option<Vec<u8>>, TurntableError>;
 }
 
+/// Finds the turntable and connects to it, without moving it. Gives up early
+/// once the function it gets returns `false`.
+pub type Connect = fn(&dyn Fn() -> bool) -> Result<Box<dyn Link>, TurntableError>;
+
+impl Link for Box<dyn Link> {
+    fn send(&mut self, message: &str) -> Result<(), TurntableError> {
+        (**self).send(message)
+    }
+
+    fn receive(&mut self, patience: Duration) -> Result<Option<Vec<u8>>, TurntableError> {
+        (**self).receive(patience)
+    }
+}
+
 /// How a turn ended.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TurnEnd {

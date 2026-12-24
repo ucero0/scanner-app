@@ -5,13 +5,14 @@ use nalgebra::{Isometry3, Point3, Vector3};
 use tracking::{Plate, Pose};
 
 use crate::ScanSettings;
+use crate::cloud::View;
 use crate::thinning::Thinner;
 
 /// The plate becomes better known as more markers appear. Points are chosen
 /// again only when it changed by more than this, in millimetres.
 const PLATE_CHANGE: f64 = 0.1;
 /// Below this, in radians, the picture stays as it is instead of jumping.
-const TILT_CHANGE: f64 = 0.01;
+pub(crate) const TILT_CHANGE: f64 = 0.01;
 /// Fewer points can be stray ones instead of the object.
 const KNOWN_OBJECT: usize = 300;
 
@@ -39,26 +40,38 @@ pub struct Preview {
     plate: Option<Plate>,
     /// Moves the map to the picture. It rarely changes, so that the picture is
     /// steady while the plate is still being discovered.
-    to_picture: Isometry3<f64>,
+    to_picture: Option<Isometry3<f64>>,
     shown: Vec<CloudPoint>,
 }
 
 impl Preview {
+    /// For a map that already lies like a picture on screen.
+    pub fn in_place() -> Self {
+        Self {
+            to_picture: Some(Isometry3::identity()),
+            ..Self::default()
+        }
+    }
+
+    fn to_picture(&self) -> Isometry3<f64> {
+        self.to_picture.unwrap_or_default()
+    }
+
     pub fn shown(&self) -> &[CloudPoint] {
         &self.shown
     }
 
     pub fn add(
         &mut self,
-        laser: &[Point3<f64>],
+        view: &View,
         frame: u32,
         motion: &Isometry3<f64>,
         markers: &[Point3<f64>],
         settings: &ScanSettings,
     ) -> Change {
         let first = self.placed.len();
-        let new = laser.iter().map(|p| motion * p);
-        let new = new.filter(|p| !settings.thins() || self.thinner.is_new(p));
+        let new = view.laser.iter().map(|p| motion * p);
+        let new = new.filter(|p| !view.has_many_lines || self.thinner.is_new(p));
         self.placed.extend(new.map(|p| (p, frame)));
         let plate = Plate::new(markers, &Point3::from(motion.translation.vector));
         let is_changed = match (&self.plate, &plate) {
@@ -72,9 +85,9 @@ impl Preview {
             return Change::From(start);
         }
         if let Some(new) = &plate {
-            let tilt = new.from_map.rotation.angle_to(&self.to_picture.rotation);
-            if self.plate.is_none() || tilt > TILT_CHANGE {
-                self.to_picture = new.from_map;
+            let to_picture = self.to_picture.get_or_insert(new.from_map);
+            if new.from_map.rotation.angle_to(&to_picture.rotation) > TILT_CHANGE {
+                *to_picture = new.from_map;
             }
         }
         self.plate = plate;
@@ -101,7 +114,7 @@ impl Preview {
         if self.shown.len() < KNOWN_OBJECT {
             return Vec::new();
         }
-        let to_scanner = motion.inverse() * self.to_picture.inverse();
+        let to_scanner = motion.inverse() * self.to_picture().inverse();
         let step = self.shown.len() / KNOWN_OBJECT;
         let points = self.shown.iter().step_by(step);
         points.map(|p| to_scanner * p.position.cast()).collect()
@@ -109,10 +122,11 @@ impl Preview {
 
     /// `newest` is the place of the newest frame, if it is known.
     pub fn place_markers(&self, map: &[Point3<f64>], newest: Option<&Pose>) -> Vec<MapMarker> {
+        let to_picture = self.to_picture();
         let mut markers: Vec<_> = map
             .iter()
             .map(|marker| MapMarker {
-                position: (self.to_picture * marker).cast(),
+                position: (to_picture * marker).cast(),
                 is_in_view: false,
             })
             .collect();
@@ -122,14 +136,20 @@ impl Preview {
         markers
     }
 
+    /// Moves a place in the map to the picture.
+    pub fn place_scanner(&self, in_map: &Isometry3<f64>) -> Isometry3<f32> {
+        (self.to_picture() * in_map).cast()
+    }
+
     fn show_from(&mut self, first: usize, settings: &ScanSettings) {
         let Some(plate) = &self.plate else {
             return;
         };
+        let to_picture = self.to_picture();
         let new = self.placed[first..].iter();
         let kept = new.filter(|(p, _)| settings.keeps(plate, &(plate.from_map * p)));
         self.shown.extend(kept.map(|&(p, frame)| CloudPoint {
-            position: (self.to_picture * p).cast(),
+            position: (to_picture * p).cast(),
             frame,
             // Only the finished scan needs these.
             distance: 0.0,
@@ -154,7 +174,7 @@ mod tests {
     use nalgebra::{Translation3, UnitQuaternion};
 
     use super::*;
-    use crate::{Scan, View, test_rectifier};
+    use crate::{Scan, test_rectifier};
 
     /// Irregular places on a plate, and the top of an object 20 mm high.
     fn plate_and_object() -> (Vec<Point3<f64>>, Vec<Point3<f64>>) {
@@ -188,9 +208,37 @@ mod tests {
             View {
                 markers: markers.map(|m| scanner * m).collect(),
                 laser: laser.map(|p| scanner * (turn * p)).collect(),
+                has_many_lines: false,
             }
         };
         (0..140).map(view).collect()
+    }
+
+    #[test]
+    fn a_later_part_of_a_scan_appears_in_the_same_place() {
+        let settings = ScanSettings::default();
+        // Where an earlier part showed the markers.
+        let place = Translation3::new(12.0, -7.0, 0.0)
+            * UnitQuaternion::from_axis_angle(&Vector3::z_axis(), 0.8);
+        let (markers, _) = plate_and_object();
+        let known: Vec<_> = markers.iter().map(|m| place * m).collect();
+        let (mut scan, mut preview) = (Scan::among(&known), Preview::in_place());
+        for (frame, view) in (0..).zip(views()) {
+            let pose = scan.add(view.clone()).expect("the markers are known");
+            preview.add(&view, frame, &pose.motion, scan.markers(), &settings);
+            // From where the scanner is shown, it sees its markers where they are.
+            let scanner = preview.place_scanner(&pose.motion);
+            for &(seen, marker) in &pose.pairs {
+                let shown = preview.place_markers(scan.markers(), None)[marker].position;
+                let error = (scanner * view.markers[seen].cast::<f32>() - shown).norm();
+                assert!(error < 0.05, "{error}");
+            }
+        }
+        assert_eq!(scan.markers().len(), known.len(), "none is there twice");
+        let sum: Vector3<f32> = preview.shown().iter().map(|p| p.position.coords).sum();
+        let middle = Point3::from(sum / preview.shown().len() as f32);
+        let expected = place * Point3::new(-0.5, 4.5, 20.0);
+        assert!((middle.cast() - expected).norm() < 0.05, "{middle}");
     }
 
     #[test]
@@ -199,10 +247,10 @@ mod tests {
         let (mut scan, mut preview) = (Scan::default(), Preview::default());
         let (mut drawn, mut redraws) = (Vec::new(), 0);
         for (frame, view) in (0..).zip(views()) {
-            let laser = view.laser.clone();
+            let shown = view.clone();
             let seen = view.markers.len();
             let pose = scan.add(view).expect("every frame shows enough markers");
-            let change = preview.add(&laser, frame, &pose.motion, scan.markers(), &settings);
+            let change = preview.add(&shown, frame, &pose.motion, scan.markers(), &settings);
             let markers = preview.place_markers(scan.markers(), Some(&pose));
             assert_eq!(markers.len(), scan.markers().len());
             let in_view = markers.iter().filter(|m| m.is_in_view);
@@ -265,11 +313,11 @@ mod tests {
 
         let (mut scan, mut preview) = (Scan::default(), Preview::default());
         for (frame, view) in (0..).zip(all) {
-            let laser = view.laser.clone();
+            let shown = view.clone();
             let pose = scan.add(view);
             assert_eq!(pose.is_none(), (60..100).contains(&frame), "frame {frame}");
             if let Some(pose) = pose {
-                preview.add(&laser, frame, &pose.motion, scan.markers(), &settings);
+                preview.add(&shown, frame, &pose.motion, scan.markers(), &settings);
             }
         }
         let finished = scan.finish(&test_rectifier()).unwrap();
@@ -283,25 +331,23 @@ mod tests {
 
     #[test]
     fn with_many_lines_the_same_place_is_kept_once() {
-        let calibration = calibration::LaserLines {
-            cross: [Vec::new(), Vec::new()],
-            parallel: Vec::new(),
-        };
-        let settings = ScanSettings {
-            lines: crate::Lines::Cross(std::sync::Arc::new(calibration)),
-            ..Default::default()
-        };
-        let (mut scan, mut preview) = (Scan::default(), Preview::default());
-        for (frame, view) in (0..).zip(views()) {
-            let laser = view.laser.clone();
-            let pose = scan.add(view).expect("every frame shows enough markers");
-            preview.add(&laser, frame, &pose.motion, scan.markers(), &settings);
-        }
-        let finished = scan.finish(&test_rectifier()).unwrap().object(&settings);
-        // 200 places, seen 14 times each. A place on the edge of a small cube
-        // can end up in several of them.
-        for count in [finished.len(), preview.shown().len()] {
-            assert!((200..=800).contains(&count), "{count}");
+        let settings = ScanSettings::default();
+        // From the start, or after a while with a single line (story D-10).
+        for first in [0, 70] {
+            let (mut scan, mut preview) = (Scan::default(), Preview::default());
+            for (frame, mut view) in (0..).zip(views()) {
+                view.has_many_lines = frame >= first;
+                let shown = view.clone();
+                let pose = scan.add(view).expect("every frame shows enough markers");
+                preview.add(&shown, frame, &pose.motion, scan.markers(), &settings);
+            }
+            let finished = scan.finish(&test_rectifier()).unwrap().object(&settings);
+            // 200 places, seen 14 times each. A place on the edge of a small
+            // cube can end up in several of them.
+            assert!((200..=800).contains(&finished.len()), "{}", finished.len());
+            let single = first as usize * 20;
+            let shown = preview.shown().len() - single;
+            assert!((200..=800).contains(&shown), "{shown}");
         }
     }
 
@@ -317,7 +363,11 @@ mod tests {
         let motion = Isometry3::translation(0.0, 0.0, 300.0);
         let far = Point3::new(60.0, 0.0, -290.0);
         let mut add = |size| {
-            preview.add(&[far], 0, &motion, &square(size), &settings);
+            let view = View {
+                laser: vec![far],
+                ..View::default()
+            };
+            preview.add(&view, 0, &motion, &square(size), &settings);
             preview.shown().len()
         };
         assert_eq!(add(20.0), 0, "outside the plate known so far");

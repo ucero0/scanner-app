@@ -249,7 +249,9 @@ dependencies = [
  "bytemuck",
  "ctrlc",
  "device",
+ "device-api",
  "eframe",
+ "engine",
  "fusion",
  "nalgebra",
  "part",
@@ -266,6 +268,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "turntable",
+ "turntable-bluetooth",
 ]
 
 [[package]]
@@ -763,6 +766,8 @@ dependencies = [
  "clap",
  "ctrlc",
  "device",
+ "device-api",
+ "engine",
  "fusion",
  "image",
  "nalgebra",
@@ -775,6 +780,7 @@ dependencies = [
  "tracing-subscriber",
  "tracking",
  "turntable",
+ "turntable-bluetooth",
 ]
 
 [[package]]
@@ -933,11 +939,22 @@ version = "0.1.0"
 dependencies = [
  "calibration",
  "crossbeam-channel",
+ "device-api",
  "hidapi",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tracing",
  "windows 0.101.0",
+ "windows-core 0.101.0",
+]
+
+[[package]]
+name = "device-api"
+version = "0.1.0"
+dependencies = [
+ "calibration",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1125,6 +1142,22 @@ name = "endi"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
+
+[[package]]
+name = "engine"
+version = "0.1.0"
+dependencies = [
+ "device-api",
+ "fusion",
+ "nalgebra",
+ "part",
+ "recording",
+ "scanning",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "turntable",
+]
 
 [[package]]
 name = "enumflags2"
@@ -1899,6 +1932,13 @@ dependencies = [
  "euclid",
  "polycool",
  "smallvec",
+]
+
+[[package]]
+name = "layers"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -3033,7 +3073,7 @@ dependencies = [
 name = "recording"
 version = "0.1.0"
 dependencies = [
- "device",
+ "device-api",
  "fs4",
  "serde",
  "tempfile",
@@ -3170,7 +3210,7 @@ version = "0.1.0"
 dependencies = [
  "calibration",
  "crossbeam-channel",
- "device",
+ "device-api",
  "fusion",
  "nalgebra",
  "rayon",
@@ -3989,6 +4029,13 @@ version = "0.1.0"
 dependencies = [
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "turntable-bluetooth"
+version = "0.1.0"
+dependencies = [
+ "turntable",
  "windows 0.101.0",
 ]
 

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use device::{CalibrationFiles, CalibrationPart, Model, RawFrame, recorded_model};
+use device_api::{CalibrationFiles, CalibrationPart, Model, RawFrame};
 
 use crate::{
     CALIBRATION_FOLDER, FRAMES_FILE, FRAMES_MAGIC, FrameSource, INFO_FILE, MAX_FRAME_BYTES,
@@ -31,7 +31,13 @@ pub struct SessionReader {
 }
 
 impl SessionReader {
-    pub fn open(folder: &Path, pace: Pace) -> Result<Self, RecordingError> {
+    /// `find_model` gets the model's id from the recording. Older recordings
+    /// don't have one.
+    pub fn open(
+        folder: &Path,
+        pace: Pace,
+        find_model: impl FnOnce(Option<&str>) -> Option<Model>,
+    ) -> Result<Self, RecordingError> {
         let text = fs::read_to_string(folder.join(INFO_FILE))?;
         let info: SessionInfo =
             toml::from_str(&text).map_err(|e| RecordingError::Info(e.to_string()))?;
@@ -40,7 +46,7 @@ impl SessionReader {
         }
         let id = info.scanner.as_deref();
         let unknown = || RecordingError::UnknownScanner(id.unwrap_or_default().to_owned());
-        let model = recorded_model(id).ok_or_else(unknown)?;
+        let model = find_model(id).ok_or_else(unknown)?;
         let mut frames = BufReader::new(File::open(folder.join(FRAMES_FILE))?);
         let mut magic = [0; FRAMES_MAGIC.len()];
         if !fill(&mut frames, &mut magic)? || &magic != FRAMES_MAGIC {

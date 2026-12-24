@@ -2,18 +2,20 @@
 
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
-use device::{DepthFrame, DepthSize, FullFieldBrightness, Model, Photo, RawFrame, connect};
+use device_api::{DepthFrame, DepthSize, FullFieldBrightness, Model, Photo, RawFrame, Scanners};
 use fusion::write_colored_ply;
 use image::{ExtendedColorType, save_buffer};
-use scanning::{DepthCalibration, full_field};
+use scanning::{DepthCalibration, ShotCamera, ShotNews, Shots, Watcher, full_field};
 
-use crate::shots::{ShotCamera, read_calibration};
 use crate::video::{check_laser_allowed, watch_for_interrupt};
 
 pub fn save_frames(
+    scanners: Arc<dyn Scanners>,
     folder: &Path,
     count: u32,
     size: DepthSize,
@@ -27,18 +29,21 @@ pub fn save_frames(
     fs::create_dir(folder)
         .with_context(|| format!("could not create a new folder {}", folder.display()))?;
     let interrupted = watch_for_interrupt()?;
-    // Closed again before the camera opens, which needs its own connection.
-    let (model, calibration) = {
-        let scanner = connect()?;
-        let calibration = with_color
-            .then(|| read_calibration(&*scanner))
-            .transpose()?;
-        (
-            scanner.model(),
-            calibration.map(|(calibration, _)| calibration),
-        )
+    let model = scanners.connected_model()?;
+    let calibration = with_color
+        .then(|| DepthCalibration::read(&*scanners, model))
+        .transpose()?
+        .map(|(calibration, _)| calibration);
+    let watcher = Watcher {
+        is_wanted: &|| !interrupted.load(Ordering::Relaxed),
+        report: &|news| match news {
+            ShotNews::WaitingForVideo => {
+                println!("Waiting for a frame. The first one can take 15 seconds.");
+            }
+            ShotNews::NoAnswer => println!("A shot got no answer"),
+        },
     };
-    let mut camera = ShotCamera::open(model, size, brightness, with_color, interrupted)?;
+    let mut camera = ShotCamera::open(scanners, model, size, brightness, with_color, watcher)?;
     let start = Instant::now();
     let mut frames = Vec::new();
     let result = (0..count).try_for_each(|_| {
@@ -52,7 +57,7 @@ pub fn save_frames(
         anyhow::Ok(())
     });
     let photo = if with_color && result.is_ok() {
-        camera.photo().map(Some)
+        camera.photo().map(Some).map_err(anyhow::Error::from)
     } else {
         Ok(None)
     };

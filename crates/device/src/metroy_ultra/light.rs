@@ -9,10 +9,11 @@
 use std::thread;
 use std::time::Duration;
 
+use device_api::{CommandError, DepthSize, FullFieldBrightness, LaserSetup, ScannerLight, Surface};
+
 use super::protocol::register_command;
 use super::settings::{PAUSE_DEPTH, RESUME_DEPTH, RegisterWrite, Setting, TAKE_SHOT};
 use crate::usb::{HidLink, Link};
-use crate::{CommandError, DepthSize, FullFieldBrightness, LaserSetup, ScannerLight, Surface};
 
 /// Revo Scan leaves about this much time between commands.
 const PAUSE: Duration = Duration::from_millis(150);
@@ -166,13 +167,17 @@ impl<L: Link> Guard<L> {
 
 impl<L: Link> Drop for Guard<L> {
     fn drop(&mut self) {
-        // Shots leave the video paused, and the scanner must not stay so.
+        // As Revo Scan ends depth video: it continues after the last shot, and
+        // is paused right before the camera closes. Closing it while it ran may
+        // have made the scanner hang at the next laser start (story D-06).
         let is_video = |w: &&RegisterWrite| DEPTH_VIDEO.contains(&w.register());
-        let last = self.sent.iter().rfind(is_video);
-        let is_paused = last.is_some_and(|w| w.register() != RESUME_DEPTH);
-        let resume = is_paused.then_some(Setting::ResumeDepth);
+        let end: &[_] = match self.sent.iter().rfind(is_video) {
+            None => &[],
+            Some(last) if last.register() == RESUME_DEPTH => &[Setting::PauseDepth],
+            Some(_) => &[Setting::ResumeDepth, Setting::PauseDepth],
+        };
         // Each command is tried even if the one before it failed.
-        for setting in OFF_SEQUENCE.into_iter().chain(resume) {
+        for setting in OFF_SEQUENCE.into_iter().chain(end.iter().copied()) {
             if let Err(error) = self.apply(setting) {
                 tracing::error!(%error, ?setting, "could not turn the laser off");
             }
@@ -260,8 +265,9 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
+    use device_api::{LaserPattern, ReadError};
+
     use super::*;
-    use crate::{LaserPattern, ReadError};
 
     const ON: &str = "0x707 200 600|0x3001 7|0xb01 0|0xb05 0|0x488 0|0x903 16|0xb07 42|0xb01 1|\
                       0xb04 1|0x910 7000|0x911 200|0x48d 255|0xb08 218|0xb07 42|0xb04 1";
@@ -340,17 +346,12 @@ mod tests {
                 assert_eq!(started, fail_at.is_none());
                 let sent = on[..fail_at.map_or(on.len(), |i| i + 1)].join("|");
                 // The second command pauses. Only video resumes right after it.
-                let done = fail_at.unwrap_or(on.len());
-                let is_paused = match size {
-                    DepthSize::Small => done == 2,
-                    DepthSize::Full => done >= 2,
+                let end = match (size, fail_at.unwrap_or(on.len())) {
+                    (_, 0 | 1) => "",
+                    (DepthSize::Small, 3..) => "|0x483",
+                    _ => "|0x481 1|0x483",
                 };
-                let off = if is_paused {
-                    &format!("{OFF}|0x481 1")
-                } else {
-                    OFF
-                };
-                assert_eq!(commands.borrow().join("|"), format!("{sent}|{off}"));
+                assert_eq!(commands.borrow().join("|"), format!("{sent}|{OFF}{end}"));
             }
         }
     }

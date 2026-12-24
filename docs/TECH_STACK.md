@@ -8,8 +8,9 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Each device
 |---|---|---|
 | Scanner access | **Direct USB** | Laser modes send raw images, and the DLL can't turn them into 3D without a file we don't have |
 | Several scanners | **General traits and one list of models** (2026-12-24) | A new scanner needs its own folder and one line, see [ADDING_A_SCANNER.md](ADDING_A_SCANNER.md) |
+| Architecture | **As SolidCraft:** layers, ports and commands (2026-12-24) | Both apps work alike and may be joined one day, see [ARCHITECTURE.md](ARCHITECTURE.md) |
 | Language | **Rust** | Speed and memory safety with about 340 MB/s of video |
-| Platform | **Windows 11, 64-bit** | Your current PC. Only the video capture code depends on Windows |
+| Platform | **Windows 11, 64-bit** | Your current PC. Only the crates that talk to devices may depend on Windows |
 | First scan mode | **Single-line laser** | No ambiguity about which line is which |
 | Ways to scan | **Turntable and handheld** | Same marker tracking for both. Turntable first, because single-line mode is enough for it |
 | Audience | **Personal use, on this PC** (2026-12-21) | Practical choices win over a commercial look or wide hardware support |
@@ -32,7 +33,7 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Each device
 | Need | Library | Version | Notes |
 |---|---|---|---|
 | Commands over HID | `hidapi` | 2.6.7 | 1024-byte reports; Windows already has the driver |
-| Video capture | `windows` (Media Foundation) | 0.101.0 | Direct access gives raw frames with no hidden conversion |
+| Video capture | `windows` (Media Foundation) | 0.101.0 | Direct access gives raw frames with no hidden conversion. `windows-core`, same version, is needed by its macro for callbacks |
 | Turntable over Bluetooth | `windows` (Bluetooth LE) | 0.101.0 | Already used for video, and needs no `unsafe` here. `btleplug` would add an async runtime for the same Windows functions |
 | Raw bytes to structures | `bytemuck` | 1.25.2 | Frame metadata, binary files and points for the GPU |
 
@@ -91,13 +92,17 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Each device
 
 ## Project layout
 
+This is the layout today. How the crates may use each other, and where this is going, is in [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ```
 scanner-app/
 ├─ crates/
-│  ├─ device/       scanners: general traits, list of models, USB and video
+│  ├─ device-api/   general traits, frames, settings and errors of a scanner
+│  ├─ device/       scanners: list of models, USB and video
 │  │  └─ src/metroy_ultra/  all that is only for the MetroY Ultra
-│  ├─ turntable/    turntable commands over Bluetooth
-│  ├─ recording/    record and replay sessions
+│  ├─ turntable/    turntable commands, with a simulated one for tests
+│  ├─ turntable-bluetooth/  the connection to the real turntable
+│  ├─ recording/    record and replay sessions, and the shots of HD turns
 │  ├─ calibration/  camparam.yaml, metroExtra.bin, rectification
 │  ├─ recon/        lines, markers, matching, 3D points
 │  ├─ tracking/     scanner position, marker map, refinement
@@ -105,13 +110,15 @@ scanner-app/
 │  ├─ alignment/    fits scans of a moved object together
 │  ├─ part/         the scans of one part, as a tree on disk
 │  ├─ fusion/       merging, mesh, export
-│  ├─ cli/          test and diagnostic commands
-│  └─ app/          windows and 3D view
+│  ├─ engine/       what a user can do: scan, part, library, turntable
+│  ├─ cli/          the same commands as text, and diagnostics
+│  ├─ app/          windows and 3D view
+│  └─ layers/       checks which crate uses which
 ├─ vendor/          SolidCraft's interface kit with its egui, unchanged
 └─ testdata/        short recordings and synthetic images
 ```
 
-Only `device` and `turntable` touch hardware. Everything else also works from a recording.
+Only `device` and `turntable-bluetooth` touch hardware. Everything else also works from a recording.
 
 ## Data flow
 
@@ -130,8 +137,8 @@ flowchart LR
 ## Rules
 
 1. **Approved commands only.** A command channel can have full rights on the scanner, as on the MetroY Ultra. The app sends only listed registers with checked values, and has no firmware or free-form shell function.
-2. **Device facts stay in the device crate.** Register numbers, file names, image sizes and headers belong in the folder of that scanner. Everything else uses the general traits.
-3. **CPU first, GPU second.** Get a correct, tested version, then speed it up and compare the results.
+2. **Device facts stay in the device crate.** Register numbers, file names, image sizes and headers belong in the folder of that scanner. Everything else uses the general traits in `device-api`.
+3. **CPU first, GPU second.** Get a correct, tested version, then speed it up and compare the results. GPU code stays out of the measuring crates, see [ARCHITECTURE.md](ARCHITECTURE.md#layers).
 4. **Capture never waits.** If processing is slow, frames are dropped and counted.
 5. **Development outside OneDrive.** Raw recording is about 20 GB per minute. Drive A: had 494 GB free, C: 441 GB and B: 213 GB on 2026-12-21.
 6. **Arke stays optional.** The app only exchanges messages with it, uses none of its code (AGPL licence), and works without it.

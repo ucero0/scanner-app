@@ -2,35 +2,36 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
-use device::{
-    CalibrationFiles, CalibrationPart, DepthSize, FullFieldBrightness, connect, find_scanners,
-    not_connected,
-};
+use device::{UsbScanners, connect, find_scanners, not_connected};
+use device_api::{CalibrationFiles, CalibrationPart, DepthSize, FullFieldBrightness};
+use engine::RecordingToJoin;
 use recon::ProfileSettings;
 use scanning::{Lines, ScanSettings};
 use tracing_subscriber::EnvFilter;
 use tracking::MarkerSettings;
+use turntable::{Link, TurntableError};
+use turntable_bluetooth::BluetoothLink;
 
 mod align;
 mod calibration_folder;
 mod dots;
-mod frames;
+mod front;
 mod full_field;
+mod join;
 mod part;
 mod points;
-mod scan;
-mod shots;
 mod temperature;
 mod track;
-mod turn_scan;
 mod turntable_control;
 mod video;
 
 use crate::part::PartAction;
-use turn_scan::TurnScanArgs;
+use front::Front;
+use join::TurnScanArgs;
 use turntable_control::TurntableAction;
 use video::CameraArgs;
 
@@ -266,11 +267,17 @@ fn parse_brightness(text: &str) -> Result<FullFieldBrightness, String> {
     step.ok_or_else(|| "use a whole number from 1 to 10".into())
 }
 
+fn connect_turntable(is_wanted: &dyn Fn() -> bool) -> Result<Box<dyn Link>, TurntableError> {
+    Ok(Box::new(BluetoothLink::connect(is_wanted)?))
+}
+
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
         .with_writer(std::io::stderr)
         .init();
+    let scanners = Arc::new(UsbScanners);
+    let front = || Front::new(scanners.clone(), connect_turntable);
     match Args::parse().command {
         Command::Info => info(),
         Command::Temperature => temperature::show(),
@@ -294,7 +301,15 @@ fn main() -> Result<()> {
             } else {
                 DepthSize::Full
             };
-            full_field::save_frames(&folder, count, size, brightness, color, allow_laser)
+            full_field::save_frames(
+                scanners,
+                &folder,
+                count,
+                size,
+                brightness,
+                color,
+                allow_laser,
+            )
         }
         Command::TurnScan {
             folder,
@@ -302,8 +317,8 @@ fn main() -> Result<()> {
             brightness,
             above,
             allow_laser,
-        } => turn_scan::scan(&folder, &args, brightness, above, allow_laser),
-        Command::TurnJoin { folder, above } => turn_scan::join(&folder, above),
+        } => join::turn(&mut front(), folder, &args, brightness, above, allow_laser),
+        Command::TurnJoin { folder, above } => join::shots(&mut front(), folder, above),
         Command::Speed { seconds, camera } => video::speed(seconds, &camera),
         Command::Record {
             folder,
@@ -368,17 +383,19 @@ fn main() -> Result<()> {
                 lines: Lines::Single,
                 above,
                 keep_all,
+                ..ScanSettings::default()
             };
-            scan::build_cloud(
-                &folder,
+            let work = RecordingToJoin {
+                recording: folder,
                 settings,
-                board.as_deref(),
-                photos.as_deref(),
-                &save,
-            )
+                board,
+                photos,
+                save,
+            };
+            join::recording(&mut front(), work)
         }
         Command::Align { fixed, moved, save } => align::align(&fixed, &moved, save.as_deref()),
-        Command::Part { action } => part::perform(action),
+        Command::Part { action } => part::perform(&mut front(), action),
         Command::Track {
             folder,
             diameter,
@@ -411,7 +428,7 @@ fn info() -> Result<()> {
         bail!(not_connected());
     }
     for scanner in scanners {
-        println!("{}, serial {}", scanner.model.name(), scanner.serial());
+        println!("{}, serial {}", scanner.model.name(), scanner.serial);
     }
     Ok(())
 }

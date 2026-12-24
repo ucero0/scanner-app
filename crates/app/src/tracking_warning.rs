@@ -6,8 +6,7 @@ use scanning::{MIN_MARKERS, MIN_MARKERS_WHEN_LOST, Progress};
 
 const RED: Color32 = Color32::from_rgb(190, 35, 30);
 const FRAME_WIDTH: f32 = 6.0;
-/// Room for the distance gauge below.
-const ABOVE_BOTTOM: f32 = 96.0;
+const ABOVE_BOTTOM: f32 = 28.0;
 const MARGIN: f32 = 14.0;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -45,7 +44,7 @@ fn warning(progress: &Progress) -> Option<Warning> {
     })
 }
 
-/// Draws a red frame around the view and the warning above the distance gauge.
+/// Draws a red frame around the view and the warning at its bottom.
 pub fn draw(painter: &Painter, view: Rect, progress: &Progress) {
     let Some(warning) = warning(progress) else {
         return;

@@ -2,10 +2,10 @@
 //! first, so that a narrow window can't cut them off.
 
 use eframe::egui::{Color32, RichText, Ui};
+use engine::Phase;
 use scanning::{FrameRate, Progress};
 use solidcraft_theme::Tokens;
 
-use crate::controller::Phase;
 use crate::scan_scene::{IN_VIEW, OUT_OF_VIEW};
 
 pub const HEIGHT: f32 = 24.0;

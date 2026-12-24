@@ -1,31 +1,32 @@
 //! A stand-in for the scanner that can be unplugged, for tests (story D-06).
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use device::{CalibrationFiles, ConnectError, Model, RawFrame, VideoError, default_model};
+use device_api::other_scanner::{OtherScanner, SIZE, join, not_connected};
+use device_api::{CalibrationFiles, LaserSetup, Model, RawFrame, VideoError};
 use recording::{FrameSource, RecordingError};
 use scanning::{Light, LiveSource, Rectifier, ScanError, load_rectifier};
 
-/// It sends frames like the default model.
-const WIDTH: usize = 1600;
-const HEIGHT: usize = 1200;
+/// It sends frames like the made-up model.
+const WIDTH: usize = SIZE[0];
+const HEIGHT: usize = SIZE[1];
 pub const FRAME_BYTES: usize = 2 * WIDTH * HEIGHT;
 
 /// Two perfect cameras side by side. It fits the constants below.
-const CALIBRATION: &[u8] = br#"%YAML:1.0
+pub const CALIBRATION: &[u8] = br#"%YAML:1.0
 ---
 deviceID: "TEST0000000000L88"
 lastTime: "20260101120000"
-width: "1600"
-height: "1200"
+width: "1280"
+height: "960"
 cameraMatrixL: !!opencv-matrix
    rows: 3
    cols: 3
    dt: d
-   data: [ 1800., 0., 800., 0., 1800., 600., 0., 0., 1. ]
+   data: [ 1440., 0., 640., 0., 1440., 480., 0., 0., 1. ]
 distCoeffL: !!opencv-matrix
    rows: 5
    cols: 1
@@ -35,7 +36,7 @@ cameraMatrixR: !!opencv-matrix
    rows: 3
    cols: 3
    dt: d
-   data: [ 1800., 0., 800., 0., 1800., 600., 0., 0., 1. ]
+   data: [ 1440., 0., 640., 0., 1440., 480., 0., 0., 1. ]
 distCoeffR: !!opencv-matrix
    rows: 5
    cols: 1
@@ -55,22 +56,22 @@ pL: !!opencv-matrix
    rows: 3
    cols: 4
    dt: d
-   data: [ 1800., 0., 800., 0., 0., 1800., 600., 0., 0., 0., 1., 0. ]
+   data: [ 1440., 0., 640., 0., 0., 1440., 480., 0., 0., 0., 1., 0. ]
 pR: !!opencv-matrix
    rows: 3
    cols: 4
    dt: d
-   data: [ 1800., 0., 800., -230400., 0., 1800., 600., 0., 0., 0., 1., 0. ]
+   data: [ 1440., 0., 640., -184320., 0., 1440., 480., 0., 0., 0., 1., 0. ]
 Q: !!opencv-matrix
    rows: 4
    cols: 4
    dt: d
-   data: [ 1., 0., 0., -800., 0., 1., 0., -600., 0., 0., 0., 1800.,
+   data: [ 1., 0., 0., -640., 0., 1., 0., -480., 0., 0., 0., 1440.,
        0., 0., 0.0078125, 0. ]
 "#;
-const FOCAL: f64 = 1800.0;
+const FOCAL: f64 = 1440.0;
 const BASELINE: f64 = 128.0;
-const CENTER: [f64; 2] = [800.0, 600.0];
+const CENTER: [f64; 2] = [640.0, 480.0];
 
 /// Markers on a plate that faces the scanner, in millimetres.
 const MARKERS: [[f64; 2]; 8] = [
@@ -92,8 +93,8 @@ const LINE_WIDTH: f64 = 0.9;
 pub const OBJECT_HEIGHT: f64 = 20.0;
 
 pub fn rectifier() -> Rectifier {
-    let files = CalibrationFiles::from_iter([("camparam.yaml", CALIBRATION.to_vec())]);
-    load_rectifier(default_model(), &files).unwrap()
+    let files = CalibrationFiles::from_iter([("cameras.txt", CALIBRATION.to_vec())]);
+    load_rectifier(&OtherScanner, &files).unwrap()
 }
 
 /// Shared between a test and its scanner.
@@ -104,6 +105,7 @@ pub struct Desk {
     pub is_moved: AtomicBool,
     /// How often the laser was turned on after the start.
     pub restarts: AtomicUsize,
+    pub laser: Mutex<Option<LaserSetup>>,
 }
 
 pub struct FakeScanner {
@@ -133,11 +135,11 @@ impl FakeScanner {
     }
 }
 
-/// The left picture above the right one. `shift` moves everything in view.
+/// One frame. `shift` moves everything in view.
 fn draw(shift: [f64; 2]) -> Vec<u8> {
-    let mut data = vec![20; FRAME_BYTES];
-    let (left, right) = data.split_at_mut(WIDTH * HEIGHT);
-    for (picture, camera_x) in [(left, 0.0), (right, BASELINE)] {
+    let mut left = vec![20; WIDTH * HEIGHT];
+    let mut right = left.clone();
+    for (picture, camera_x) in [(&mut left, 0.0), (&mut right, BASELINE)] {
         // Lights every pixel within `reach` of a place that `is_bright` accepts.
         // It gets the distance from the middle, in millimetres.
         let mut light = |middle: [f64; 2],
@@ -171,7 +173,7 @@ fn draw(shift: [f64; 2]) -> Vec<u8> {
             &is_line,
         );
     }
-    data
+    join(left, right)
 }
 
 impl FrameSource for FakeScanner {
@@ -191,7 +193,7 @@ impl FrameSource for FakeScanner {
 
 impl LiveSource for FakeScanner {
     fn model(&self) -> Model {
-        default_model()
+        &OtherScanner
     }
 
     fn pause(&mut self) -> Result<Light, ScanError> {
@@ -205,17 +207,18 @@ impl LiveSource for FakeScanner {
         Ok(true)
     }
 
-    fn resume(&mut self) -> Result<(), ScanError> {
+    fn resume(&mut self, _: LaserSetup) -> Result<(), ScanError> {
         if self.check_cable().is_err() {
-            return Err(ConnectError::NotConnected("scanner".into()).into());
+            return Err(not_connected().into());
         }
         self.is_open = true;
         self.desk.restarts.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
 
-    fn set_brightness(&mut self, _: u32) -> Result<(), ScanError> {
-        Ok(())
+    fn set_laser(&mut self, laser: LaserSetup) -> Result<bool, ScanError> {
+        *self.desk.laser.lock().unwrap() = Some(laser);
+        Ok(false)
     }
 
     fn close(&mut self) {

@@ -1,7 +1,7 @@
 //! Joins what single frames show into one cloud.
 
 use calibration::Rectifier;
-use device::StereoFrame;
+use device_api::StereoFrame;
 use fusion::CloudPoint;
 use nalgebra::{Isometry3, Point3, Vector3};
 use recon::ProfileSettings;
@@ -21,6 +21,9 @@ pub struct ScanSettings {
     /// Points lower than this over the plate are removed, in millimetres.
     pub above: f64,
     pub keep_all: bool,
+    /// Markers that an earlier part of the same scan found, as it showed them, or
+    /// nothing. A live scan then appears in the same place.
+    pub known: Vec<Point3<f64>>,
 }
 
 impl Default for ScanSettings {
@@ -36,16 +39,12 @@ impl Default for ScanSettings {
             lines: Lines::Single,
             above: 1.0,
             keep_all: false,
+            known: Vec::new(),
         }
     }
 }
 
 impl ScanSettings {
-    /// Whether points that are very close together are removed.
-    pub(crate) fn thins(&self) -> bool {
-        self.lines != Lines::Single
-    }
-
     /// Whether to keep a point that was already moved to the plate.
     pub(crate) fn keeps(&self, plate: &Plate, point: &Point3<f64>) -> bool {
         self.keep_all || (plate.covers(point) && point.z >= self.above)
@@ -57,6 +56,9 @@ impl ScanSettings {
 pub struct View {
     pub markers: Vec<Point3<f64>>,
     pub laser: Vec<Point3<f64>>,
+    /// Then the next frames show the same places again, so points that are very
+    /// close together are removed.
+    pub has_many_lines: bool,
 }
 
 impl View {
@@ -65,7 +67,8 @@ impl View {
         rectifier: &Rectifier,
         settings: &ScanSettings,
     ) -> Result<Self, ScanError> {
-        Ok(Detections::new(frame, &settings.lines.line_settings())?.view(rectifier, settings))
+        let found = Detections::new(frame, &settings.lines.line_settings())?;
+        Ok(found.view(rectifier, settings, &settings.lines))
     }
 }
 
@@ -80,9 +83,27 @@ impl Scan {
     /// For shots from clearly different places, such as the stops of a
     /// turntable.
     pub fn of_shots(views: Vec<View>) -> Self {
+        Self::of_more_shots(&[], views)
+    }
+
+    /// As [`Self::of_shots`]. If markers are known already, everything is placed
+    /// by them.
+    pub(crate) fn of_more_shots(known: &[Point3<f64>], views: Vec<View>) -> Self {
         let shots: Vec<_> = views.iter().map(|v| v.markers.as_slice()).collect();
-        let map = MarkerMap::from_shots(&shots);
+        let map = if known.is_empty() {
+            MarkerMap::from_shots(&shots)
+        } else {
+            MarkerMap::from_known(known, &shots)
+        };
         Self { map, views }
+    }
+
+    /// Goes on where another scan of the same plate found these markers.
+    pub(crate) fn among(known: &[Point3<f64>]) -> Self {
+        Self {
+            map: MarkerMap::start(known),
+            views: Vec::new(),
+        }
     }
 
     /// Adds the next frame. Returns its place in the marker map, or `None` when
@@ -116,6 +137,7 @@ impl Scan {
             markers: self.markers().iter().map(|m| plate.from_map * m).collect(),
             tracked: placement.tracked(),
             plate: placement.plate,
+            has_many_lines: self.views.iter().any(|view| view.has_many_lines),
         })
     }
 
@@ -180,6 +202,8 @@ pub struct Finished {
     pub plate: Plate,
     /// How many frames have a known position.
     pub tracked: usize,
+    /// Whether any frame has.
+    has_many_lines: bool,
 }
 
 impl Finished {
@@ -189,7 +213,7 @@ impl Finished {
         let points = self.points.iter().map(|p| (p, &p.position));
         points
             .filter(|(_, p)| settings.keeps(&self.plate, p))
-            .filter(|(_, p)| !settings.thins() || thinner.is_new(p))
+            .filter(|(_, p)| !self.has_many_lines || thinner.is_new(p))
             .map(|(p, position)| CloudPoint {
                 position: position.cast(),
                 frame: p.frame,

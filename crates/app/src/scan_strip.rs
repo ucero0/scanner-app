@@ -4,14 +4,13 @@
 use std::time::Duration;
 
 use eframe::egui::{self, Align2, Id, Margin, Order, Rect, RichText, vec2};
+use engine::{Notice, Phase, ScanCommand, TurntableCommand};
 use scanning::Light;
 use solidcraft_theme::Tokens;
 use solidcraft_ui_kit::frame::Side;
 use solidcraft_ui_kit::{self as ui_kit, Button, Container, SHELL_GAP, Surface, type_face};
 
 use crate::commands::Command;
-use crate::controller::Phase;
-use crate::notice::Notice;
 
 /// The room that it takes from the top with one line.
 pub const ROOM: f32 = 52.0;
@@ -22,12 +21,17 @@ pub struct Strip<'a> {
     pub phase: Phase,
     pub laser: Light,
     pub is_table_moving: bool,
+    /// About a turn in HD, whose light can be on and which moves the table itself.
+    pub hd: Option<String>,
     pub notices: Vec<&'a Notice>,
 }
 
 impl Strip<'_> {
     fn has_controls(&self) -> bool {
-        self.phase != Phase::Ready || self.laser != Light::Off || self.is_table_moving
+        self.phase != Phase::Ready
+            || self.laser != Light::Off
+            || self.is_table_moving
+            || self.hd.is_some()
     }
 
     pub fn show(&self, context: &egui::Context, view: Rect) -> Option<Command> {
@@ -73,9 +77,17 @@ impl Strip<'_> {
                 clicked = Some(command);
             }
         };
-        if self.phase != Phase::Ready {
+        if !matches!(self.phase, Phase::Ready | Phase::HdTurn) {
             let font = type_face::semibold(tokens.font_body);
             ui.label(RichText::new(phase_name(self.phase)).font(font));
+        }
+        if let Some(hd) = &self.hd {
+            let font = type_face::semibold(tokens.font_body);
+            ui.label(RichText::new(hd).font(font));
+            let font = type_face::bold(tokens.font_body);
+            let text = RichText::new("LIGHT ON").font(font).color(tokens.warning);
+            ui.label(text);
+            button(ui, "Stop", Button::Primary, ScanCommand::Stop.into());
         }
         let laser = match self.laser {
             Light::On => Some("LASER ON"),
@@ -96,17 +108,17 @@ impl Strip<'_> {
         }
         match self.phase {
             Phase::Scanning => {
-                button(ui, "Pause", Button::Normal, Command::Pause);
-                button(ui, "Stop", Button::Primary, Command::Stop);
+                button(ui, "Pause", Button::Normal, ScanCommand::Pause.into());
+                button(ui, "Stop", Button::Primary, ScanCommand::Stop.into());
             }
             Phase::Paused => {
                 button(ui, "Resume", Button::Normal, Command::Start);
-                button(ui, "Stop", Button::Primary, Command::Stop);
+                button(ui, "Stop", Button::Primary, ScanCommand::Stop.into());
             }
-            Phase::Ready | Phase::Finishing => {}
+            Phase::Ready | Phase::HdTurn | Phase::Finishing => {}
         }
         if self.is_table_moving {
-            let stop = Command::StopTurntable;
+            let stop = TurntableCommand::Stop.into();
             button(ui, "Stop Turntable", Button::DangerOutlined, stop);
         }
         clicked
@@ -118,6 +130,7 @@ fn phase_name(phase: Phase) -> &'static str {
         Phase::Ready => "Ready",
         Phase::Scanning => "Scanning",
         Phase::Paused => "Paused",
+        Phase::HdTurn => "HD Turn",
         Phase::Finishing => "Finishing",
     }
 }

@@ -2,16 +2,17 @@
 
 use std::time::Duration;
 
+use device_api::{
+    CalibrationFiles, CalibrationPart, CommandError, ConnectError, DepthSize, FoundScanner,
+    FullFieldBrightness, LaserSetup, Model, ReadError, Scanner, ScannerLight, Temperatures,
+};
+
 use super::files::ReadableFile;
 use super::light::Light;
 use super::reader::{read_file, read_temperatures};
 use super::{MetroYUltra, REVOPOINT_PROGRAMS};
 use crate::programs::running_program;
-use crate::usb::{FoundScanner, HidLink};
-use crate::{
-    CalibrationFiles, CalibrationPart, CommandError, ConnectError, DepthSize, FullFieldBrightness,
-    LaserSetup, Model, ReadError, Scanner, ScannerLight, Temperatures,
-};
+use crate::usb::HidLink;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -22,12 +23,14 @@ pub(super) struct Connection {
 
 impl Connection {
     pub fn open(found: &FoundScanner) -> Result<Self, ConnectError> {
-        if let Some(program) = running_program(REVOPOINT_PROGRAMS)? {
+        let running = running_program(REVOPOINT_PROGRAMS)
+            .map_err(|e| ConnectError::ProcessCheck(e.to_string()))?;
+        if let Some(program) = running {
             return Err(ConnectError::InUse(program));
         }
         Ok(Self {
-            link: HidLink::open(&found.device)?,
-            serial: found.serial().to_owned(),
+            link: HidLink::open(found)?,
+            serial: found.serial.clone(),
         })
     }
 }

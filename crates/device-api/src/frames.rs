@@ -10,7 +10,8 @@ pub struct FrameSizeError {
 }
 
 impl FrameSizeError {
-    pub(crate) fn check(data: &[u8], expected: usize) -> Result<&[u8], Self> {
+    /// Returns the data if it has the expected length.
+    pub fn check(data: &[u8], expected: usize) -> Result<&[u8], Self> {
         let actual = data.len();
         (actual == expected)
             .then_some(data)

@@ -1,9 +1,10 @@
 //! The supported scanners. A new one needs its own folder beside this file and
 //! one line in [`MODELS`]; `docs/ADDING_A_SCANNER.md` has the steps.
 
+use device_api::{ConnectError, FoundScanner, Model, Scanner};
+
 use crate::metroy_ultra::MetroYUltra;
-use crate::usb::{FoundScanner, UsbDevice, list_devices};
-use crate::{ConnectError, Model, Scanner};
+use crate::usb::{UsbDevice, list_devices};
 
 /// Every supported model.
 pub static MODELS: &[Model] = &[&MetroYUltra];
@@ -38,6 +39,14 @@ pub fn connect() -> Result<Box<dyn Scanner>, ConnectError> {
     found.model.open(&found)
 }
 
+/// Connects to the first scanner of this model.
+pub fn connect_to(model: Model) -> Result<Box<dyn Scanner>, ConnectError> {
+    let found = find_scanners()?;
+    let mine = found.iter().find(|f| f.model.id() == model.id());
+    let not_connected = || ConnectError::NotConnected(model.name().to_owned());
+    model.open(mine.ok_or_else(not_connected)?)
+}
+
 /// Tells which scanners were looked for.
 pub fn not_connected() -> ConnectError {
     let names: Vec<_> = MODELS.iter().map(|m| m.name()).collect();
@@ -51,7 +60,11 @@ fn first(found: Vec<FoundScanner>) -> Result<FoundScanner, ConnectError> {
 fn recognise(models: &[Model], devices: impl IntoIterator<Item = UsbDevice>) -> Vec<FoundScanner> {
     let recognise = |device: UsbDevice| {
         let model = models.iter().copied().find(|m| m.usb_id() == device.id)?;
-        Some(FoundScanner { model, device })
+        Some(FoundScanner {
+            model,
+            serial: device.serial,
+            path: device.path,
+        })
     };
     devices.into_iter().filter_map(recognise).collect()
 }
@@ -60,8 +73,9 @@ fn recognise(models: &[Model], devices: impl IntoIterator<Item = UsbDevice>) -> 
 mod tests {
     use std::collections::HashSet;
 
+    use device_api::UsbId;
+
     use super::*;
-    use crate::usb::UsbId;
 
     fn device(id: UsbId, serial: &str) -> UsbDevice {
         UsbDevice {
@@ -88,7 +102,7 @@ mod tests {
             };
             let devices = [device(mouse, "mouse"), device(id, "A"), device(id, "B")];
             let found = recognise(MODELS, devices);
-            let serials: Vec<_> = found.iter().map(FoundScanner::serial).collect();
+            let serials: Vec<_> = found.iter().map(|f| &f.serial).collect();
             assert_eq!(serials, ["A", "B"]);
             assert!(found.iter().all(|f| f.model.id() == model.id()));
         }

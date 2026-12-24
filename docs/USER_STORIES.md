@@ -17,17 +17,17 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | Epic | Stories | Status |
 |---|---|---|
 | [0. Research](#epic-0-research) | R-01 to R-12 | ✅ Done |
-| [1. Project setup](#epic-1-project-setup) | S-01 to S-04 | S-01 to S-03 done |
-| [2. Scanner connection](#epic-2-scanner-connection-and-commands) | D-01 to D-08 | D-02 to D-04 done; D-01, D-05 to D-08 in progress |
+| [1. Project setup](#epic-1-project-setup) | S-01 to S-05 | S-01 to S-03 and S-05 done |
+| [2. Scanner connection](#epic-2-scanner-connection-and-commands) | D-01 to D-10 | D-02 to D-04 and D-10 done; D-01, D-05 to D-09 in progress |
 | [3. Video capture](#epic-3-video-capture) | V-01 to V-05 | V-01 done; V-02 to V-04 in progress |
 | [4. Recording and replay](#epic-4-recording-and-replay) | P-01 to P-03 | P-01, P-02 done |
 | [5. Calibration](#epic-5-calibration) | C-01 to C-04 | C-01 to C-03 done |
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | L-01 to L-04 done; L-05, L-06 in progress |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | X-01, X-04 done; X-02, X-03 in progress |
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-05, T-07, T-10 in progress |
-| [9. App interface](#epic-9-app-interface) | U-01 to U-11 | U-09 to U-11 done, U-01 to U-06 in progress |
+| [9. App interface](#epic-9-app-interface) | U-01 to U-12 | U-09 to U-11 done, U-01 to U-06 and U-12 in progress |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | M-01, M-02 in progress |
-| [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | H-01 to H-03 in progress |
+| [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-04 | H-01 to H-03 in progress, H-04 ⬜ |
 | [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
 | [13. Several positions](#epic-13-several-positions) | A-01 to A-10 | A-01, A-02 and A-04 to A-06 and A-08 done, A-03, A-07 and A-10 in progress |
 
@@ -92,6 +92,20 @@ As a user, I want the code that can change my scanner to be proven correct, so t
 - [ ] Proven: reading USB replies and frame headers never crashes, for any bytes up to a stated length.
 - [ ] One command runs all proofs, and the guide says when to run it.
 
+### S-05 ✅ P2: SolidCraft's architecture
+As a developer, I want the app built like SolidCraft, so that every part has one place, the window and the command line do the same, and both apps can be joined one day. *The target, its rules and today's gaps are in [ARCHITECTURE.md](ARCHITECTURE.md), decided 2026-12-24.*
+
+Each step is a change of its own. The app behaves the same after it, `check.ps1` passes, and the fixed gaps are removed from the document.
+- [x] 1. **Check:** `check.ps1` fails on a dependency that the layers don't allow. Today's gaps are listed as exceptions, and that list may only get shorter. *It asks Cargo for every use, also in tests (2026-12-24).*
+- [x] 2. **Scanner port:** the traits and general types are in `device-api`, without `hidapi` and `windows`, also in their errors. `recording` no longer uses `device`. [ADDING_A_SCANNER.md](ADDING_A_SCANNER.md) is updated. *Whoever opens a recording passes in how to find its model (2026-12-24). The programs from before and after gave identical files for a single, a cross and a parallel recording, a short turn-scan, markers and tracking.*
+- [x] 3. **Scanner passed in:** `scanning` gets the scanner and its video through the port `Scanners`, and no longer uses `device`. *Tests with a made-up scanner check the order of laser and camera at start, pause, standby, failure and end (2026-12-24). On the real scanner, 5 seconds with a single line sent the same commands as before and gave 88.6 frames per second with none lost. Pause, standby and the buttons work in the window, tried by the user.*
+- [x] 4. **Turntable port:** the Bluetooth part is in `turntable-bluetooth`, and `Remote` gets its `Link` passed in. *The simulated turntable passes all its tests (2026-12-24). The real one also turned 10 degrees and back, and ended 0.04 degrees from where it began by its own reading.*
+- [x] 5. **Engine:** the scan, the part, the library and the scan with the turntable are in `engine`, with their tests, typed errors and no `egui`. Clouds are still prepared for the graphics card on another thread, so the window doesn't freeze. *Tests run whole scans with a made-up scanner, one of them with the simulated turntable and a pause (2026-12-24). The scan code from before and after gave identical files for a single, a cross and a 3,935-frame bust recording.*
+- [x] 6. **Commands in the window:** ribbon, cards and Browser only send commands and read the session. Presses of the scanner's buttons arrive as events. The window asks the questions, such as the one about an unsaved scan. *The window can't do it any other way: everything that changes the scan, the part or the table is private to `engine` (2026-12-24). Three recordings gave the same files as before step 5. A recording and a part were opened in the real window; the user tried it with the real scanner, its buttons and the turntable, and everything worked (2026-12-24).*
+- [x] 7. **Commands in `cli`:** `part`, `turn-scan` and laser scans run through `engine`, and `recording` owns the turn-scan folders. `--allow-laser` follows from the command's effect. *A turn in HD is tested with made-up pictures and the simulated turntable, also when it is stopped halfway (2026-12-24). On the real scanner and turntable, 3 stops ran as before, see the last check.*
+- [x] Results are unchanged: files made before and after from the same recordings are identical. *On 2026-12-24 the `cli` from before and after step 7 gave identical files for laser scans with a single line, a cross, board images and photos, two HD turns (3 and 24 stops), and parts with one and two scans that were merged and given an origin. The window's scan code gave identical files for three recordings, see steps 5 and 6.*
+- [x] Connecting, laser scan, pause, all four buttons, the turntable, HD and closing during a scan still work with the real devices. *After step 6 the user tried all of it in the window except HD, and it works. After step 7, `turn-scan --only 3` took 3 HD stops: the markers fit within 0.04 mm, and the table turned exactly 45 degrees by its own reading (2026-12-24). The change of laser mode during a scan came in between and has its own checks in D-10.*
+
 ## Epic 2: Scanner connection and commands
 
 ### D-01 ⬜ P1: Find the scanner
@@ -136,6 +150,7 @@ As a user, I want the app to survive an unplugged cable or scanner reset, so tha
 - [ ] The app detects a lost scanner or stalled video and reports it.
 - [x] After reconnection it replays the full start-up sequence. On 2026-12-23 the user pulled the cable during a pause. Resume, 34 seconds after the loss, opened the camera at the first try, and the scan went on for 90 seconds.
 - [ ] The scan so far can be continued or saved. Continuing works on the scanner: in `scans/scan-6.ply`, points from before and after the cable was pulled are typically 0.035 mm apart, the same as within a stretch without a break (0.037 mm). Saving while the scanner is still gone is tested offline only.
+- [ ] A laser scan right after Full-field HD starts. *On 2026-12-24 it hung the scanner: changing the video mode takes it 13 to 15 seconds, and the app closed the camera after 5. It also closed the HD video without pausing it first, as Revo Scan does. With both corrected, the laser video did start after 13.2 seconds, but then the computer's USB controller failed. Our app had not closed the HD cameras cleanly. It now closes them in the order of Revo Scan's SDK. The first try with that worked: `turn-scan`, then 5 seconds of laser video without a lost frame or a USB failure. Still to be repeated from the window, right after HD and with the external drive connected.*
 
 How it works since 2026-12-23: when the video stops, no image comes for 2 seconds, an image arrives incomplete or a USB command fails, the app closes the camera and pauses the scan with a message. Points and markers stay in memory. Resume always starts the camera and the whole laser sequence again, not sooner than 3 seconds after the camera closed. If that fails, the scan stays paused and Resume can be pressed again. Stop, then Save, keeps what is there. A damaged recording still ends the scan and keeps its points.
 
@@ -184,6 +199,17 @@ As a developer, I want to add a scanner without touching the rest of the app, so
 - [x] Results are unchanged. *On 2026-12-24 the program from before and after gave identical files for two full laser turns, one of them with photos, a turn-scan of 24 stops, tracking, markers and board images.*
 - [ ] The MetroY Ultra still works with it: connecting, laser scan, pause, buttons, HD and colour. *Tried on 2026-12-24: connecting, four single-line scans, pauses and all four buttons work. Not tried yet: cross and parallel lines, HD, colour and recording.*
 - [ ] A second real scanner is supported.
+
+### D-10 ✅ P1: Change the laser mode during a scan
+As a user, I want to change the object type and the laser lines in the middle of a scan, because one object can have different materials.
+- [x] "Object" and "Laser" can be changed while scanning and during a pause. Everything stays one scan. *Tested with made-up scanners (2026-12-24).*
+- [x] Every frame is calculated with the lines that were on when it was taken. Once a frame with many lines is in the scan, close points are thinned out in the whole scan.
+- [x] The camera stays open and nothing new is sent: it is the start sequence again, as for a new scan after another. The laser is off for a moment meanwhile, about 3 seconds in all.
+- [x] If the turntable is turning for the scan, it stops, goes back a little and then finishes the turn. *Tested with the simulated turntable (2026-12-24).*
+- [x] It works with the real scanner. *The user changed four times in one scan of 2 minutes: normal to dark, cross to single, dark to normal, and single to cross. It gave 553,439 points without an error (2026-12-24).*
+- [x] The frames right after a change already show the new pattern. *Judged by the user in the window, not measured.*
+
+**Not tried on the real scanner:** parallel lines and shiny objects, which use the same sequence with other values, and a change while the table turns for the scan. In the user's scan the table was turned by its own button, so it didn't have to stop and go back.
 
 ## Epic 3: Video capture
 
@@ -389,14 +415,15 @@ As a user, I want to flip the object or change the scanner angle, so that I can 
 - [ ] Separate scans are aligned using shared markers or shared shape. *Split into the stories of [epic 13](#epic-13-several-positions).*
 
 ### T-10 🔨 P3: Control the turntable
-As a user, I want the app to turn the table and stop after a full turn. The turntable is Revopoint's dual-axis one (`REVO_DUAL_AXIS_TABLE`, Bluetooth). Its protocol is in [revoturntable](https://github.com/ucero0/revoturntable), `spec/protocol.yaml`.
+As a user, I want the app to turn the table and stop it after a full turn. The turntable is Revopoint's dual-axis one (`REVO_DUAL_AXIS_TABLE`, Bluetooth). Its protocol is in [revoturntable](https://github.com/ucero0/revoturntable), `spec/protocol.yaml`.
 - [x] The app finds it, connects, and reads its version and position. Tested on the real one on 2026-12-23, from the command line and in the window; connecting takes 4 to 8 s.
 - [x] A table that is already turning when the app connects is noticed, and can be stopped. It happened in the first test: the table was turning by itself, 42 s per turn. The real one stopped at once and reported its angle.
 - [x] Turning and tilting work on the real one from the command line (2026-12-23, empty plate). Turns of 10° and −10° at 60 s per turn took 1.7 s each and ended within 0.01° of their targets, by the table's own report. A tilt to 5° ended at 4.7°, and level at 0.7°.
 - [x] Start, stop, speed and angle work from the buttons in the window. The user tested them on the real table on 2026-12-23, and saw Stop turntable stop it at once.
 - [x] The direction is known: positive angles turn the table clockwise, seen from above. Watched by the user on 2026-12-23.
 - [x] The checkbox "Use turntable" next to the scan buttons decides whether Start, Pause, Resume and Stop count for the table too. It is off by default. Ticking it connects the table without moving it (tried with the real table on 2026-12-23).
-- [x] A scan with the scanner turns the table once and then stops. The table waits until the scanner knows its position, stops during a pause and then does the rest of the turn. *Tried twice on the real ones on 2026-12-23, each time with one pause; every frame was tracked. In the first scan 1.5 degrees were missing at the pause, because the table rolls on for 0.25 s after the laser goes off. Now it goes back a little before the rest: in the second scan no step without a frame was larger than 0.15 degrees.*
+- [x] A scan with the scanner turns the table once and then stops it. The table waits until the scanner knows its position, stops during a pause and then does the rest of the turn. *Tried twice on the real ones on 2026-12-23, each time with one pause; every frame was tracked. In the first scan 1.5 degrees were missing at the pause, because the table rolls on for 0.25 s after the laser goes off. Now it goes back a little before the rest: in the second scan no step without a frame was larger than 0.15 degrees.*
+- [ ] After a full turn the scan is paused instead of ended, so that another turn can complete it: with a tilted table, another object type or another method, laser or HD. Resume begins the next turn, and Stop joins everything into one scan. *Asked for by the user and built on 2026-12-24. Tested without the scanner: a second turn after a pause with simulated devices, and joining with recordings. Two turns in HD (`h3-turn-full-1` and `-2`) placed all 48 stops, the worst within 0.084 mm. A laser scan and a turn in HD of the same black profile (`h3-black-laser`, `h3-black-hd`) shared all 30 markers; laser points are typically 0.10 mm from the nearest HD point, whose own spacing is 0.15 mm. Not yet tried on the scanner, nor with a tilted table. Going from HD to the laser in one scan is the change after which USB has failed before, see D-06; if the laser is lost, the scan is paused again and keeps its parts.*
 - [x] The table stops when the app closes. Tested by the user on the real table on 2026-12-23; afterwards it stood still.
 
 The app never uses the turntable's continuous mode, because the table would go on turning if the connection broke.
@@ -441,9 +468,10 @@ As a user, I want points to appear as I scan, and to rotate, pan and zoom.
 ### U-04 🔨 P1: Distance guide
 As a user, I want to see if I'm too close or too far, and to choose which distances are kept, because the error grows with the square of the distance.
 - [x] A gauge shows the distance during a scan: red under 200 mm, green to 300, yellow to 400, red beyond. 200 to 400 mm is Revopoint's working distance. Only the object counts: laser points inside the marker area and more than 1 mm above the plate.
-- [x] One line says whether the object is being scanned well: good distance, less precise, too close, too far, left out by the filter, laser not on the object, or position unknown. When the laser leaves the object, the distance comes from what was scanned so far. Tried with `m4-object-01`.
+- [x] The gauge is small and upright beside the Browser, with far above, so that it doesn't cover the object. *Asked for by the user on 2026-12-24.*
+- [x] The number above the gauge says by its colour whether the object is being scanned well. Green: good distance. Yellow: less precise, or the laser is not on the object. Red: too close, too far, left out by the filter, or position unknown. When the laser leaves the object, the distance comes from what was scanned so far. *The words and the background were removed at the user's wish on 2026-12-24.*
 - [x] Two sliders choose which laser points are kept, from 150 to 600 mm, starting at 200 to 400. Changes during a scan count for new points. Markers always count, so tracking goes on. The app says when more than 5% of the object's points are left out. Nothing new is sent to the scanner.
-- [ ] The gauge and the sliders are tried with the scanner itself. The gauge showed "good distance" on the black profile (264 to 274 mm), and "The laser is not on the object" in a turn that found nearly nothing (2026-12-23). The other messages and moving the sliders are open.
+- [ ] The gauge and the sliders are tried with the scanner itself. The gauge, then still with words, showed a good distance on the black profile (264 to 274 mm), and that the laser was not on the object in a turn that found nearly nothing (2026-12-23). The other states and moving the sliders are open.
 - [ ] The green limit is confirmed. In `m4-object-01`, points scatter about 0.04 mm around a smooth surface at 250 to 300 mm, and 0.07 to 0.08 mm at 325 to 375 mm. Results under 250 mm are mixed.
 - [ ] The distance is compared with a ruler. It is measured from the cameras, not from the front of the scanner.
 - [x] Saved scans keep the distance of every point to the cameras.
@@ -506,6 +534,15 @@ As a user, I want the same mouse controls as in SolidCraft.
 - [x] The compass turns the view, looks along an axis, and at a second click from the other side. The bar at the bottom has orbit, pan, zoom, fit and home.
 - [x] The preset, theme and grid are remembered, in `logs/window.toml`.
 - [x] The controls work with a real mouse. *Tried by the user on 2026-12-23.*
+
+### U-12 🔨 P1: Follow the scanner's view
+As a user, I want the 3D view to show the scan from where the scanner is, so that I see what it sees while I scan. *Asked for by the user on 2026-12-24, as the next story after pausing between turns (T-10).*
+- [x] While scanning, the 3D view looks from the place and in the direction of the scanner, and moves along with it. This works with laser scans and with turns in HD. *Built on 2026-12-24. The place is halfway between the two cameras, looking straight ahead. Tried in the window with recordings: in `h3-turn-full-1` the bust and the markers are where the colour photo shows them, and `x4-cross-turn-01` turns as in its camera images.*
+- [x] Zooming, shifting or turning the view moves it beside the scanner, and it goes on following from there, like a second camera mounted on the scanner. *Changed at the user's wish on 2026-12-24; before, this switched it off. Tried in the window with `x4-cross-turn-01` and simulated mouse input: a turn, a shift and a zoom stayed while the table turned on.*
+- [ ] Fit or a double click goes back to exactly what the scanner sees. So does a new scan. Choosing a side, such as Top or Home, leaves the scanner. *Built and covered by tests, not yet tried by hand.*
+- [ ] A button switches it on and off with one click, and shows which it is. *It is "Follow Scanner" in the bar below the 3D view, on when the app starts. Not yet clicked by hand.*
+- [x] The view moves smoothly, and stays where it is while the scanner's position is unknown. When the scan is finished, it shows the whole object upright. *Tested without the scanner.*
+- [ ] It is tried with the scanner itself.
 
 ## Epic 10: Fusion and mesh
 
@@ -575,8 +612,20 @@ Revo Scan 6.4.5 offers colour only in its turntable mode (tried on 2026-12-23). 
 - [x] A dark object works too: on a black aluminium profile at brightness 10, all 24 stops found their place (`h3-black-hd`, 2026-12-23).
 - [x] A laser scan gets its colours from the photos of a turn-scan (`scanner scan --photos`). On the black profile, all 30 markers of both turns matched within 0.031 mm and 99.94% of the points got a colour (`h3-black-laser`, 2026-12-23). Details: [METROY_ULTRA.md](devices/METROY_ULTRA.md), section 8.
 - [ ] The size is checked on an object with known measures.
-- [ ] The app's window shows the colours.
+- [x] The app's window shows the colours. *Seen on 2026-12-24 with the saved result of a turn of 3 stops (`d06-hd-clean-close`).*
+- [x] A turn in HD can be started in the window. "HD Turn" is a method in the Scan Settings, beside the laser lines, and is offered when the turntable is connected. The object type sets its brightness: 1 for normal and shiny objects, 10 for dark ones; shiny is not tried yet. *Built on 2026-12-24 and tested without the scanner: progress and Stop are above the 3D view, a stopped turn joins the shots it has, and "Save" adds the result to the part with its colours. On the scanner the user then ran a turn from the window, stopped it after 22 of 24 stops, and all 22 were joined (`hd-1`).*
+- [ ] During a turn in HD the window shows every stop as it is taken: the points in their colours, the markers in view in green, both infrared images with the markers found, the colour photo and the depth. *Built on 2026-12-24 and tested with the shots of `hd-1`: each stop takes 0.2 to 0.3 s to show, on its own thread, so the turn does not wait for it. The view has a quarter of the points; the result still uses all, and is the same file as before. Not yet seen during a turn on the scanner.*
 - [ ] The model gets an image texture. *Needs a mesh, M-03.*
+
+### H-04 ⬜ P3: Continuous HD
+As a user, I want to scan in HD while the scanner or the table keeps moving, without a stop for every shot. *Asked for by the user on 2026-12-24. Needs H-01.*
+
+What we know: the scanner sends HD as a running video of about 8 frames per second, but reliably only at 800x600. Every start gives depth. Nothing is known yet about frames taken during movement.
+- [ ] We know how fast the table and a hand may move before the depth gets worse.
+- [ ] Every frame finds its place by its markers, and frames without a place are left out.
+- [ ] A turn of the table without stops gives one cloud, compared with a turn with stops of the same object.
+- [ ] It works by hand.
+- [ ] It can be chosen in the window, and the points appear while scanning.
 
 ## Epic 12: Release
 

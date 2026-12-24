@@ -7,11 +7,11 @@ use std::time::{Duration, Instant};
 
 use calibration::Rectifier;
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
-use device::{Model, RawFrame};
+use device_api::{Model, RawFrame};
 use fusion::{CloudPoint, Extent};
+use nalgebra::Isometry3;
 use rayon::prelude::*;
 
-use crate::ScanError;
 use crate::camera_images::{CameraImages, Detections};
 use crate::cloud::{Finished, Scan, ScanSettings};
 use crate::control::{Control, Light, State};
@@ -19,6 +19,7 @@ use crate::distance::{Distance, Guide, Sight, keep_range, median};
 use crate::meter::{FrameRate, Meter};
 use crate::preview::{Change, MapMarker, Preview};
 use crate::source::LiveSource;
+use crate::{Lines, ScanError};
 
 /// Frames waiting for calculation: about a third of a second, or 120 MB.
 const QUEUE_FRAMES: usize = 32;
@@ -75,6 +76,9 @@ pub struct Update {
     pub extent: Extent,
     /// Every marker found so far.
     pub markers: Vec<MapMarker>,
+    /// Where the scanner is now, see [`Rectifier::scanner`]. `None` while that is
+    /// unknown.
+    pub scanner: Option<Isometry3<f32>>,
     /// What the cameras saw last. Not in every update.
     pub images: Option<CameraImages>,
     pub progress: Progress,
@@ -128,7 +132,8 @@ pub fn run_live(
 }
 
 enum Queued {
-    Frame(RawFrame),
+    /// With the lines that it can show, or `None` if the settings have them.
+    Frame(RawFrame, Option<Lines>),
     /// More frames can follow.
     Lost(ScanError),
     /// Always the last one.
@@ -199,12 +204,14 @@ fn read_frame(
     meter: &Mutex<Meter>,
     control: &Control,
 ) -> Result<bool, ScanError> {
-    source.set_brightness(control.brightness())?;
+    if source.set_laser(control.laser())? {
+        lock(meter).restart();
+    }
     let Some(frame) = source.next_frame(FRAME_TIMEOUT)? else {
         return Ok(false);
     };
     let (time, number) = (Instant::now(), frame.number);
-    let is_used = match queue.try_send(Queued::Frame(frame)) {
+    let is_used = match queue.try_send(Queued::Frame(frame, source.current_lines())) {
         Ok(()) => true,
         Err(TrySendError::Full(_)) => false,
         Err(TrySendError::Disconnected(_)) => return Ok(false),
@@ -226,10 +233,15 @@ fn sit_out_pause(
             source.close();
             control.set_light(Light::Off);
         }
+        if control.is_camera_wanted() {
+            source.close();
+            control.set_light(Light::Off);
+            control.camera_closed();
+        }
     }
     if control.state() == State::Running {
         control.set_light(Light::On);
-        source.resume()?;
+        source.resume(control.laser())?;
         lock(meter).restart();
     }
     Ok(())
@@ -249,9 +261,12 @@ fn calculate(
     control: &Control,
     report: &mut impl FnMut(News) -> bool,
 ) -> Result<Outcome, ScanError> {
-    let finder = settings.lines.line_settings();
-    let mut scan = Scan::default();
-    let mut preview = Preview::default();
+    let known = &settings.known;
+    let (mut scan, mut preview) = if known.is_empty() {
+        (Scan::default(), Preview::default())
+    } else {
+        (Scan::among(known), Preview::in_place())
+    };
     let mut progress = Progress::default();
     let mut guide = Guide::default();
     let mut newest_pose = None;
@@ -269,7 +284,7 @@ fn calculate(
         // Frames before a problem still count.
         for queued in batch {
             match queued {
-                Queued::Frame(raw) => raws.push(raw),
+                Queued::Frame(raw, lines) => raws.push((raw, lines)),
                 Queued::Lost(error) => lost = Some(error),
                 Queued::Failed(error) => interrupted = Some(error),
             }
@@ -277,9 +292,10 @@ fn calculate(
         let range = control.range();
         let seen: Result<Vec<_>, ScanError> = raws
             .par_iter()
-            .map(|raw| {
-                let found = Detections::new(&model.stereo_frame(raw)?, &finder)?;
-                let mut view = found.view(rectifier, settings);
+            .map(|(raw, lines)| {
+                let lines = lines.as_ref().unwrap_or(&settings.lines);
+                let found = Detections::new(&model.stereo_frame(raw)?, &lines.line_settings())?;
+                let mut view = found.view(rectifier, settings, lines);
                 let sight = Sight::new(&view, rectifier);
                 keep_range(&mut view, &range, rectifier);
                 Ok(((view, sight), found))
@@ -288,7 +304,7 @@ fn calculate(
         let (views, mut found): (Vec<_>, Vec<_>) = seen?.into_iter().unzip();
         let is_due = last_images.is_none_or(|time| time.elapsed() >= IMAGE_INTERVAL);
         let images = match (raws.last(), found.pop()) {
-            (Some(raw), Some(found)) if is_due => {
+            (Some((raw, _)), Some(found)) if is_due => {
                 last_images = Some(Instant::now());
                 Some(CameraImages::new(&model.stereo_frame(raw)?, found))
             }
@@ -308,9 +324,7 @@ fn calculate(
                 progress.tracked += 1;
                 let frame = progress.frames as u32;
                 let markers = scan.markers();
-                if preview.add(&view.laser, frame, &pose.motion, markers, settings)
-                    == Change::Everything
-                {
+                if preview.add(view, frame, &pose.motion, markers, settings) == Change::Everything {
                     start = None;
                 }
             }
@@ -340,6 +354,9 @@ fn calculate(
             points: shown[start.unwrap_or(0)..].to_vec(),
             extent: Extent::new(sample.map(|p| &p.position)),
             markers: preview.place_markers(scan.markers(), newest_pose.as_ref()),
+            scanner: newest_pose
+                .as_ref()
+                .map(|pose| preview.place_scanner(&(pose.motion * rectifier.scanner()))),
             images,
             progress,
         };
@@ -367,12 +384,14 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use device::{CommandError, ConnectError, ReadError, VideoError};
+    use device_api::other_scanner::{OtherScanner, SIZE};
+    use device_api::{
+        CommandError, ConnectError, LaserPattern, LaserSetup, ReadError, Surface, VideoError,
+    };
     use recording::{FrameSource, RecordingError};
 
     use super::*;
     use crate::DistanceRange;
-    use crate::other_scanner::{OtherScanner, SIZE};
 
     /// Dark frames, or an error once they run out. Notes what happened to it.
     #[derive(Default)]
@@ -387,6 +406,7 @@ mod tests {
         /// Shared with the test, which pulls the cable.
         is_unplugged: Arc<AtomicBool>,
         is_open: bool,
+        laser: Option<LaserSetup>,
         events: Arc<Mutex<Vec<String>>>,
     }
 
@@ -457,22 +477,22 @@ mod tests {
             self.note("close");
         }
 
-        fn resume(&mut self) -> Result<(), ScanError> {
+        fn resume(&mut self, laser: LaserSetup) -> Result<(), ScanError> {
             if self.is_unplugged() {
                 self.note("failed resume");
                 return Err(ConnectError::NotConnected("scanner".into()).into());
             }
             self.is_paused = false;
             self.note(if self.is_open { "resume" } else { "restart" });
-            Ok(())
+            self.set_laser(laser).map(drop)
         }
 
-        fn set_brightness(&mut self, level: u32) -> Result<(), ScanError> {
-            let text = format!("brightness {level}");
-            if !self.events.lock().unwrap().contains(&text) {
-                self.note(text);
+        fn set_laser(&mut self, laser: LaserSetup) -> Result<bool, ScanError> {
+            let before = self.laser.replace(laser);
+            if before != Some(laser) {
+                self.note(format!("{:?} {}", laser.surface, laser.brightness));
             }
-            Ok(())
+            Ok(before.is_some_and(|before| before.surface != laser.surface))
         }
     }
 
@@ -486,8 +506,19 @@ mod tests {
         run_live(&mut source, &rectifier, &settings, control, report)
     }
 
+    fn laser(surface: Surface, brightness: u32) -> LaserSetup {
+        LaserSetup {
+            pattern: LaserPattern::Single,
+            surface,
+            brightness,
+        }
+    }
+
     fn control() -> Control {
-        Control::new(255, DistanceRange::working(&OtherScanner))
+        Control::new(
+            laser(Surface::Normal, 255),
+            DistanceRange::working(&OtherScanner),
+        )
     }
 
     fn dark(left: usize) -> Dark {
@@ -564,7 +595,7 @@ mod tests {
         let events = source.events.clone();
         let result = run(source, &control(), |_| true);
         assert!(matches!(result, Err(ScanError::Recording(_))));
-        assert_eq!(*events.lock().unwrap(), ["brightness 255", "close"]);
+        assert_eq!(*events.lock().unwrap(), ["Normal 255", "close"]);
     }
 
     /// Waits for the next loss, and checks that everything is off then.
@@ -622,7 +653,7 @@ mod tests {
             assert!(control.light() == Light::On && losses.is_empty());
         });
         let expected = [
-            "brightness 255",
+            "Normal 255",
             "close",
             "pause",
             "failed resume",
@@ -646,7 +677,7 @@ mod tests {
             thread::sleep(4 * PAUSE_CHECK);
             assert!(losses.is_empty());
         });
-        let expected = ["brightness 255", "pause", "close", "pause", "finish"];
+        let expected = ["Normal 255", "pause", "close", "pause", "finish"];
         assert_eq!(events, expected);
     }
 
@@ -695,6 +726,24 @@ mod tests {
     }
 
     #[test]
+    fn something_else_gets_the_scanner_during_a_pause() {
+        let control = control();
+        let events = events_with_user(dark(usize::MAX), &control, |_, _| {
+            thread::sleep(Duration::from_millis(50));
+            control.pause();
+            control.let_go_of_camera();
+            assert!(control.is_paused() && control.light() == Light::Off);
+            control.resume();
+            thread::sleep(Duration::from_millis(100));
+            assert_eq!(control.light(), Light::On);
+        });
+        let expected = ["Normal 255", "pause", "close", "restart", "finish"];
+        assert_eq!(events, expected);
+        // It must not wait for ever when the scan is over.
+        control.let_go_of_camera();
+    }
+
+    #[test]
     fn an_unconfirmed_pause_is_told_and_keeps_the_source_open() {
         let source = Dark {
             is_unconfirmed: true,
@@ -710,7 +759,7 @@ mod tests {
             thread::sleep(Duration::from_millis(100));
             assert_eq!(control.light(), Light::On);
         });
-        assert_eq!(events, ["brightness 255", "pause", "resume", "finish"]);
+        assert_eq!(events, ["Normal 255", "pause", "resume", "finish"]);
     }
 
     #[test]
@@ -738,10 +787,12 @@ mod tests {
                 while control.light() == Light::On {
                     assert!(start.elapsed() < Duration::from_secs(10));
                 }
-                control.set_brightness(100);
+                control.set_laser(laser(Surface::Dark, 100));
                 control.resume();
                 wait_for(4);
                 assert!(control.light() == Light::On);
+                control.set_laser(laser(Surface::Shiny, 90));
+                wait_for(5);
                 control.stop();
                 // Too late: a stopped scan stays stopped.
                 control.resume();
@@ -752,10 +803,11 @@ mod tests {
             assert!(control.light() == Light::Off);
         });
         let expected = [
-            "brightness 255",
+            "Normal 255",
             "pause",
             "resume",
-            "brightness 100",
+            "Dark 100",
+            "Shiny 90",
             "finish",
         ];
         assert_eq!(*events.lock().unwrap(), expected);

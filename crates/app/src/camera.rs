@@ -1,8 +1,8 @@
-//! A camera that circles around a point, with z up.
+//! A camera that circles around a point, with z up, or looks as the scanner does.
 
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 
-use nalgebra::{Matrix4, Point3, Vector2, Vector3};
+use nalgebra::{Isometry3, Matrix4, Point3, UnitQuaternion, Vector2, Vector3};
 
 /// Height of the view, as an angle.
 const FIELD_OF_VIEW: f32 = FRAC_PI_4;
@@ -13,6 +13,11 @@ const TURN_SPEED: f32 = 0.008;
 const ZOOM_SPEED: f32 = 0.003;
 /// A button press zooms as much as this much scrolling, about 15%.
 const BUTTON_SCROLL: f32 = 50.0;
+/// How fast a tilted picture gets upright again, per point of mouse movement.
+const LEVEL_SPEED: f32 = 0.01;
+/// Nearer than this to a wanted place, in millimetres and radians, the camera is
+/// there. Looking straight down is never reached closer.
+const ARRIVED: (f64, f64) = (0.1, 0.002);
 /// Millimetres.
 const DISTANCES: std::ops::RangeInclusive<f32> = 1.0..=10_000.0;
 
@@ -23,6 +28,11 @@ pub struct Camera {
     /// Direction from the target to the camera, in radians.
     yaw: f32,
     pitch: f32,
+    /// Turns the picture around its middle. Only the scanner is held tilted.
+    roll: f32,
+    /// While it follows the scanner, it turns around its own axes, because z need
+    /// not be up on the screen.
+    is_following: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +51,8 @@ impl Camera {
             distance: 0.0,
             yaw: 0.0,
             pitch: 0.0,
+            roll: 0.0,
+            is_following: false,
         };
         camera.look_from(Side::Corner);
         camera.show(center, radius);
@@ -66,10 +78,126 @@ impl Camera {
             Side::Front => (-FRAC_PI_2, 0.0),
             Side::Right => (0.0, 0.0),
         };
+        self.level();
     }
 
-    /// Turns with the mouse, as if the object was being held.
+    /// Makes the picture upright, with z up.
+    pub fn level(&mut self) {
+        self.roll = 0.0;
+        self.is_following = false;
+    }
+
+    /// Leaves the scanner, but the picture stays the same.
+    pub fn stop_following(&mut self) {
+        self.is_following = false;
+    }
+
+    pub fn is_following(&self) -> bool {
+        self.is_following
+    }
+
+    /// How the camera moved since `before`, seen from there.
+    pub fn moved_since(&self, before: &Self) -> Isometry3<f64> {
+        before.scanner_place().inverse() * self.scanner_place()
+    }
+
+    /// Goes this share of the way to where the scanner is, which looks along its z
+    /// axis with y down. The user can then turn around `object`. Returns whether
+    /// it is there.
+    pub fn approach(
+        &mut self,
+        scanner: &Isometry3<f64>,
+        object: Option<Point3<f32>>,
+        share: f32,
+    ) -> bool {
+        let eye = Point3::from(scanner.translation.vector.cast::<f32>());
+        let ahead = (scanner.rotation * Vector3::z()).cast();
+        let distance = object.map(|object| (object - eye).dot(&ahead));
+        let distance = distance.filter(|distance| DISTANCES.contains(distance));
+        let wanted = Self::at(scanner, distance.unwrap_or(self.distance), self.yaw);
+
+        let (from, to) = (self.scanner_place(), wanted.scanner_place());
+        let is_there = (from.translation.vector - to.translation.vector).norm() < ARRIVED.0
+            && from.rotation.angle_to(&to.rotation) < ARRIVED.1
+            && f64::from((self.distance - wanted.distance).abs()) < ARRIVED.0;
+        *self = match from.try_lerp_slerp(&to, f64::from(share), 1e-9) {
+            Some(between) if !is_there => {
+                let distance = self.distance + (wanted.distance - self.distance) * share;
+                Self::at(&between, distance, self.yaw)
+            }
+            // Exactly the other way there is no shortest turn.
+            _ => wanted,
+        };
+        is_there
+    }
+
+    /// Sees what a scanner in this place sees. `yaw` is only for looking straight
+    /// up or down, where the direction has none.
+    fn at(scanner: &Isometry3<f64>, distance: f32, yaw: f32) -> Self {
+        let back = scanner.rotation * -Vector3::z();
+        let is_steep = back.xy().norm() < 1e-4;
+        let pitch = back.z.atan2(back.xy().norm()) as f32;
+        let target = scanner.translation.vector - back * f64::from(distance);
+        let mut camera = Self {
+            target: Point3::from(target.cast()),
+            distance,
+            yaw: if is_steep {
+                yaw
+            } else {
+                back.y.atan2(back.x) as f32
+            },
+            pitch: pitch.clamp(-MAX_PITCH, MAX_PITCH),
+            roll: 0.0,
+            is_following: true,
+        };
+        let [right, up, _] = camera.axes();
+        let wanted_up = scanner.rotation * -Vector3::y();
+        camera.roll = (-wanted_up.dot(&right)).atan2(wanted_up.dot(&up)) as f32;
+        camera
+    }
+
+    /// Where a scanner would see the same picture.
+    fn scanner_place(&self) -> Isometry3<f64> {
+        let [_, up, back] = self.axes();
+        let eye = self.target.cast() + back * f64::from(self.distance);
+        let turn = UnitQuaternion::face_towards(&-back, &-up);
+        Isometry3::from_parts(eye.into(), turn)
+    }
+
+    /// Right and up on the screen, and from the object to the viewer, of length
+    /// one. `f32` would be too coarse for small turns near straight down.
+    fn axes(&self) -> [Vector3<f64>; 3] {
+        let [yaw, pitch, roll] = [self.yaw, self.pitch, self.roll].map(|a| f64::from(a).sin_cos());
+        let right = Vector3::new(-yaw.0, yaw.1, 0.0);
+        let up = Vector3::new(-pitch.0 * yaw.1, -pitch.0 * yaw.0, pitch.1);
+        let back = Vector3::new(pitch.1 * yaw.1, pitch.1 * yaw.0, pitch.0);
+        [
+            right * roll.1 + up * roll.0,
+            up * roll.1 - right * roll.0,
+            back,
+        ]
+    }
+
+    /// Turns with the mouse, as if the object was being held. A tilted picture gets
+    /// upright on the way, unless the camera follows the scanner.
     pub fn turn(&mut self, mouse: Vector2<f32>) {
+        if self.is_following {
+            let angles = (mouse * TURN_SPEED).cast::<f64>();
+            let turn = UnitQuaternion::from_axis_angle(&Vector3::y_axis(), angles.x)
+                * UnitQuaternion::from_axis_angle(&Vector3::x_axis(), -angles.y);
+            let rotation = self.scanner_place().rotation * turn;
+            let back = rotation * Vector3::z() * f64::from(-self.distance);
+            let eye = self.target.cast() + back;
+            let place = Isometry3::from_parts(eye.into(), rotation);
+            *self = Self {
+                target: self.target,
+                ..Self::at(&place, self.distance, self.yaw)
+            };
+            return;
+        }
+        let (sin, cos) = self.roll.sin_cos();
+        self.roll *= (-mouse.norm() * LEVEL_SPEED).exp();
+        let mouse = Vector2::new(mouse.x * cos + mouse.y * sin, mouse.y * cos - mouse.x * sin);
         self.yaw -= mouse.x * TURN_SPEED;
         self.pitch = (self.pitch + mouse.y * TURN_SPEED).clamp(-MAX_PITCH, MAX_PITCH);
     }
@@ -102,9 +230,8 @@ impl Camera {
 
     /// Directions of the screen in space, of length one.
     pub fn right_and_up(&self) -> [Vector3<f32>; 2] {
-        let back = self.direction();
-        let right = Vector3::z().cross(&back).normalize();
-        [right, back.cross(&right)]
+        let [right, up, _] = self.axes();
+        [right.cast(), up.cast()]
     }
 
     /// Looks at the object from this side, or from the opposite one when it
@@ -119,6 +246,7 @@ impl Camera {
             // From above or below, y points up on the screen.
             -FRAC_PI_2 * from.z.signum()
         };
+        self.level();
     }
 
     pub fn target(&self) -> Point3<f32> {
@@ -136,12 +264,7 @@ impl Camera {
 
     /// From the object to the viewer, of length one.
     pub fn direction(&self) -> Vector3<f32> {
-        let level = self.pitch.cos();
-        Vector3::new(
-            level * self.yaw.cos(),
-            level * self.yaw.sin(),
-            self.pitch.sin(),
-        )
+        self.axes()[2].cast()
     }
 
     /// Size on screen of 1 mm at a distance of 1 mm, as a share of the height.
@@ -153,7 +276,7 @@ impl Camera {
     /// graphics card expects. `aspect` is width divided by height.
     pub fn matrix(&self, aspect: f32) -> Matrix4<f32> {
         let eye = self.target + self.direction() * self.distance;
-        let view = Matrix4::look_at_rh(&eye, &self.target, &Vector3::z());
+        let view = Matrix4::look_at_rh(&eye, &self.target, &self.right_and_up()[1]);
         let (near, far) = (self.distance * 0.01, self.distance * 100.0);
         let scale = 1.0 / (FIELD_OF_VIEW / 2.0).tan();
         let depth = far / (near - far);
@@ -225,6 +348,85 @@ mod tests {
             let p = on_screen(&camera, CENTER + Vector3::y() * 8.0);
             assert!(p.y > 0.1 && p.x.abs() < 1e-3, "y is up: {p}");
         }
+    }
+
+    /// Held tilted, straight down, and level.
+    fn scanners() -> [Isometry3<f32>; 4] {
+        let place = |eye: [f32; 3], look: [f32; 3], down: [f32; 3]| {
+            let turn = UnitQuaternion::face_towards(&look.into(), &down.into());
+            Isometry3::from_parts(Point3::from(eye).into(), turn)
+        };
+        [
+            place([200.0, 30.0, 180.0], [-1.0, 0.1, -0.8], [0.3, 0.5, -1.0]),
+            place([10.0, -20.0, 300.0], [0.0, 0.0, -1.0], [1.0, 1.0, 0.0]),
+            place([10.0, -300.0, 5.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]),
+            place([10.0, -300.0, 5.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+        ]
+    }
+
+    #[test]
+    fn the_scanner_view_shows_what_the_scanner_sees() {
+        for scanner in scanners() {
+            let mut camera = Camera::around(CENTER, 30.0);
+            camera.approach(&scanner.cast(), None, 1.0);
+            for seen in [
+                [0.0, 0.0, 250.0],
+                [40.0, -25.0, 300.0],
+                [-10.0, 60.0, 200.0],
+            ] {
+                let p = on_screen(&camera, scanner * Point3::from(seen));
+                // Half of the height is 45 / 2 degrees. The scanner's y is down.
+                let scale = 1.0 / 22.5_f32.to_radians().tan();
+                let wanted = [seen[0] * scale / 1.5, -seen[1] * scale].map(|v| v / seen[2]);
+                let error = (p.xy() - Vector2::from(wanted)).norm();
+                assert!(error < 0.01, "{p} {wanted:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_camera_glides_to_the_scanner_and_arrives() {
+        for scanner in scanners() {
+            let mut camera = Camera::around(CENTER, 30.0);
+            let steps =
+                (0..200).take_while(|_| !camera.approach(&scanner.cast(), Some(CENTER), 0.1));
+            let steps = steps.count();
+            assert!((20..200).contains(&steps), "{steps}");
+            let there = camera;
+            assert!(camera.approach(&scanner.cast(), Some(CENTER), 0.1));
+            let difference = camera.matrix(1.0) - there.matrix(1.0);
+            assert!(difference.abs().max() < 0.1, "{difference}");
+        }
+    }
+
+    #[test]
+    fn a_following_camera_turns_with_the_mouse_even_straight_down() {
+        for scanner in scanners() {
+            let mut camera = Camera::around(CENTER, 30.0);
+            camera.approach(&scanner.cast(), None, 1.0);
+            let near = camera.target() + camera.direction() * 10.0;
+            let (before, target) = (on_screen(&camera, near), camera.target());
+            camera.turn(Vector2::new(6.0, 8.0));
+            let moved = on_screen(&camera, near) - before;
+            let way = Vector2::new(moved.x * 1.5, -moved.y).normalize();
+            assert!(way.dot(&Vector2::new(0.6, 0.8)) > 0.99, "{way}");
+            assert_eq!(camera.target(), target);
+        }
+    }
+
+    #[test]
+    fn turning_a_tilted_picture_follows_the_mouse_and_makes_it_upright() {
+        let mut camera = Camera::around(CENTER, 30.0);
+        camera.roll = 1.2;
+        // What is nearer than the middle moves with the mouse.
+        let near = CENTER + camera.direction() * 10.0;
+        let before = on_screen(&camera, near);
+        camera.turn(Vector2::new(3.0, 4.0));
+        let moved = on_screen(&camera, near) - before;
+        let way = Vector2::new(moved.x * 1.5, -moved.y).normalize();
+        assert!(way.dot(&Vector2::new(0.6, 0.8)) > 0.99, "{way}");
+        (0..100).for_each(|_| camera.turn(Vector2::new(10.0, 0.0)));
+        assert!(camera.roll.abs() < 0.001);
     }
 
     #[test]

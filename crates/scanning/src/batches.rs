@@ -1,19 +1,18 @@
 use std::time::Duration;
 
-use anyhow::Result;
-use device::RawFrame;
+use device_api::RawFrame;
 use rayon::prelude::*;
-use recording::{FrameSource, SessionReader};
+use recording::{FrameSource, RecordingError, SessionReader};
 
 /// Frames in memory at once: about 120 MB.
 const BATCH: usize = 32;
 
 /// Processes a recording on all processor cores. Results arrive in order.
-pub fn process_all<T: Send>(
+pub fn process_all<T: Send, E: From<RecordingError> + Send>(
     reader: &mut SessionReader,
-    work: impl Fn(&RawFrame) -> Result<T> + Sync,
-    mut take: impl FnMut(T) -> Result<()>,
-) -> Result<()> {
+    work: impl Fn(&RawFrame) -> Result<T, E> + Sync,
+    mut take: impl FnMut(T) -> Result<(), E>,
+) -> Result<(), E> {
     loop {
         let mut batch = Vec::with_capacity(BATCH);
         while batch.len() < BATCH

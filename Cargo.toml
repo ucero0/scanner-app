@@ -31,10 +31,13 @@ toml = "1.2.3"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Diagnostics_ToolHelp"] }
+windows-core = "0.101.0"
 
 alignment = { path = "crates/alignment" }
 calibration = { path = "crates/calibration" }
 device = { path = "crates/device" }
+device-api = { path = "crates/device-api" }
+engine = { path = "crates/engine" }
 fusion = { path = "crates/fusion" }
 part = { path = "crates/part" }
 recon = { path = "crates/recon" }
@@ -42,6 +45,7 @@ recording = { path = "crates/recording" }
 scanning = { path = "crates/scanning" }
 tracking = { path = "crates/tracking" }
 turntable = { path = "crates/turntable" }
+turntable-bluetooth = { path = "crates/turntable-bluetooth" }
 
 # SolidCraft's interface kit (vendor/README.md).
 solidcraft-theme = { path = "vendor/solidcraft/crates/theme" }

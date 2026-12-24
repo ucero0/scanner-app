@@ -1,9 +1,9 @@
-//! Turns the table once around during a scan (story T-10). It only decides, so
+//! Turns the table once around, as one part of a scan (story T-10). It only decides, so
 //! it can be tested without a turntable or a scanner.
 
 use turntable::FinishedTurn;
 
-use crate::controller::Phase;
+use crate::Phase;
 
 pub const FULL_TURN: f64 = 360.0;
 /// A pause turns the laser off at once, but the table rolls on for a moment.
@@ -21,7 +21,7 @@ pub enum Step {
     StopTable,
     PauseScan,
     /// The full turn is done.
-    FinishScan,
+    EndTurn,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -41,7 +41,7 @@ enum Stage {
     },
 }
 
-/// One full turn that belongs to one scan.
+/// One full turn that belongs to a scan.
 pub struct TableScan {
     remaining: f64,
     /// Degrees to go back before the rest, after a pause.
@@ -52,12 +52,13 @@ pub struct TableScan {
 }
 
 impl TableScan {
-    pub fn new(seconds_per_turn: f64) -> Self {
+    /// `tracked` counts the frames of the scan so far, as in [`Self::step`].
+    pub fn new(seconds_per_turn: f64, tracked: usize) -> Self {
         Self {
             remaining: FULL_TURN,
             back: 0.0,
             roll: ROLLS_ON * FULL_TURN / seconds_per_turn,
-            stage: Stage::Waiting { tracked: 0 },
+            stage: Stage::Waiting { tracked },
         }
     }
 
@@ -87,7 +88,7 @@ impl TableScan {
                     Step::None
                 }
             }
-            Stage::Waiting { .. } if self.remaining <= 0.0 => Step::FinishScan,
+            Stage::Waiting { .. } if self.remaining <= 0.0 => Step::EndTurn,
             Stage::Waiting { tracked: before } if tracked > before => Step::Turn(self.remaining),
             Stage::Waiting { .. } => Step::None,
             Stage::Turning { number } | Stage::Stopping { number } => {
@@ -120,7 +121,7 @@ impl TableScan {
                 if was_paused || (went_back && finished.end.is_complete) {
                     Step::None
                 } else if finished.end.is_complete {
-                    Step::FinishScan
+                    Step::EndTurn
                 } else {
                     // Someone stopped the table, so there is nothing new to see.
                     Step::PauseScan
@@ -146,7 +147,7 @@ mod tests {
 
     /// A scan whose turn number 5 is going on.
     fn turning() -> TableScan {
-        let mut scan = TableScan::new(60.0);
+        let mut scan = TableScan::new(60.0, 0);
         assert_eq!(scan.step(Phase::Scanning, 1, None), Step::Turn(360.0));
         scan.turn_started(5);
         scan
@@ -154,7 +155,7 @@ mod tests {
 
     #[test]
     fn the_table_waits_until_the_position_is_known() {
-        let mut scan = TableScan::new(60.0);
+        let mut scan = TableScan::new(60.0, 0);
         // The end of an older turn means nothing.
         let old = finished(4, 360.0, true);
         assert_eq!(scan.step(Phase::Scanning, 0, old), Step::None);
@@ -162,17 +163,24 @@ mod tests {
         scan.turn_started(5);
         assert_eq!(scan.step(Phase::Scanning, 2, old), Step::None);
         let done = finished(5, 360.0, true);
-        assert_eq!(scan.step(Phase::Scanning, 900, done), Step::FinishScan);
+        assert_eq!(scan.step(Phase::Scanning, 900, done), Step::EndTurn);
+    }
+
+    #[test]
+    fn another_turn_waits_for_new_frames() {
+        let mut scan = TableScan::new(60.0, 900);
+        assert_eq!(scan.step(Phase::Scanning, 900, None), Step::None);
+        assert_eq!(scan.step(Phase::Scanning, 901, None), Step::Turn(360.0));
     }
 
     #[test]
     fn a_table_that_connects_late_starts_when_the_position_is_known() {
-        let mut scan = TableScan::new(60.0);
+        let mut scan = TableScan::new(60.0, 0);
         scan.wait_for_table(Phase::Scanning, 40);
         assert_eq!(scan.step(Phase::Scanning, 41, None), Step::Turn(360.0));
 
         // Frames from before a pause say nothing about the position now.
-        let mut scan = TableScan::new(60.0);
+        let mut scan = TableScan::new(60.0, 0);
         scan.wait_for_table(Phase::Paused, 40);
         assert_eq!(scan.step(Phase::Scanning, 40, None), Step::None);
         assert_eq!(scan.step(Phase::Scanning, 41, None), Step::Turn(360.0));
@@ -198,7 +206,7 @@ mod tests {
         assert_eq!(rest, Step::Turn(263.0));
         scan.turn_started(7);
         let done = finished(7, 263.0, true);
-        assert_eq!(scan.step(Phase::Scanning, 99, done), Step::FinishScan);
+        assert_eq!(scan.step(Phase::Scanning, 99, done), Step::EndTurn);
     }
 
     #[test]
@@ -256,7 +264,7 @@ mod tests {
         assert_eq!(scan.step(Phase::Scanning, 53, done), Step::Turn(3.0));
         scan.turn_started(7);
         let done = finished(7, 3.0, true);
-        assert_eq!(scan.step(Phase::Scanning, 60, done), Step::FinishScan);
+        assert_eq!(scan.step(Phase::Scanning, 60, done), Step::EndTurn);
     }
 
     #[test]

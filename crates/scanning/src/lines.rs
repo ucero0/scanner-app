@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use calibration::{LaserLine, LaserLines};
-use device::{CalibrationFiles, CalibrationPart, LaserPattern, Model};
+use device_api::{CalibrationFiles, CalibrationPart, LaserPattern, Model};
 use recon::LineSettings;
 use recording::SessionReader;
 
@@ -78,6 +78,8 @@ impl Lines {
 
 #[cfg(test)]
 mod tests {
+    use device_api::other_scanner::OtherScanner;
+
     use super::*;
 
     fn lines(count: usize) -> Vec<LaserLine> {
@@ -121,7 +123,7 @@ mod tests {
     #[test]
     fn a_single_line_needs_no_laser_calibration() {
         let missing = || Err(ScanError::NoLaserSheet);
-        let model = device::default_model();
+        let model: Model = &OtherScanner;
         assert_eq!(
             Lines::new(model, LaserPattern::Single, missing).unwrap(),
             Lines::Single

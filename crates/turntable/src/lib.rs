@@ -1,4 +1,5 @@
-//! Controls Revopoint's dual-axis turntable over Bluetooth (story T-10).
+//! Controls Revopoint's dual-axis turntable (story T-10). The connection comes
+//! in through [`Link`]; the `turntable-bluetooth` crate has the real one.
 //!
 //! The protocol comes from <https://github.com/ucero0/revoturntable>
 //! (`spec/protocol.yaml`, version 1.1.0), which was tested on firmware
@@ -7,22 +8,20 @@
 //! Only the listed commands can be sent, never free text. Continuous turning is
 //! left out on purpose: it would go on forever if the connection broke.
 
-mod bluetooth;
 mod command;
 mod remote;
 mod reply;
-#[cfg(test)]
-mod simulator;
+#[cfg(any(test, feature = "simulator"))]
+pub mod simulator;
 mod table;
 
 use std::time::Duration;
 
 use thiserror::Error;
 
-pub use bluetooth::BluetoothLink;
 pub use command::{OutOfRange, TiltAngle, TiltSpeed, TurnAngle, TurnSpeed};
 pub use remote::{FinishedTurn, Remote, State, Status};
-pub use table::{Link, TurnEnd, Turntable};
+pub use table::{Connect, Link, TurnEnd, Turntable};
 
 #[derive(Debug, Error)]
 pub enum TurntableError {
@@ -45,8 +44,9 @@ pub enum TurntableError {
     Busy,
     #[error("connecting was cancelled")]
     Cancelled,
+    /// With the reason that Windows gives.
     #[error("Windows Bluetooth error: {0}")]
-    Windows(#[from] windows::core::Error),
+    System(String),
 }
 
 impl TurntableError {

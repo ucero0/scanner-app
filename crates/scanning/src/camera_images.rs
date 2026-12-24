@@ -1,13 +1,13 @@
 //! What the two cameras see, with the lines and markers found in each image
 //! (story U-02).
 
-use device::StereoFrame;
+use device_api::{DepthFrame, StereoFrame};
 use recon::{Dot, DotKind, LineSettings, Stroke, erase_dots};
 use tracking::locate_markers;
 
 use crate::cloud::{ScanSettings, View};
 use crate::images::{dots, laser_strokes, match_strokes};
-use crate::{Rectifier, ScanError};
+use crate::{Lines, Rectifier, ScanError};
 
 /// Shown images have half the width and height, which is enough for a window.
 const SHRINK: usize = 2;
@@ -52,10 +52,10 @@ impl Detections {
     }
 
     /// Matches both images to get places in 3D.
-    pub fn view(&self, rectifier: &Rectifier, settings: &ScanSettings) -> View {
+    pub fn view(&self, rectifier: &Rectifier, settings: &ScanSettings, lines: &Lines) -> View {
         let [left, right] = &self.dots;
         let markers = locate_markers(left, right, rectifier, &settings.markers);
-        let lines = settings.lines.in_frame(self.direction);
+        let lines = lines.in_frame(self.direction);
         let mut laser = match_strokes(&self.strokes, rectifier, lines, &settings.laser).points;
         if lines.is_some() {
             let step = laser.len().div_ceil(MOST_POINTS).max(1);
@@ -64,6 +64,7 @@ impl Detections {
         View {
             markers: markers.iter().map(|m| m.position).collect(),
             laser,
+            has_many_lines: lines.is_some(),
         }
     }
 }
@@ -90,19 +91,32 @@ pub struct CameraImages {
 
 impl CameraImages {
     pub(crate) fn new(frame: &StereoFrame, found: Detections) -> Self {
-        let full_size = [frame.width, frame.height()];
-        let [left_dots, right_dots] = found.dots;
-        let [left_lines, right_lines] = found.strokes;
+        let size = [frame.width, frame.height()];
+        Self::of([frame.left, frame.right], size, found.dots, found.strokes)
+    }
+
+    /// The infrared images of a shot in HD, which has no lines.
+    pub(crate) fn of_shot(frame: &DepthFrame, dots: [Vec<Dot>; 2]) -> Self {
+        let size = [frame.width, frame.height()];
+        Self::of(frame.marker_images, size, dots, Default::default())
+    }
+
+    fn of(
+        [left, right]: [&[u8]; 2],
+        full_size: [usize; 2],
+        [left_dots, right_dots]: [Vec<Dot>; 2],
+        [left_lines, right_lines]: [Vec<Stroke>; 2],
+    ) -> Self {
         let image = |pixels, lines, markers| CameraImage {
-            pixels: shrink(pixels, frame.width),
+            pixels: shrink(pixels, full_size[0]),
             size: full_size.map(|length| length / SHRINK),
             full_size,
             lines,
             markers,
         };
         Self {
-            left: image(frame.left, left_lines, left_dots),
-            right: image(frame.right, right_lines, right_dots),
+            left: image(left, left_lines, left_dots),
+            right: image(right, right_lines, right_dots),
         }
     }
 }
@@ -129,10 +143,10 @@ fn shrink(pixels: &[u8], width: usize) -> Vec<u8> {
 mod tests {
     use std::time::Duration;
 
-    use device::{Model, RawFrame, default_model};
+    use device_api::other_scanner::{OtherScanner, SIZE, join};
+    use device_api::{RawFrame, ScannerModel};
 
     use super::*;
-    use crate::other_scanner::{self, OtherScanner};
 
     type Place = (usize, usize);
 
@@ -150,14 +164,9 @@ mod tests {
         (0..width * height).map(pixel).collect()
     }
 
-    /// `join` puts the left and the right image together as the scanner does.
-    fn check(
-        model: Model,
-        size: [usize; 2],
-        join: fn(Vec<u8>, Vec<u8>) -> Vec<u8>,
-        markers: [Place; 2],
-        lines: [usize; 2],
-    ) {
+    #[test]
+    fn each_image_shows_its_own_line_and_marker() {
+        let (size, markers, lines) = (SIZE, [(200, 100), (140, 110)], [400, 300]);
         let raw = RawFrame {
             number: 0,
             time: Duration::ZERO,
@@ -166,7 +175,7 @@ mod tests {
                 picture(size, markers[1], lines[1]),
             ),
         };
-        let frame = model.stereo_frame(&raw).unwrap();
+        let frame = OtherScanner.stereo_frame(&raw).unwrap();
         let found = Detections::new(&frame, &LineSettings::default()).unwrap();
         let images = CameraImages::new(&frame, found);
         for (image, (marker, line)) in [images.left, images.right]
@@ -194,31 +203,5 @@ mod tests {
             assert_eq!(at(line, size[1] - 100), 200);
             assert_eq!(at(line + 40, size[1] - 100), 20);
         }
-    }
-
-    #[test]
-    fn each_image_shows_its_own_line_and_marker() {
-        let left_first = |left, right| [left, right].concat();
-        let markers = [(400, 300), (240, 310)];
-        check(
-            default_model(),
-            [1600, 1200],
-            left_first,
-            markers,
-            [1000, 840],
-        );
-    }
-
-    #[test]
-    fn a_scanner_with_other_images_works_too() {
-        let markers = [(200, 100), (140, 110)];
-        let size = other_scanner::SIZE;
-        check(
-            &OtherScanner,
-            size,
-            other_scanner::join,
-            markers,
-            [400, 300],
-        );
     }
 }

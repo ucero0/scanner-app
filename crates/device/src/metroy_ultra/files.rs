@@ -1,4 +1,4 @@
-use crate::CalibrationPart;
+use device_api::CalibrationPart;
 
 /// The only files on the scanner that this app may read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

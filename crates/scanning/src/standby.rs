@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use device::{Button, Model};
+use device_api::{Button, LaserPattern, LaserSetup, Model, Scanners, Surface};
 
 use crate::ScanError;
 use crate::control::{Control, Light, State};
@@ -18,6 +18,7 @@ const CHECK: Duration = Duration::from_millis(50);
 
 /// Dropping it closes the camera and waits for that.
 pub struct Standby {
+    scanners: Arc<dyn Scanners>,
     on_press: OnPress,
     waiting: Mutex<Option<Waiting<LiveScanner>>>,
 }
@@ -25,8 +26,12 @@ pub struct Standby {
 impl Standby {
     /// Does nothing with the scanner yet. `on_press` runs on the thread that
     /// reads the frames, so it must not wait for anything.
-    pub fn new(on_press: impl Fn(Button) + Send + Sync + 'static) -> Self {
+    pub fn new(
+        scanners: Arc<dyn Scanners>,
+        on_press: impl Fn(Button) + Send + Sync + 'static,
+    ) -> Self {
         Self {
+            scanners,
             on_press: Arc::new(on_press),
             waiting: Mutex::new(None),
         }
@@ -40,11 +45,11 @@ impl Standby {
             return;
         }
         let before = waiting.take();
-        let on_press = self.on_press.clone();
+        let (scanners, on_press) = (self.scanners.clone(), self.on_press.clone());
         *waiting = Some(Waiting::start(move || {
             // The camera from before must be closed first.
             drop(before);
-            let mut scanner = LiveScanner::connect(model, on_press)?;
+            let mut scanner = LiveScanner::connect(scanners, model, on_press)?;
             let light = scanner.stand_by()?;
             Ok((scanner, light))
         }));
@@ -68,7 +73,7 @@ impl Standby {
         let waiting = self.lock().take();
         match waiting.and_then(Waiting::hand_over) {
             Some(scanner) => Ok(scanner),
-            None => LiveScanner::connect(model, self.on_press.clone()),
+            None => LiveScanner::connect(self.scanners.clone(), model, self.on_press.clone()),
         }
     }
 
@@ -77,6 +82,13 @@ impl Standby {
         if let Some(waiting) = &*self.lock() {
             waiting.control.cancel();
         }
+    }
+
+    /// Closes the camera and waits for that, so that something else can use the
+    /// scanner.
+    pub fn release(&self) {
+        let waiting = self.lock().take();
+        drop(waiting);
     }
 
     pub fn light(&self) -> Light {
@@ -118,8 +130,13 @@ struct Waiting<S> {
 
 impl<S: LiveSource + 'static> Waiting<S> {
     fn start(open: impl FnOnce() -> Result<(S, Light), ScanError> + Send + 'static) -> Self {
-        // Nothing is scanned, so brightness and range don't matter.
-        let control = Arc::new(Control::new(1, DistanceRange::new(0.0, f64::MAX)));
+        // Nothing is scanned, so the laser and the range don't matter.
+        let laser = LaserSetup {
+            pattern: LaserPattern::Single,
+            surface: Surface::Normal,
+            brightness: 1,
+        };
+        let control = Arc::new(Control::new(laser, DistanceRange::new(0.0, f64::MAX)));
         control.pause();
         let problem = Arc::new(Mutex::new(None));
         let thread = thread::spawn({
@@ -200,11 +217,12 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Instant;
 
-    use device::{RawFrame, VideoError};
+    use device_api::other_scanner::OtherScanner;
+    use device_api::{RawFrame, VideoError};
     use recording::{FrameSource, RecordingError};
 
     use super::*;
-    use crate::other_scanner::OtherScanner;
+    use crate::fake_scanners::FakeScanners;
 
     #[derive(Clone, Default)]
     struct Fake {
@@ -235,12 +253,12 @@ mod tests {
             Ok(!self.relights.load(Ordering::SeqCst))
         }
 
-        fn resume(&mut self) -> Result<(), ScanError> {
+        fn resume(&mut self, _: LaserSetup) -> Result<(), ScanError> {
             Ok(())
         }
 
-        fn set_brightness(&mut self, _: u32) -> Result<(), ScanError> {
-            Ok(())
+        fn set_laser(&mut self, _: LaserSetup) -> Result<bool, ScanError> {
+            Ok(false)
         }
 
         fn close(&mut self) {
@@ -270,6 +288,23 @@ mod tests {
         assert!(waiting.is_waiting());
         assert!(waiting.hand_over().is_some());
         assert!(!fake.is_closed.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn the_scanner_waits_dark_and_its_camera_opens_only_once() {
+        let fake = FakeScanners::default();
+        let standby = Standby::new(Arc::new(fake.clone()), |_| {});
+        standby.open(&OtherScanner);
+        wait_until(|| standby.is_ready() && !fake.is_lit());
+        let scanner = standby.take(&OtherScanner).unwrap();
+        standby.keep(scanner);
+        wait_until(|| standby.is_ready());
+        let count = |steps: &[&str], step| steps.iter().filter(|s| **s == step).count();
+        let steps = fake.take_steps();
+        assert_eq!(count(&steps, "camera on"), 1, "{steps:?}");
+        assert_eq!(count(&steps, "camera off"), 0, "{steps:?}");
+        standby.release();
+        assert_eq!(fake.take_steps(), ["end light", "disconnect", "camera off"]);
     }
 
     #[test]

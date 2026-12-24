@@ -1,13 +1,15 @@
 //! Keeps the scans of one part together (story A-04).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Instant;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::Subcommand;
-use part::{Base, Evidence, Merge, OwnAxes, Part, PartError, Placed, Spacing};
+use engine::{Event, NewScan, News, Notice, PartCommand};
+use part::{Evidence, Merge, OwnAxes, Part, PartError, Placed, Spacing, is_part};
 
 use crate::align::describe;
+use crate::front::Front;
 
 #[derive(Subcommand)]
 pub enum PartAction {
@@ -47,108 +49,91 @@ pub enum PartAction {
     List { part: PathBuf },
 }
 
-pub fn perform(action: PartAction) -> Result<()> {
-    match action {
-        PartAction::Add { part, scan, name } => add(&part, &scan, name),
-        PartAction::Remove { part, name } => {
-            let mut part = Part::open(&part)?;
-            let kept = part.remove(&name)?;
-            println!("Removed {name}; its file is now {}", kept.display());
-            rebuild(&part)
-        }
-        PartAction::Merge {
-            part,
-            spacing,
-            delete,
-        } => {
-            let mut part = Part::open(&part)?;
-            if delete {
-                part.delete_merge()?;
-                println!("The scans are separate bodies again");
-                return Ok(());
-            }
-            part.set_merge(Merge { spacing })?;
-            rebuild(&part)
-        }
-        PartAction::Origin { part, reset } => {
-            let mut part = Part::open(&part)?;
-            if reset {
-                part.reset_axes()?;
-                println!("The part has the axes of its first scan again");
-            } else {
-                let start = Instant::now();
-                let found = part.align_axes()?;
-                println!("Found in {:.2} s", start.elapsed().as_secs_f64());
-                describe_axes(&found);
-            }
-            rebuild(&part)
-        }
+pub fn perform(front: &mut Front, action: PartAction) -> Result<()> {
+    let (folder, command) = match action {
         PartAction::List { part } => {
             list(&Part::open(&part)?);
-            Ok(())
+            return Ok(());
         }
+        PartAction::Add { part, scan, name } => {
+            let name = match name {
+                Some(name) => name,
+                None => scan
+                    .file_stem()
+                    .context("the scan has no file name")?
+                    .to_string_lossy()
+                    .into_owned(),
+            };
+            (part, PartCommand::AddScan(NewScan { file: scan, name }))
+        }
+        PartAction::Remove { part, name } => (part, PartCommand::RemoveScan(name)),
+        PartAction::Merge {
+            part, delete: true, ..
+        } => (part, PartCommand::DeleteMerge),
+        PartAction::Merge { part, spacing, .. } => (part, PartCommand::Merge(Merge { spacing })),
+        PartAction::Origin { part, reset: true } => (part, PartCommand::ResetOrigin),
+        PartAction::Origin { part, .. } => (part, PartCommand::AlignOrigin),
+    };
+    // Only adding makes a new part. Otherwise the name of the folder is wrong.
+    if !matches!(command, PartCommand::AddScan(_)) && !is_part(&folder) {
+        bail!(PartError::NoPart(folder));
     }
+    front.run(PartCommand::Open(folder), false, |event| match event {
+        Event::Part(News::Done(notice)) => finish(notice),
+        _ => Ok(false),
+    })?;
+    let start = Instant::now();
+    front.run(command, false, |event| match event {
+        Event::Part(News::Done(notice)) => {
+            finish(notice)?;
+            println!("Done in {:.2} s", start.elapsed().as_secs_f64());
+            Ok(true)
+        }
+        Event::Part(news) => {
+            describe_news(&news);
+            Ok(false)
+        }
+        _ => Ok(false),
+    })
 }
 
-fn add(folder: &Path, scan: &Path, name: Option<String>) -> Result<()> {
-    let mut part = match Part::open(folder) {
-        Err(PartError::NoPart(_)) => Part::new(folder),
-        part => part?,
-    };
-    let name = match name {
-        Some(name) => name,
-        None => scan
-            .file_stem()
-            .context("the scan has no file name")?
-            .to_string_lossy()
-            .into_owned(),
-    };
-    let start = Instant::now();
-    let placed = part.add(scan, &name)?;
-    println!("Added {name} in {:.2} s", start.elapsed().as_secs_f64());
-    match placed {
-        Placed::First => println!("It is the first scan, so the others are placed on it"),
-        Placed::ByMarkers(count, fit) => {
-            println!("Placed by {count} markers on the plate");
-            describe(&fit);
-            if fit.can_slide() {
-                println!(
-                    "This is only right if the part was not moved on the plate: its shape can't \
-                     confirm it"
-                );
-            }
-        }
-        Placed::ByShape(fit) | Placed::ByPoints(fit) => {
-            println!("Placed by its shape");
-            describe(&fit);
-        }
+fn finish(notice: Option<Notice>) -> Result<bool> {
+    match notice {
+        Some(Notice::Problem(problem)) => bail!(problem),
+        Some(Notice::Done(text)) => println!("{text}"),
+        None => {}
     }
-    rebuild(&part)
+    Ok(true)
+}
+
+/// Numbers that the text at the end leaves out.
+fn describe_news(news: &News) {
+    match news {
+        News::Added(Placed::ByMarkers(_, fit) | Placed::ByShape(fit) | Placed::ByPoints(fit)) => {
+            describe(fit)
+        }
+        News::Turned(Some(found)) => describe_axes(found),
+        News::Merged(Some(body)) => {
+            println!("The merged body has {} points", body.cloud.points.len());
+        }
+        News::Added(Placed::First)
+        | News::Turned(None)
+        | News::Merged(None)
+        | News::Scans(_)
+        | News::ToClick(..)
+        | News::Done(_) => {}
+    }
 }
 
 fn describe_axes(found: &OwnAxes) {
-    match found.evidence {
-        Evidence::FacesAndWalls => println!(
+    if found.evidence == Evidence::FacesAndWalls {
+        println!(
             "Axes from the shape: {:.0}% of the surface is square to them, and {:.0}% more runs \
              along them",
             found.faces * 100.0,
             found.walls * 100.0
-        ),
-        Evidence::RoundShape => println!("Axes from the round shape of the part"),
-        Evidence::Spread => {
-            println!("The axes are a guess: the part has no clear flat faces or straight walls");
-        }
+        );
     }
-    let height = match found.base {
-        Base::Face => "at the flat face it stands on",
-        Base::LowestPoints => "at its lowest points, because no flat face was found there",
-    };
-    let level = if found.is_round {
-        "on its round axis"
-    } else {
-        "under its middle"
-    };
-    println!("Zero is {level}, {height}");
     println!(
         "The part was turned by {:.2} degrees from the first scan",
         found.motion.rotation.angle().to_degrees()
@@ -158,22 +143,6 @@ fn describe_axes(found: &OwnAxes) {
 fn parse_spacing(text: &str) -> Result<Spacing, String> {
     let spacing = text.parse().ok().and_then(Spacing::new);
     spacing.ok_or_else(|| "use a number from 0.05 to 5".into())
-}
-
-fn rebuild(part: &Part) -> Result<()> {
-    let start = Instant::now();
-    let merged = part
-        .rebuild()
-        .context("the change is saved, but not the merged body")?;
-    if let Some((path, points)) = merged {
-        println!(
-            "Merged into {} points in {:.2} s: {}",
-            points.len(),
-            start.elapsed().as_secs_f64(),
-            path.display()
-        );
-    }
-    Ok(())
 }
 
 fn list(part: &Part) {

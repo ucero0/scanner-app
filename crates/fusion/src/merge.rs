@@ -35,7 +35,7 @@ const CLOSEST: f32 = 0.7;
 /// Separate pieces with fewer points than this are strays.
 const MIN_PIECE: usize = 60;
 /// For points that no scan has a colour for.
-const NO_COLOR: [u8; 3] = [200; 3];
+pub const NO_COLOR: [u8; 3] = [200; 3];
 
 /// A small piece of one scan's surface.
 #[derive(Clone, Copy)]

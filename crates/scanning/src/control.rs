@@ -1,8 +1,10 @@
 //! Pauses and stops a running scan from another thread.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+
+use device_api::LaserSetup;
 
 use crate::DistanceRange;
 
@@ -29,20 +31,26 @@ pub enum Light {
 pub struct Control {
     state: Mutex<State>,
     changed: Condvar,
-    brightness: AtomicU32,
+    laser: Mutex<LaserSetup>,
     range: Mutex<DistanceRange>,
     light: Mutex<Light>,
+    /// Something else waits for the scanner.
+    is_camera_wanted: AtomicBool,
 }
 
+/// Time between two looks at whether the camera is closed.
+const CLOSING_CHECK: Duration = Duration::from_millis(10);
+
 impl Control {
-    /// `brightness` is the laser's, from 1 to the model's brightest.
-    pub fn new(brightness: u32, range: DistanceRange) -> Self {
+    /// The source must start with this laser.
+    pub fn new(laser: LaserSetup, range: DistanceRange) -> Self {
         Self {
             state: Mutex::new(State::Running),
             changed: Condvar::new(),
-            brightness: AtomicU32::new(brightness),
+            laser: Mutex::new(laser),
             range: Mutex::new(range),
             light: Mutex::new(Light::On),
+            is_camera_wanted: AtomicBool::new(false),
         }
     }
 
@@ -58,6 +66,25 @@ impl Control {
         self.state() == State::Paused
     }
 
+    /// Closes the camera during a pause and waits for that, so that something
+    /// else can use the scanner. Resuming opens it again.
+    pub fn let_go_of_camera(&self) {
+        self.is_camera_wanted.store(true, Ordering::SeqCst);
+        // The source closes at the end of a scan anyway.
+        while self.is_camera_wanted() && self.is_paused() {
+            std::thread::sleep(CLOSING_CHECK);
+        }
+        self.camera_closed();
+    }
+
+    pub(crate) fn is_camera_wanted(&self) -> bool {
+        self.is_camera_wanted.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn camera_closed(&self) {
+        self.is_camera_wanted.store(false, Ordering::SeqCst);
+    }
+
     pub fn stop(&self) {
         self.change(|state| (state != State::Cancelled).then_some(State::Stopped));
     }
@@ -66,8 +93,10 @@ impl Control {
         self.change(|_| Some(State::Cancelled));
     }
 
-    pub fn set_brightness(&self, level: u32) {
-        self.brightness.store(level, Ordering::Relaxed);
+    /// Also counts for the end of a pause. Changing more than the brightness
+    /// interrupts the frames for some seconds.
+    pub fn set_laser(&self, laser: LaserSetup) {
+        *self.laser.lock().unwrap_or_else(PoisonError::into_inner) = laser;
     }
 
     /// Counts for new frames only.
@@ -89,8 +118,8 @@ impl Control {
         *self.light.lock().unwrap_or_else(PoisonError::into_inner) = light;
     }
 
-    pub(crate) fn brightness(&self) -> u32 {
-        self.brightness.load(Ordering::Relaxed)
+    pub(crate) fn laser(&self) -> LaserSetup {
+        *self.laser.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn state(&self) -> State {

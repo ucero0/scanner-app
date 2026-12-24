@@ -8,30 +8,24 @@ mod cloud_card;
 mod cloud_look;
 mod cloud_view;
 mod commands;
-mod controller;
 mod distance_gauge;
-#[cfg(test)]
-mod fake_scanner;
 mod forms;
-mod library;
-mod loading;
+mod hd_panel;
 mod log_file;
 mod look;
 mod mouse;
 mod navigation;
-mod notice;
 mod origin;
-mod part_desk;
 mod part_panel;
 mod picking;
 mod preferences;
+mod preparing;
 mod ribbon;
 mod scan_card;
 mod scan_scene;
 mod scan_strip;
 mod scene;
 mod status_bar;
-mod table_scan;
 mod timeline;
 mod title_bar;
 mod tracking_warning;
@@ -39,14 +33,22 @@ mod turntable_panel;
 mod viewer;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
+use device::UsbScanners;
 use eframe::egui;
 
+use turntable::{Link, TurntableError};
+use turntable_bluetooth::BluetoothLink;
 use viewer::Viewer;
 
 /// Bits per pixel for sorting points by distance.
 const DEPTH_BITS: u8 = 32;
+
+fn connect_turntable(is_wanted: &dyn Fn() -> bool) -> Result<Box<dyn Link>, TurntableError> {
+    Ok(Box::new(BluetoothLink::connect(is_wanted)?))
+}
 
 fn main() -> Result<()> {
     // The app is still useful without a log.
@@ -66,9 +68,16 @@ fn main() -> Result<()> {
         options,
         Box::new(|context| {
             // Without this, Ctrl+C would end the program with the laser on.
+            let scanners = Arc::new(UsbScanners);
             let window = context.egui_ctx.clone();
             ctrlc::set_handler(move || window.send_viewport_cmd(egui::ViewportCommand::Close))?;
-            Ok(Box::new(Viewer::new(context, file, log_problem)?))
+            Ok(Box::new(Viewer::new(
+                context,
+                scanners,
+                connect_turntable,
+                file,
+                log_problem,
+            )?))
         }),
     )
     .map_err(|e| anyhow!("could not open the window: {e}"))

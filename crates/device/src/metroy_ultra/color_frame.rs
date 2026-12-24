@@ -3,7 +3,7 @@
 //! The scanner offers NV12: a full-size brightness image, followed by the
 //! colour of each 2x2 block as a blue and a red value.
 
-use crate::{FrameSizeError, Photo, RawFrame, VideoFormat};
+use device_api::{FrameSizeError, Photo, RawFrame, VideoFormat};
 
 const WIDTH: usize = 1600;
 const HEIGHT: usize = 1200;

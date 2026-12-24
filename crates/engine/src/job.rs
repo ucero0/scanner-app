@@ -6,10 +6,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
-use anyhow::Result;
-use device::{LaserSetup, Model};
-use eframe::egui;
-use fusion::{Cloud, CloudPoint};
+use device_api::{LaserSetup, Model, Scanners};
+use fusion::Cloud;
 use nalgebra::Point3;
 use recording::{Pace, SessionReader};
 use scanning::{
@@ -18,13 +16,26 @@ use scanning::{
 };
 
 use crate::library::{Kind, find_folder, laser_images};
-use crate::scene::Drawing;
+use crate::{EngineError, Wake};
+
+type Result<T> = std::result::Result<T, EngineError>;
 
 /// Where a new scan comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
     Scanner,
     Recording(PathBuf),
+}
+
+/// What a new laser scan starts with.
+pub struct ScanPlan {
+    pub source: Source,
+    /// The connected scanner's.
+    pub model: Model,
+    pub laser: LaserSetup,
+    pub range: DistanceRange,
+    /// From earlier parts of the same scan, see [`ScanSettings::known`].
+    pub known: Vec<Point3<f64>>,
 }
 
 pub enum Message {
@@ -34,10 +45,8 @@ pub enum Message {
     Lost(String),
     /// The complete cloud.
     Complete {
-        points: Arc<Vec<CloudPoint>>,
-        drawing: Drawing,
-        /// Empty for a saved scan whose file has only points.
-        markers: Vec<Point3<f32>>,
+        /// Without markers for a saved scan whose file has only points.
+        cloud: Arc<Cloud>,
         /// Why it ended earlier than planned.
         problem: Option<String>,
     },
@@ -72,8 +81,8 @@ impl Drop for RunningScan {
 }
 
 impl Job {
-    pub fn open(path: PathBuf, context: egui::Context) -> Self {
-        let (messages, _) = run(context, move |_| {
+    pub fn open(path: PathBuf, wake: Wake) -> Self {
+        let (messages, _) = run(wake, move |_| {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             match fusion::read_ply(&path) {
                 Ok(cloud) => complete(cloud, None),
@@ -86,20 +95,24 @@ impl Job {
         }
     }
 
-    /// **Turns the laser on** when the source is the scanner, which is of this
-    /// model. It comes from `standby` and goes back there.
+    /// **Turns the laser on** when the source is the scanner. It comes from
+    /// `standby` and goes back there.
     pub fn scan(
-        source: Source,
-        model: Model,
-        laser: LaserSetup,
-        range: DistanceRange,
+        plan: ScanPlan,
+        scanners: Arc<dyn Scanners>,
         standby: Arc<Standby>,
-        context: egui::Context,
+        wake: Wake,
     ) -> Self {
-        let control = Control::new(laser.brightness, range);
-        Self::run_scan(control, context, move |control, report| {
+        let control = Control::new(plan.laser, plan.range);
+        Self::run_scan(control, wake, move |control, report| {
+            let ScanPlan {
+                source,
+                laser,
+                range,
+                ..
+            } = &plan;
             tracing::info!(?source, ?laser, ?range, "scan started");
-            scan(&source, model, laser, &standby, control, report)
+            scan(plan, &*scanners, &standby, control, report)
         })
     }
 
@@ -108,10 +121,11 @@ impl Job {
     pub fn scan_with(
         mut source: impl LiveSource + 'static,
         rectifier: Rectifier,
+        laser: LaserSetup,
         range: DistanceRange,
-        context: egui::Context,
+        wake: Wake,
     ) -> Self {
-        Self::run_scan(Control::new(255, range), context, move |control, report| {
+        Self::run_scan(Control::new(laser, range), wake, move |control, report| {
             let settings = ScanSettings::default();
             let start = |_: &mut _| Ok(());
             calculate(
@@ -128,12 +142,12 @@ impl Job {
 
     fn run_scan(
         control: Control,
-        context: egui::Context,
+        wake: Wake,
         work: impl FnOnce(&Control, Report) -> Result<Scanned> + Send + 'static,
     ) -> Self {
         let control = Arc::new(control);
         let images = LatestImages::default();
-        let (messages, thread) = run(context, {
+        let (messages, thread) = run(wake, {
             let (control, images) = (control.clone(), images.clone());
             move |report| {
                 let report = &mut |mut news: News| {
@@ -144,7 +158,10 @@ impl Job {
                     }
                     report(news)
                 };
-                match work(&control, report) {
+                let result = work(&control, report);
+                // Nothing may wait for this scan any more.
+                control.cancel();
+                match result {
                     Ok(scanned) => {
                         let (points, problem) = (scanned.cloud.points.len(), &scanned.problem);
                         let range = control.range();
@@ -152,8 +169,9 @@ impl Job {
                         complete(scanned.cloud, scanned.problem)
                     }
                     Err(error) => {
-                        tracing::warn!("no scan: {error:#}");
-                        Message::Failed(format!("The scan failed: {error:#}"))
+                        let problem = error.whole_text();
+                        tracing::warn!("no scan: {problem}");
+                        Message::Failed(format!("The scan failed: {problem}"))
                     }
                 }
             }
@@ -175,8 +193,8 @@ impl Job {
     }
 
     /// `None` when this only opens a file.
-    pub fn control(&self) -> Option<&Control> {
-        self.scan.as_ref().map(|s| &*s.control)
+    pub fn control(&self) -> Option<&Arc<Control>> {
+        self.scan.as_ref().map(|s| &s.control)
     }
 }
 
@@ -184,7 +202,7 @@ impl Job {
 type Report<'a> = &'a mut dyn FnMut(News) -> bool;
 
 fn run(
-    context: egui::Context,
+    wake: Wake,
     work: impl FnOnce(Report) -> Message + Send + 'static,
 ) -> (Receiver<Message>, JoinHandle<()>) {
     let (sender, messages): (Sender<Message>, _) = channel();
@@ -195,21 +213,19 @@ fn run(
                 News::Lost(error) => Message::Lost(error.to_string()),
             };
             let is_wanted = sender.send(message).is_ok();
-            context.request_repaint();
+            wake();
             is_wanted
         });
         // Nobody listens any more if something else was opened meanwhile.
         _ = sender.send(last);
-        context.request_repaint();
+        wake();
     });
     (messages, thread)
 }
 
 fn complete(cloud: Cloud, problem: Option<String>) -> Message {
     Message::Complete {
-        drawing: Drawing::new(&cloud, 0.0),
-        points: Arc::new(cloud.points),
-        markers: cloud.markers,
+        cloud: Arc::new(cloud),
         problem,
     }
 }
@@ -220,17 +236,20 @@ struct Scanned {
 }
 
 fn scan(
-    source: &Source,
-    model: Model,
-    laser: LaserSetup,
+    plan: ScanPlan,
+    scanners: &dyn Scanners,
     standby: &Standby,
     control: &Control,
     report: Report,
 ) -> Result<Scanned> {
-    let mut settings = ScanSettings::default();
-    match source {
+    let mut settings = ScanSettings {
+        known: plan.known,
+        ..ScanSettings::default()
+    };
+    match plan.source {
         Source::Recording(folder) => {
-            let mut reader = SessionReader::open(folder, Pace::RealTime)?;
+            let mut reader =
+                SessionReader::open(&folder, Pace::RealTime, |id| scanners.recorded_model(id))?;
             let rectifier = recorded_rectifier(&reader)?;
             settings.lines = Lines::of_recording(&reader)?;
             let neighbours = folder.parent();
@@ -246,12 +265,12 @@ fn scan(
             )
         }
         Source::Scanner => {
-            let mut scanner = standby.take(model)?;
+            let mut scanner = standby.take(plan.model)?;
             let rectifier = scanner.rectifier()?;
-            settings.lines = scanner.lines(laser.pattern)?;
+            settings.lines = scanner.lines(plan.laser.pattern)?;
             let result = calculate(
                 &mut scanner,
-                |scanner| Ok(scanner.start(laser)?),
+                |scanner| Ok(scanner.start(plan.laser)?),
                 &rectifier,
                 find_folder(Kind::Recording).as_deref(),
                 settings,

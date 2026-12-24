@@ -5,20 +5,26 @@
 //! - `frames.raw`: every frame, unchanged
 //! - `calibration/`: the scanner's calibration files
 //!
-//! Live video and recordings share [`FrameSource`], so the same code can
+//! The shots of a turn in Full-field HD have a folder of their own kind, see
+//! [`ShotWriter`].
+//!
+//! Live scans and recordings share [`FrameSource`], so the same code can
 //! process both.
 
 mod reader;
+mod shots;
 mod writer;
 
 use std::io;
+use std::path::PathBuf;
 use std::time::Duration;
 
-use device::{RawFrame, VideoError, VideoStream};
+use device_api::{RawFrame, VideoError};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use reader::{Pace, SessionReader};
+pub use shots::{ShotReader, ShotWriter, Stop, turn_of_result};
 pub use writer::SessionWriter;
 
 const VERSION: u32 = 1;
@@ -42,6 +48,12 @@ pub enum RecordingError {
     UnknownScanner(String),
     #[error("the recording is damaged: {0}")]
     Damaged(&'static str),
+    #[error("could not create a new folder {}", path.display())]
+    NewFolder { path: PathBuf, source: io::Error },
+    #[error("could not use {}", path.display())]
+    File { path: PathBuf, source: io::Error },
+    #[error("there are no shots in {}", .0.display())]
+    NoShots(PathBuf),
     #[error("could not read session.toml: {0}")]
     Info(String),
     #[error(transparent)]
@@ -69,10 +81,4 @@ pub struct SessionInfo {
 pub trait FrameSource {
     /// Returns `None` at the end of a recording.
     fn next_frame(&mut self, timeout: Duration) -> Result<Option<RawFrame>, RecordingError>;
-}
-
-impl FrameSource for VideoStream {
-    fn next_frame(&mut self, timeout: Duration) -> Result<Option<RawFrame>, RecordingError> {
-        Ok(Some(VideoStream::next_frame(self, timeout)?))
-    }
 }

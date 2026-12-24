@@ -74,6 +74,8 @@ pub struct FullFieldBrightness(u8);
 
 impl FullFieldBrightness {
     pub const LIMITS: std::ops::RangeInclusive<u8> = 1..=10;
+    pub const DARKEST: Self = Self(*Self::LIMITS.start());
+    pub const BRIGHTEST: Self = Self(*Self::LIMITS.end());
 
     /// `None` outside the limits.
     pub fn new(step: u8) -> Option<Self> {

@@ -3,6 +3,7 @@
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
+use turntable::{Link, TurntableError};
 use windows::Devices::Bluetooth::Advertisement::{
     BluetoothLEAdvertisementReceivedEventArgs, BluetoothLEAdvertisementWatcher,
     BluetoothLEScanningMode,
@@ -18,9 +19,6 @@ use windows::Foundation::{IAsyncOperation, TypedEventHandler};
 use windows::Storage::Streams::{DataReader, DataWriter};
 use windows::core::{GUID, RuntimeType};
 
-use crate::TurntableError;
-use crate::table::Link;
-
 const NAME: &str = "REVO_DUAL_AXIS_TABLE";
 /// The turntable has another service, probably for firmware updates. This app
 /// must never use it.
@@ -33,6 +31,22 @@ const CONNECT_PATIENCE: Duration = Duration::from_secs(20);
 const SEND_PATIENCE: Duration = Duration::from_secs(2);
 /// How often waiting looks whether it is still wanted.
 const CHECK_INTERVAL: Duration = Duration::from_millis(100);
+
+/// An error inside this crate. It takes over those of Windows, which the
+/// general [`TurntableError`] must not know.
+struct Failure(TurntableError);
+
+impl From<TurntableError> for Failure {
+    fn from(error: TurntableError) -> Self {
+        Self(error)
+    }
+}
+
+impl From<windows::core::Error> for Failure {
+    fn from(error: windows::core::Error) -> Self {
+        Self(TurntableError::System(error.to_string()))
+    }
+}
 
 enum Event {
     Data(Vec<u8>),
@@ -51,6 +65,10 @@ impl BluetoothLink {
     /// Finds the turntable by its name and connects. Gives up early once
     /// `is_wanted` returns `false`.
     pub fn connect(is_wanted: &dyn Fn() -> bool) -> Result<Self, TurntableError> {
+        Self::find_and_open(is_wanted).map_err(|failure| failure.0)
+    }
+
+    fn find_and_open(is_wanted: &dyn Fn() -> bool) -> Result<Self, Failure> {
         let (address, kind) = find(is_wanted)?;
         let wait = Wait {
             deadline: Instant::now() + CONNECT_PATIENCE,
@@ -73,10 +91,8 @@ impl BluetoothLink {
             }
         }
     }
-}
 
-impl Link for BluetoothLink {
-    fn send(&mut self, message: &str) -> Result<(), TurntableError> {
+    fn write(&self, message: &str) -> Result<(), Failure> {
         let writer = DataWriter::new()?;
         writer.WriteBytes(message.as_bytes())?;
         let option = GattWriteOption::WriteWithoutResponse;
@@ -87,7 +103,13 @@ impl Link for BluetoothLink {
             deadline: Instant::now() + SEND_PATIENCE,
             is_wanted: &|| true,
         };
-        check(wait.for_result(sending)?)
+        Ok(check(wait.for_result(sending)?)?)
+    }
+}
+
+impl Link for BluetoothLink {
+    fn send(&mut self, message: &str) -> Result<(), TurntableError> {
+        self.write(message).map_err(|failure| failure.0)
     }
 
     fn receive(&mut self, patience: Duration) -> Result<Option<Vec<u8>>, TurntableError> {
@@ -109,7 +131,7 @@ impl Drop for BluetoothLink {
     }
 }
 
-fn find(is_wanted: &dyn Fn() -> bool) -> Result<(u64, BluetoothAddressType), TurntableError> {
+fn find(is_wanted: &dyn Fn() -> bool) -> Result<(u64, BluetoothAddressType), Failure> {
     let watcher = BluetoothLEAdvertisementWatcher::new()?;
     // The name may come only when asked for.
     watcher.SetScanningMode(BluetoothLEScanningMode::Active)?;
@@ -131,12 +153,12 @@ fn find(is_wanted: &dyn Fn() -> bool) -> Result<(u64, BluetoothAddressType), Tur
     };
     let result = wait.for_message(&found);
     watcher.Stop()?;
-    result?.ok_or(TurntableError::NotFound)
+    Ok(result?.ok_or(TurntableError::NotFound)?)
 }
 
 type Opened = (GattDeviceService, GattCharacteristic, Receiver<Event>);
 
-fn open(device: &BluetoothLEDevice, wait: &Wait) -> Result<Opened, TurntableError> {
+fn open(device: &BluetoothLEDevice, wait: &Wait) -> Result<Opened, Failure> {
     let fresh = BluetoothCacheMode::Uncached;
     let services =
         wait.for_result(device.GetGattServicesForUuidWithCacheModeAsync(SERVICE, fresh)?)?;
@@ -158,11 +180,12 @@ fn open(device: &BluetoothLEDevice, wait: &Wait) -> Result<Opened, TurntableErro
 
 fn first<T: RuntimeType>(
     found: windows::Foundation::Collections::IVectorView<T>,
-) -> Result<T, TurntableError> {
+) -> Result<T, Failure> {
     if found.Size()? == 0 {
         return Err(TurntableError::Unexpected(
             "it does not offer the known Bluetooth service".to_owned(),
-        ));
+        )
+        .into());
     }
     Ok(found.GetAt(0)?)
 }
@@ -213,7 +236,7 @@ impl Wait<'_> {
     fn for_result<T: RuntimeType + Send + 'static>(
         &self,
         operation: IAsyncOperation<T>,
-    ) -> Result<T, TurntableError> {
+    ) -> Result<T, Failure> {
         let (sender, results) = channel();
         operation.when(move |result| {
             // Nobody waits for it any more after the deadline.

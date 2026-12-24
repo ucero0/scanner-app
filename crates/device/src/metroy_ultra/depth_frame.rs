@@ -14,8 +14,9 @@
 //!
 //! The first 100 bytes are data, as in a stereo frame, and hide 50 depth pixels.
 
+use device_api::{DepthFrame, DepthSize, FrameSizeError, RawFrame, VideoFormat};
+
 use super::stereo_frame::{HEADER_BYTES, HEIGHT, WIDTH};
-use crate::{DepthFrame, DepthSize, FrameSizeError, RawFrame, VideoFormat};
 
 const HEADER_PIXELS: usize = HEADER_BYTES / 2;
 

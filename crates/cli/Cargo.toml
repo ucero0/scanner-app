@@ -15,6 +15,8 @@ calibration.workspace = true
 clap.workspace = true
 ctrlc.workspace = true
 device.workspace = true
+device-api.workspace = true
+engine.workspace = true
 fusion.workspace = true
 image.workspace = true
 nalgebra.workspace = true
@@ -25,9 +27,11 @@ recording.workspace = true
 scanning.workspace = true
 tracking.workspace = true
 turntable.workspace = true
+turntable-bluetooth.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+device-api = { workspace = true, features = ["other-scanner"] }
 tempfile.workspace = true
 
 [[bin]]

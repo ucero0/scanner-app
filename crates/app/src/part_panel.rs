@@ -1,10 +1,12 @@
 //! A part: its lines in the Browser, its cards and its 3D view
-//! (story A-08).
+//! (story A-08). What is in the part comes from the engine's [`Desk`].
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Stroke, Ui};
+use engine::library::{self, Entry, Kind};
+use engine::{Adding, Desk, NewScan, News, Notice, PartCommand};
 use nalgebra::{Isometry3, Point3, Vector2};
 use part::{Merge, Spacing};
 use rayon::prelude::*;
@@ -15,15 +17,13 @@ use crate::browser_panel::{Action, Feature, Item, Line, Owner, bodies_line, orig
 use crate::camera::{Camera, Side as View};
 use crate::cloud_look::{Axis, CloudLook, Coloring};
 use crate::cloud_view::{Place, TooManyPoints, Uploader};
-use crate::commands::BodyId;
+use crate::commands::{BodyId, Command};
 use crate::forms;
-use crate::library::{self, Entry, Kind};
 use crate::mouse::Mouse;
-use crate::notice::Notice;
-use crate::part_desk::{Desk, NewScan, News, Task};
 use crate::picking::{PLACES, Picks, Side, on_screen, point_at};
 use crate::preferences::Preferences;
-use crate::scene::{Guides, Scene, Shown, extent, wants_everything};
+use crate::preparing::Preparing;
+use crate::scene::{Drawing, Guides, Scene, Shown, extent, wants_everything};
 use crate::status_bar::with_spaces;
 use crate::timeline;
 
@@ -75,8 +75,36 @@ struct RolledBack {
     is_merged_visible: bool,
 }
 
+/// News from the desk, ready for the graphics card.
+enum Ready {
+    Scans(Vec<(String, Drawing)>),
+    Merged(Option<Drawing>),
+    ToClick(NewScan, Drawing),
+    Added,
+    Turned,
+}
+
+fn prepare(news: News) -> Option<Ready> {
+    Some(match news {
+        News::Scans(scans) => {
+            let drawings = scans.into_par_iter();
+            let drawings = drawings.map(|(name, cloud)| (name, Drawing::new(&cloud, 0.0)));
+            Ready::Scans(drawings.collect())
+        }
+        News::Merged(body) => {
+            Ready::Merged(body.map(|body| Drawing::new(&body.cloud, body.spacing)))
+        }
+        News::ToClick(scan, cloud) => Ready::ToClick(scan, Drawing::new(&cloud, 0.0)),
+        News::Added(_) => Ready::Added,
+        News::Turned(_) => Ready::Turned,
+        News::Done(_) => return None,
+    })
+}
+
 pub struct PartPanel {
-    desk: Desk,
+    preparing: Preparing<News, Option<Ready>>,
+    /// What the last command did, or why not.
+    notice: Option<Notice>,
     new_part: String,
     scans: Vec<(String, Shown)>,
     merged: Option<Shown>,
@@ -104,7 +132,8 @@ pub struct PartPanel {
 impl PartPanel {
     pub fn new(context: egui::Context) -> Self {
         Self {
-            desk: Desk::new(context),
+            preparing: Preparing::new(context, prepare),
+            notice: None,
             new_part: String::new(),
             scans: Vec::new(),
             merged: None,
@@ -124,13 +153,14 @@ impl PartPanel {
         }
     }
 
-    pub fn is_open(&self) -> bool {
-        self.desk.folder().is_some()
+    /// Also until the newest clouds are ready to be shown.
+    fn is_working(&self, desk: &Desk) -> bool {
+        desk.is_working() || self.preparing.is_working()
     }
 
     /// Whether the part can be changed now.
-    pub fn is_free(&self) -> bool {
-        self.is_open() && !self.desk.is_working() && self.clicking.is_none()
+    pub fn is_free(&self, desk: &Desk) -> bool {
+        desk.folder().is_some() && !self.is_working(desk) && self.clicking.is_none()
     }
 
     pub fn is_clicking(&self) -> bool {
@@ -139,14 +169,6 @@ impl PartPanel {
 
     pub fn has_merged_body(&self) -> bool {
         self.merged.is_some() && self.rolled_back.is_none()
-    }
-
-    pub fn has_scans(&self) -> bool {
-        !self.scans.is_empty()
-    }
-
-    pub fn has_own_axes(&self) -> bool {
-        self.desk.own_axes().is_some()
     }
 
     pub fn is_merged_visible(&self) -> bool {
@@ -160,29 +182,27 @@ impl PartPanel {
         self.is_folder_visible && names.any(is_visible)
     }
 
-    pub fn name(&self) -> Option<String> {
-        let folder = self.desk.folder()?;
-        Some(folder.file_name()?.to_string_lossy().into_owned())
-    }
-
     pub fn notice(&self) -> Option<&Notice> {
-        self.desk.notice()
+        self.notice.as_ref()
     }
 
     pub fn forget_notice(&mut self) {
-        self.desk.forget_notice();
+        self.notice = None;
     }
 
-    pub fn open(&mut self, folder: PathBuf) {
-        if self.desk.open(folder) {
+    /// Follows a command that the engine took.
+    pub fn changed(&mut self, command: &PartCommand) {
+        self.notice = None;
+        if matches!(command, PartCommand::Open(_) | PartCommand::Close) {
             self.forget_view();
+            return;
         }
-    }
-
-    pub fn close(&mut self) {
-        if self.is_free() {
-            self.desk.close();
-            self.forget_view();
+        // Every change is made to the whole part, so the marker goes to the end.
+        self.roll_to_end();
+        match command {
+            PartCommand::AddScan(_) => self.is_adding = true,
+            PartCommand::Merge(_) => self.show_only(&BodyId::Merged),
+            _ => {}
         }
     }
 
@@ -193,35 +213,21 @@ impl PartPanel {
         self.chosen = Some(file);
     }
 
-    /// Adds a scan that was just saved, to a new part when none is open.
-    /// Returns `false` when the part is busy.
-    pub fn add_saved(&mut self, file: PathBuf) -> bool {
+    /// A scan was just saved, and perhaps the engine adds it already.
+    pub fn saved(&mut self, file: PathBuf, adding: Adding) {
         self.suggest(file);
-        let Some(scan) = self.new_scan() else {
-            return false;
-        };
-        if self.is_free() {
-            self.add(scan);
-            return true;
+        match adding {
+            Adding::No => return,
+            Adding::ToOpenPart => self.roll_to_end(),
+            Adding::ToNewPart => self.forget_view(),
         }
-        let is_new = !self.is_open();
-        let folder = library::free_part(&library::home(Kind::Part));
-        if is_new && self.desk.create(folder, scan) {
-            self.forget_view();
-            self.is_adding = true;
-            return true;
-        }
-        false
-    }
-
-    fn add(&mut self, scan: NewScan) {
-        self.start(Task::Add(scan));
+        self.notice = None;
         self.is_adding = true;
     }
 
     /// Once after every try to add a scan: whether it is in the part now.
-    pub fn take_added(&mut self) -> Option<bool> {
-        if !self.is_adding || self.desk.is_working() {
+    pub fn take_added(&mut self, desk: &Desk) -> Option<bool> {
+        if !self.is_adding || self.is_working(desk) {
             return None;
         }
         self.is_adding = false;
@@ -229,51 +235,20 @@ impl PartPanel {
         Some(self.chosen.is_none())
     }
 
-    pub fn take_out(&mut self, scan: String) {
-        if self.is_free() {
-            self.start(Task::Remove(scan));
-        }
-    }
-
-    pub fn align_origin(&mut self) {
-        if self.is_free() {
-            self.start(Task::AlignOrigin);
-        }
-    }
-
-    pub fn reset_origin(&mut self) {
-        if self.is_free() {
-            self.start(Task::ResetOrigin);
-        }
-    }
-
-    /// The scans are separate bodies again.
-    pub fn delete_merge(&mut self) {
-        if self.is_free() {
-            self.start(Task::DeleteMerge);
-        }
-    }
-
-    /// Every change is made to the whole part, so the marker goes to the end.
-    fn start(&mut self, task: Task) {
-        self.roll_to_end();
-        self.desk.start(task);
-    }
-
     /// How many steps of the timeline are before its marker.
-    pub fn steps_done(&self) -> usize {
+    pub fn steps_done(&self, desk: &Desk) -> usize {
         let rolled_back = self.rolled_back.as_ref();
-        rolled_back.map_or_else(|| self.steps().len(), |r| r.count)
+        rolled_back.map_or_else(|| steps(desk).len(), |r| r.count)
     }
 
     /// Shows the part as it was after so many steps.
-    pub fn roll_to(&mut self, count: usize) {
-        if !self.is_free() || count == self.steps_done() {
+    pub fn roll_to(&mut self, desk: &Desk, count: usize) {
+        if !self.is_free(desk) || count == self.steps_done(desk) {
             return;
         }
         let placement = self.placement();
         self.roll_to_end();
-        let steps = self.steps();
+        let steps = steps(desk);
         if count < steps.len() {
             let (before, after) = steps.split_at(count);
             let scans = before.iter().filter_map(|step| match &step.item {
@@ -281,7 +256,7 @@ impl PartPanel {
                 _ => None,
             });
             let align = Item::Feature(Feature::AlignOrigin);
-            let own_axes = self.desk.own_axes();
+            let own_axes = desk.own_axes();
             let own_axes = own_axes.filter(|_| after.iter().any(|step| step.item == align));
             self.rolled_back = Some(RolledBack {
                 count,
@@ -320,12 +295,13 @@ impl PartPanel {
     }
 
     /// The form for the merge starts with what was chosen before.
-    pub fn edit_merge(&mut self) {
-        let spacing = self.desk.merge().unwrap_or_default().spacing;
+    pub fn edit_merge(&mut self, desk: &Desk) {
+        let spacing = desk.merge().unwrap_or_default().spacing;
         self.spacing = spacing.millimetres();
     }
 
     fn forget_view(&mut self) {
+        self.preparing.forget();
         self.scans.clear();
         self.merged = None;
         self.looks.clear();
@@ -339,24 +315,37 @@ impl PartPanel {
         self.camera.look_from(View::Corner);
     }
 
-    pub fn receive(&mut self, uploader: &Uploader) {
-        while let Some(news) = self.desk.next_news() {
-            if let Err(error) = self.show(news, uploader) {
-                self.desk.warn(error.to_string());
+    pub fn receive(&mut self, news: News) {
+        match news {
+            News::Done(notice) => self.notice = notice,
+            news => self.preparing.add(news),
+        }
+    }
+
+    /// Shows what is ready by now.
+    pub fn show_ready(&mut self, uploader: &Uploader) {
+        while let Some(ready) = self.preparing.next() {
+            let problem = match ready {
+                Ok(Some(ready)) => self.show(ready, uploader).err().map(|e| e.to_string()),
+                Ok(None) => None,
+                Err(stopped) => Some(stopped.to_string()),
+            };
+            if let Some(problem) = problem {
+                self.notice = Some(Notice::Problem(problem));
             }
         }
     }
 
-    fn show(&mut self, news: News, uploader: &Uploader) -> Result<(), TooManyPoints> {
-        match news {
-            News::Turned => {
+    fn show(&mut self, ready: Ready, uploader: &Uploader) -> Result<(), TooManyPoints> {
+        match ready {
+            Ready::Turned => {
                 let shown = self.scans.iter_mut().map(|(_, shown)| shown);
                 let shown = shown.chain(&mut self.merged).map(|shown| &mut shown.look);
                 let looks = shown.chain(self.looks.values_mut());
                 looks.for_each(CloudLook::forget_places);
                 self.is_new_view = true;
             }
-            News::Scans(scans) => {
+            Ready::Scans(scans) => {
                 // The old ones are out of date, but not how they look.
                 for (name, shown) in self.scans.drain(..) {
                     self.looks.insert(BodyId::OfPart(name), shown.look);
@@ -372,14 +361,14 @@ impl PartPanel {
                 }
                 self.show_new_view();
             }
-            News::Merged(None) => {
+            Ready::Merged(None) => {
                 self.merged = None;
                 self.is_just_opened = false;
                 if self.is_merged_visible {
                     self.show_scans();
                 }
             }
-            News::Merged(Some(drawing)) => {
+            Ready::Merged(Some(drawing)) => {
                 let look = self.looks.remove(&BodyId::Merged);
                 let height = Coloring::Along(Axis::Z);
                 let look = look.unwrap_or_else(|| CloudLook {
@@ -392,7 +381,7 @@ impl PartPanel {
                 }
                 self.show_new_view();
             }
-            News::ToClick(scan, drawing) => {
+            Ready::ToClick(scan, drawing) => {
                 let extent = drawing.extent;
                 self.show_scans();
                 let look = CloudLook::single(NEW_SCAN_COLOR);
@@ -403,7 +392,7 @@ impl PartPanel {
                     picks: Picks::default(),
                 });
             }
-            News::Added => {
+            Ready::Added => {
                 self.clicking = None;
                 self.chosen = None;
                 self.name.clear();
@@ -486,8 +475,8 @@ impl PartPanel {
 
     /// The part as SolidCraft shows one: its origin and its bodies. What was done
     /// to them is in the timeline.
-    pub fn lines(&self, is_shown: bool, preferences: &Preferences) -> Vec<Line> {
-        let Some(name) = self.name() else {
+    pub fn lines(&self, desk: &Desk, is_shown: bool, preferences: &Preferences) -> Vec<Line> {
+        let Some(name) = name(desk) else {
             return Vec::new();
         };
         let mut lines = vec![Line {
@@ -500,7 +489,7 @@ impl PartPanel {
         lines.push(bodies_line(Owner::Part, self.is_folder_visible));
         let merged = self.merged.as_ref();
         let Some(merged) = merged.filter(|_| self.rolled_back.is_none()) else {
-            lines.extend(self.scan_lines(2));
+            lines.extend(self.scan_lines(desk, 2));
             return lines;
         };
         lines.push(Line {
@@ -512,16 +501,12 @@ impl PartPanel {
             ..Line::new(Item::Body(BodyId::Merged), 2, "Merged Body", "merged")
         });
         // As with SolidCraft's Combine, the merge uses up the bodies it joins.
-        lines.extend(self.scan_lines(3));
+        lines.extend(self.scan_lines(desk, 3));
         lines
     }
 
-    pub fn steps(&self) -> Vec<Line> {
-        timeline::steps(self.desk.scans(), self.has_own_axes(), self.desk.merge())
-    }
-
-    fn scan_lines(&self, depth: usize) -> Vec<Line> {
-        let scans = self.desk.scans().iter();
+    fn scan_lines(&self, desk: &Desk, depth: usize) -> Vec<Line> {
+        let scans = desk.scans().iter();
         let scans = scans.filter(|scan| self.is_there(&scan.name));
         let lines = scans.map(|scan| {
             let shown = self.scans.iter().find(|(name, _)| *name == scan.name);
@@ -541,30 +526,35 @@ impl PartPanel {
         lines.collect()
     }
 
-    /// Returns whether a part was started.
-    pub fn new_part_rows(&mut self, ui: &mut Ui) -> bool {
+    /// Returns the folder of the part to start.
+    pub fn new_part_rows(&mut self, ui: &mut Ui, desk: &Desk) -> Option<PathBuf> {
         ui_kit::text_row(ui, "Name", &mut self.new_part, "Name of the part");
         let name = self.new_part.trim().to_owned();
-        let create = Button::Enabled(is_file_name(&name) && !self.desk.is_working());
+        let create = Button::Enabled(is_file_name(&name) && !self.is_working(desk));
         let is_clicked = ui_kit::button(ui, "Create", create).clicked();
         forms::note(
             ui,
             "A part keeps the scans of one part together. It is saved with its first scan. \
              You can also drop a part folder on the window.",
         );
-        if is_clicked {
-            self.open(library::home(Kind::Part).join(name));
+        is_clicked.then(|| {
             self.new_part.clear();
-        }
-        is_clicked
+            library::home(Kind::Part).join(name)
+        })
     }
 
     /// `scans` are the saved ones.
-    pub fn add_rows(&mut self, ui: &mut Ui, scans: &[Entry]) {
-        ui.add_enabled_ui(self.is_free(), |ui| {
+    pub fn add_rows(
+        &mut self,
+        ui: &mut Ui,
+        desk: &Desk,
+        scans: &[Entry],
+        commands: &mut Vec<Command>,
+    ) {
+        ui.add_enabled_ui(self.is_free(desk), |ui| {
             self.file_row(ui, scans);
             ui_kit::text_row(ui, "Name", &mut self.name, "Name in the part");
-            self.add_buttons(ui);
+            self.add_buttons(ui, desk, commands);
         });
     }
 
@@ -588,24 +578,23 @@ impl PartPanel {
         }
     }
 
-    fn add_buttons(&mut self, ui: &mut Ui) {
+    fn add_buttons(&self, ui: &mut Ui, desk: &Desk, commands: &mut Vec<Command>) {
         let scan = self.new_scan();
-        let has_scans = !self.desk.scans().is_empty();
+        let has_scans = !desk.scans().is_empty();
         ui.horizontal(|ui| {
             let help = "Finds its place by the markers on the plate and by its shape. You may \
                         move the part between scans.";
             let button = ui_kit::button(ui, "Add and Align", Button::Enabled(scan.is_some()));
             let is_clicked = button.on_hover_text(help).clicked();
             if let (true, Some(scan)) = (is_clicked, scan.clone()) {
-                self.add(scan);
+                commands.push(PartCommand::AddScan(scan).into());
             }
             let help = "When it finds no place by itself: click the same three \
                         places on the new scan and on the part.";
             let can_click = scan.is_some() && has_scans;
             let button = ui_kit::button(ui, "Click 3 Points", Button::Enabled(can_click));
             if let (true, Some(scan)) = (button.on_hover_text(help).clicked(), scan) {
-                self.roll_to_end();
-                self.desk.prepare_clicks(scan);
+                commands.push(PartCommand::ReadToClick(scan).into());
             }
         });
     }
@@ -622,14 +611,14 @@ impl PartPanel {
         })
     }
 
-    pub fn merge_rows(&mut self, ui: &mut Ui) {
+    pub fn merge_rows(&mut self, ui: &mut Ui, desk: &Desk, commands: &mut Vec<Command>) {
         ui_kit::row(ui, "Point Spacing", |ui| {
             let field = egui::DragValue::new(&mut self.spacing).speed(0.01);
             ui.add(field.range(Spacing::LIMITS).suffix(" mm"))
         });
-        let is_ready = self.is_free() && self.has_scans();
+        let is_ready = self.is_free(desk) && !self.scans.is_empty();
         if ui_kit::button(ui, "Update", Button::Enabled(is_ready)).clicked() {
-            self.merge();
+            commands.extend(self.merge_command().map(Command::from));
         }
         forms::note(
             ui,
@@ -639,33 +628,32 @@ impl PartPanel {
         );
     }
 
-    /// Returns whether the scans were still separate bodies.
-    pub fn merge_if_separate(&mut self) -> bool {
-        let is_separate = self.desk.merge().is_none();
-        if is_separate {
-            self.merge();
-        }
-        is_separate
-    }
-
-    fn merge(&mut self) {
-        if let Some(spacing) = Spacing::new(self.spacing) {
-            self.start(Task::Merge(Merge { spacing }));
-            self.show_only(&BodyId::Merged);
-        }
+    /// Joins the scans as the form says.
+    pub fn merge_command(&self) -> Option<PartCommand> {
+        let spacing = Spacing::new(self.spacing)?;
+        Some(PartCommand::Merge(Merge { spacing }))
     }
 
     /// The 3D view. Two beside each other while places are clicked.
-    pub fn view(&mut self, ui: &mut Ui, area: Rect, mouse: Mouse, guides: Guides) {
+    pub fn view(
+        &mut self,
+        ui: &mut Ui,
+        desk: &Desk,
+        area: Rect,
+        mouse: Mouse,
+        guides: Guides,
+    ) -> Option<PartCommand> {
         if self.clicking.is_none() {
-            self.part_view(ui, area, mouse, guides);
-            return;
+            self.part_view(ui, desk, area, mouse, guides);
+            return None;
         }
         let bar = Rect::from_min_size(area.min, egui::vec2(area.width(), CLICK_BAR));
         let area = area.with_min_y(bar.bottom());
         ui.painter().rect_filled(bar, 0.0, Tokens::get().panel);
         let inside = egui::UiBuilder::new().max_rect(bar.shrink(6.0));
-        ui.scope_builder(inside, |ui| self.click_bar(ui));
+        let command = ui
+            .scope_builder(inside, |ui| self.click_bar(ui, desk))
+            .inner;
         ui.painter().rect_filled(area, 0.0, Color32::BLACK);
         let width = (area.width() - GAP) / 2.0;
         let half = |left: f32| {
@@ -673,14 +661,13 @@ impl PartPanel {
             Rect::from_min_size(corner, egui::vec2(width, area.height()))
         };
         self.new_scan_view(ui, half(area.left()), mouse);
-        self.part_view(ui, half(area.right() - width), mouse, Guides::NONE);
+        self.part_view(ui, desk, half(area.right() - width), mouse, Guides::NONE);
+        command
     }
 
-    fn click_bar(&mut self, ui: &mut Ui) {
-        let Some(clicking) = &mut self.clicking else {
-            return;
-        };
-        let is_free = !self.desk.is_working();
+    fn click_bar(&mut self, ui: &mut Ui, desk: &Desk) -> Option<PartCommand> {
+        let is_free = !self.is_working(desk);
+        let clicking = self.clicking.as_mut()?;
         let (mut is_over, mut matches) = (false, None);
         ui.horizontal_centered(|ui| {
             let button = |ui: &mut Ui, text: &str, is_enabled| {
@@ -696,13 +683,11 @@ impl PartPanel {
             }
             is_over = button(ui, "Cancel", is_free);
         });
-        if let Some(matches) = matches {
-            let scan = clicking.scan.clone();
-            self.desk.start(Task::AddByPoints(scan, matches));
-        }
+        let command = matches.map(|m| PartCommand::AddByPoints(clicking.scan.clone(), m));
         if is_over {
             self.clicking = None;
         }
+        command
     }
 
     fn new_scan_view(&mut self, ui: &mut Ui, area: Rect, mouse: Mouse) {
@@ -727,7 +712,7 @@ impl PartPanel {
         draw_title(ui, area, &title);
     }
 
-    fn part_view(&mut self, ui: &mut Ui, area: Rect, mouse: Mouse, guides: Guides) {
+    fn part_view(&mut self, ui: &mut Ui, desk: &Desk, area: Rect, mouse: Mouse, guides: Guides) {
         let mut camera = self.camera;
         let clouds: Vec<_> = self.visible().collect();
         let is_empty = clouds.iter().all(|shown| shown.cloud.is_empty());
@@ -755,11 +740,11 @@ impl PartPanel {
             self.show_all();
         }
         if is_empty {
-            let text = if self.desk.is_working() {
+            let text = if self.is_working(desk) {
                 "Loading..."
             } else if self.scans.is_empty() {
                 "Add the first scan with Add Scan above"
-            } else if self.steps_done() == 0 {
+            } else if self.steps_done(desk) == 0 {
                 "Before the first step. Drag the marker of the history to the right"
             } else {
                 "Everything is hidden"
@@ -769,22 +754,31 @@ impl PartPanel {
     }
 
     /// For the status bar.
-    pub fn status(&self) -> String {
+    pub fn status(&self, desk: &Desk) -> String {
         let count: usize = self.visible().map(|shown| shown.cloud.len()).sum();
-        let work = if self.desk.is_working() {
+        let work = if self.is_working(desk) {
             "Working... "
         } else {
             ""
         };
         let step = match &self.rolled_back {
             Some(rolled_back) => {
-                let (count, all) = (rolled_back.count, self.steps().len());
+                let (count, all) = (rolled_back.count, steps(desk).len());
                 format!(". Back at step {count} of {all}, the later ones are kept")
             }
             None => String::new(),
         };
         format!("{work}{} points shown{step}", with_spaces(count))
     }
+}
+
+/// The name of the open part.
+pub fn name(desk: &Desk) -> Option<String> {
+    Some(desk.folder()?.file_name()?.to_string_lossy().into_owned())
+}
+
+pub fn steps(desk: &Desk) -> Vec<Line> {
+    timeline::steps(desk.scans(), desk.own_axes().is_some(), desk.merge())
 }
 
 /// The point under the mouse, when it was clicked. Hidden points don't count.

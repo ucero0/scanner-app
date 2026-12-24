@@ -3,7 +3,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use device::{CalibrationFiles, Model, RawFrame};
+use device_api::{CalibrationFiles, Model, RawFrame};
 
 use crate::{
     CALIBRATION_FOLDER, FRAMES_FILE, FRAMES_MAGIC, INFO_FILE, RecordingError, SessionInfo, VERSION,
@@ -123,13 +123,13 @@ fn check_disk(folder: &Path, reserved: u64) -> Result<(), RecordingError> {
 
 #[cfg(test)]
 mod tests {
-    use device::default_model;
+    use device_api::other_scanner::OtherScanner;
 
     use super::*;
 
     fn create(folder: &Path, reserved: u64) -> Result<SessionWriter, RecordingError> {
         let files = CalibrationFiles::default();
-        SessionWriter::with_reserve(folder, default_model(), vec![], None, &files, reserved)
+        SessionWriter::with_reserve(folder, &OtherScanner, vec![], None, &files, reserved)
     }
 
     #[test]
