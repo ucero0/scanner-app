@@ -79,6 +79,27 @@ pub enum ScanCommand {
     /// Too much or too little becomes what the scanner can do.
     SetBrightness(u32),
     SetRange(DistanceRange),
+    /// Sets everything of the earlier choices at once, before a scan (story U-13).
+    Restore(ScanChoices),
+}
+
+/// What the user chose for laser scans the last time. [`Method::HdTurn`] is not
+/// here, because it needs a connected turntable first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScanChoices {
+    pub surface: Surface,
+    pub pattern: LaserPattern,
+    /// Without them, the usual ones for the scanner and the surface.
+    pub levels: Option<ScanLevels>,
+}
+
+/// These suit one scanner model only.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScanLevels {
+    /// Too much or too little becomes what the scanner can do.
+    pub laser_brightness: u32,
+    pub hd_brightness: FullFieldBrightness,
+    pub range: DistanceRange,
 }
 
 /// The table turns at its set speed.
@@ -196,6 +217,7 @@ impl Command {
                 ScanCommand::SetSurface(_) => "scan.set_surface",
                 ScanCommand::SetBrightness(_) => "scan.set_brightness",
                 ScanCommand::SetRange(_) => "scan.set_range",
+                ScanCommand::Restore(_) => "scan.restore",
             },
             Self::Turntable(command) => match command {
                 TurntableCommand::Connect => "turntable.connect",

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use device_api::{Button, Scanners};
+use device_api::{Button, LaserPattern, Scanners};
 use eframe::egui::{self, Align2, Id, Rect, Ui, vec2};
 use eframe::egui_wgpu::{RenderState, depth_format_from_bits};
 use engine::library::{self, Entry, Kind};
@@ -29,6 +29,7 @@ use crate::camera_panel::CameraPanel;
 use crate::cloud_view::Uploader;
 use crate::commands::{BodyId, Card, Command};
 use crate::hd_panel::HdPanel;
+use crate::last_scan::{self, LastScan};
 use crate::mouse::{Motion, Mouse, Preset};
 use crate::part_panel::{self, PartPanel, draw_message};
 use crate::preferences::Preferences;
@@ -37,6 +38,7 @@ use crate::ribbon::{self, Group, Ribbon, Tab, Tool};
 use crate::scan_scene::ScanScene;
 use crate::scan_strip::{self, Strip};
 use crate::scene::Drawing;
+use crate::settings_file;
 use crate::status_bar::{self, with_spaces};
 use crate::timeline::{self, Timeline};
 use crate::turntable_panel::TurntablePanel;
@@ -84,6 +86,8 @@ pub struct Viewer {
     timeline: Timeline,
     card: Option<Card>,
     preferences: Preferences,
+    /// The scan settings that the next start gets.
+    last_scan: LastScan,
     /// The chosen tool of the navigation bar.
     tool: Option<Motion>,
     uploader: Uploader,
@@ -106,19 +110,22 @@ impl Viewer {
             depth_format_from_bits(DEPTH_BITS, 0).ok_or("the depth setting is not supported")?;
         let preferences = Preferences::load();
         look::install(&context.egui_ctx, preferences.is_dark);
+        let session = Session::new(wake(&context.egui_ctx), scanners, connect_turntable);
+        let hd = HdPanel::new();
+        let last_scan = LastScan::new(&session, &hd, LaserPattern::Single);
         let mut viewer = Self {
             scans: Vec::new(),
             recordings: Vec::new(),
             parts: Vec::new(),
             path: None,
-            session: Session::new(wake(&context.egui_ctx), scanners, connect_turntable),
+            session,
             notice: None,
             asks_to_discard: false,
             preparing: Preparing::new(context.egui_ctx.clone(), |cloud| {
                 (Drawing::new(&cloud, 0.0), cloud.markers.clone())
             }),
             turntable: TurntablePanel::new(),
-            hd: HdPanel::new(),
+            hd,
             part: PartPanel::new(context.egui_ctx.clone()),
             dial: Dial::Zoom,
             scan: ScanScene::new(),
@@ -131,6 +138,7 @@ impl Viewer {
             timeline: Timeline::default(),
             card: None,
             preferences,
+            last_scan,
             tool: None,
             uploader: Uploader::new(render, depth_format),
             graphics_card: render.adapter.get_info().name,
@@ -139,10 +147,51 @@ impl Viewer {
         if let Some(problem) = problem {
             viewer.warn(format!("{problem:#}"));
         }
+        viewer.restore_last_scan();
         if let Some(file) = file {
             viewer.open(file);
         }
         Ok(viewer)
+    }
+
+    /// **Connects the turntable if it was in use.** Nothing moves.
+    fn restore_last_scan(&mut self) {
+        let Some(last) = LastScan::load(&settings_file::place(last_scan::NAME)) else {
+            return;
+        };
+        for command in last.commands(self.session.scan().model().id()) {
+            self.send(command);
+        }
+        last.restore_hd(&mut self.hd);
+        self.last_scan = LastScan::new(&self.session, &self.hd, last.laser());
+    }
+
+    /// A slider changes them many times, so they are saved when it is let go.
+    fn keep_last_scan(&mut self, context: &egui::Context) {
+        let now = LastScan::new(&self.session, &self.hd, self.last_scan.laser());
+        if now == self.last_scan || context.input(|i| i.pointer.any_down()) {
+            return;
+        }
+        let result = now.save(&settings_file::place(last_scan::NAME));
+        // Also after a failure, so that it is told once and not in every picture.
+        self.last_scan = now;
+        if let Err(error) = result {
+            self.warn(format!("Could not save the scan settings: {error:#}"));
+        }
+    }
+
+    /// A turn in HD was the last method, but it needs a connected turntable.
+    fn choose_awaited_hd_turn(&mut self) {
+        if !self.hd.waits_for_table {
+            return;
+        }
+        let choose = ScanCommand::SetMethod(Method::HdTurn);
+        if self.session.scan().phase() != Phase::Ready {
+            // The user scans with the laser instead.
+            self.hd.waits_for_table = false;
+        } else if self.can(choose.clone()) {
+            self.send(choose);
+        }
     }
 
     fn refresh(&mut self) {
@@ -181,8 +230,12 @@ impl Viewer {
             engine::Command::Part(change) => Some(change.clone()),
             _ => None,
         };
+        let is_method = matches!(command, engine::Command::Scan(ScanCommand::SetMethod(_)));
         match self.session.execute(command) {
             Ok(()) => {
+                if is_method {
+                    self.hd.waits_for_table = false;
+                }
                 if let Some(change) = change {
                     self.part.changed(&change);
                 }
@@ -1182,6 +1235,7 @@ impl eframe::App for Viewer {
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.receive(ui.ctx());
+        self.choose_awaited_hd_turn();
         self.part.show_ready(&self.uploader);
         match self.part.take_added(self.session.part()) {
             // The part can be a new one.
@@ -1268,6 +1322,7 @@ impl eframe::App for Viewer {
         for command in commands {
             self.run(command, &context);
         }
+        self.keep_last_scan(&context);
         window_chrome::resize_zones(ui);
     }
 }

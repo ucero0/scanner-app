@@ -16,6 +16,9 @@ camparam*.yaml
 metroExtra*.bin
 *.log
 
+# The app's log and what the user chose in the window
+/logs/
+
 # Local settings
 .env
 .claude/settings.local.json
