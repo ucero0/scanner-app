@@ -5,13 +5,14 @@ use std::path::PathBuf;
 
 use device_api::FullFieldBrightness;
 use eframe::egui::Ui;
-use engine::library::{self, Kind};
+use engine::library;
 use engine::{EngineError, HdTurn, JoinNews, Notice, ScanCommand};
-use scanning::{ScanError, ScanSettings, ShotNews};
+use scanning::{ScanError, ScanSettings, ShotNews, ShotUpdate};
 use solidcraft_ui_kit::{self as ui_kit, Slider};
 use turntable::OutOfRange;
 
 use crate::forms;
+use crate::status_bar::{self, Kind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
@@ -38,6 +39,16 @@ struct Running {
     /// Why there is less than planned.
     problem: Option<String>,
     summary: Option<Notice>,
+    seen: Option<Seen>,
+}
+
+/// What the preview knows after the newest stop.
+struct Seen {
+    markers_in_view: usize,
+    markers: usize,
+    stops: usize,
+    placed: usize,
+    is_newest_placed: bool,
 }
 
 pub struct HdPanel {
@@ -75,8 +86,9 @@ impl HdPanel {
     }
 
     pub fn turn(&self, brightness: FullFieldBrightness) -> Result<HdTurn, OutOfRange> {
+        use library::Kind::Recording;
         Ok(HdTurn {
-            folder: library::free_folder(&library::home(Kind::Recording), Kind::Recording),
+            folder: library::free_folder(&library::home(Recording), Recording),
             step: HdTurn::step_of(self.stops)?,
             stops: self.stops,
             brightness,
@@ -93,6 +105,7 @@ impl HdPanel {
             result: None,
             problem: None,
             summary: None,
+            seen: None,
         });
     }
 
@@ -117,6 +130,38 @@ impl HdPanel {
         })
     }
 
+    /// For the status bar.
+    pub fn status(&self) -> Vec<status_bar::Part> {
+        let Some(seen) = self.running.as_ref().and_then(|r| r.seen.as_ref()) else {
+            return Vec::new();
+        };
+        let in_view = format!("Markers in view: {}", seen.markers_in_view);
+        let found = format!("Markers found: {}", seen.markers);
+        let placed = format!("Position known at {} of {} stops", seen.placed, seen.stops);
+        let mut parts = vec![
+            (in_view, Kind::MarkersInView),
+            (found, Kind::Markers),
+            (placed, Kind::Plain),
+        ];
+        if !seen.is_newest_placed {
+            let text = "The newest stop shows too few known markers";
+            parts.push((text.to_owned(), Kind::Warning));
+        }
+        parts
+    }
+
+    pub fn saw(&mut self, update: &ShotUpdate) {
+        if let Some(running) = &mut self.running {
+            running.seen = Some(Seen {
+                markers_in_view: update.markers_in_view,
+                markers: update.markers.len(),
+                stops: update.stops,
+                placed: update.placed,
+                is_newest_placed: update.is_newest_placed,
+            });
+        }
+    }
+
     pub fn notice(&self) -> Option<&Notice> {
         self.notice.as_ref()
     }
@@ -139,7 +184,8 @@ impl HdPanel {
                 running.summary = Some(summary(&marker_errors));
             }
             JoinNews::Saved { path, .. } => running.result = Some(path),
-            JoinNews::Shot(ShotNews::NoAnswer)
+            JoinNews::StopSeen(_)
+            | JoinNews::Shot(ShotNews::NoAnswer)
             | JoinNews::RecordingJoined { .. }
             | JoinNews::Colored { .. } => {}
             JoinNews::Done(result) => return Some(self.finish(result)),

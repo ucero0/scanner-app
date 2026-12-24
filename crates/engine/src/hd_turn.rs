@@ -2,12 +2,13 @@
 //! and a photo, turn a step, stop, and so on (story H-03).
 
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::Duration;
 
 use device_api::{DepthSize, Scanners};
-use recording::ShotWriter;
-use scanning::{DepthCalibration, ScanError, ShotCamera, Shots, Standby, Watcher};
+use recording::{ShotWriter, Stop};
+use scanning::{DepthCalibration, ScanError, ShotCamera, ShotPreview, Shots, Standby, Watcher};
 use turntable::{Connect, Link, TurnSpeed, Turntable};
 
 use crate::joining::JoinNews;
@@ -32,42 +33,76 @@ pub(crate) fn take(
     turn: &HdTurn,
     devices: &Devices,
     watcher: Watcher,
-    report: &dyn Fn(JoinNews),
+    report: &(dyn Fn(JoinNews) + Sync),
 ) -> Result<(), EngineError> {
     // Before anything starts, so that a bad folder never costs a scan.
     let writer = ShotWriter::create(&turn.folder)?;
     devices.standby.release();
     let model = devices.scanners.connected_model();
     let model = model.map_err(ScanError::from)?;
-    let (_, files) = DepthCalibration::read(&*devices.scanners, model)?;
+    let (calibration, files) = DepthCalibration::read(&*devices.scanners, model)?;
     writer.write_scanner(model, &files)?;
     // Before the camera, so that its light is not on while we look for the table.
     report(JoinNews::LookingForTable);
-    let mut table = Turntable::new((devices.connect_table)(watcher.is_wanted)?)?;
+    let table = Turntable::new((devices.connect_table)(watcher.is_wanted)?)?;
     report(JoinNews::TableConnected {
         version: table.firmware().to_owned(),
     });
     if table.is_turning() {
         return Err(EngineError::TableTurning);
     }
-    // It is dropped before the table, so the light goes off first.
-    let mut camera = ShotCamera::open(
-        devices.scanners.clone(),
-        model,
-        DepthSize::Full,
-        turn.brightness,
-        true,
-        watcher,
-    )?;
-    take_stops(
-        turn,
-        devices.speed,
-        &mut camera,
-        &mut table,
-        &writer,
-        watcher.is_wanted,
-        report,
-    )
+    thread::scope(|scope| {
+        // The preview has its own thread, so that the turn never waits for it.
+        let (stops, taken) = channel();
+        scope.spawn(move || show_stops(&taken, &calibration, turn.above, report));
+        // These are dropped before the scope waits for that thread: first the
+        // light goes off, then the table stops.
+        let mut table = table;
+        let mut camera = ShotCamera::open(
+            devices.scanners.clone(),
+            model,
+            DepthSize::Full,
+            turn.brightness,
+            true,
+            watcher,
+        )?;
+        let keep = |number, stop: Stop| {
+            writer.write_shot(number, &stop.shot)?;
+            writer.write_photo(number, &stop.photo)?;
+            report(JoinNews::StopTaken {
+                number: number + 1,
+                of: turn.stops,
+            });
+            // Without a preview, the turn still goes on.
+            _ = stops.send(stop);
+            Ok(())
+        };
+        take_stops(
+            turn,
+            devices.speed,
+            &mut camera,
+            &mut table,
+            keep,
+            watcher.is_wanted,
+        )
+    })
+}
+
+/// Reports what is known after every stop, until the turn has ended.
+fn show_stops(
+    taken: &Receiver<Stop>,
+    calibration: &DepthCalibration,
+    above: f64,
+    report: &dyn Fn(JoinNews),
+) {
+    let mut preview = ShotPreview::new(calibration, above);
+    for stop in taken {
+        match preview.add(&stop) {
+            Ok(update) => report(JoinNews::StopSeen(Box::new(update))),
+            // Joining the saved shots will tell the user.
+            Err(error) => tracing::warn!(%error, "a stop can't be shown"),
+        }
+    }
 }
 
 fn take_stops<L: Link>(
@@ -75,17 +110,13 @@ fn take_stops<L: Link>(
     speed: TurnSpeed,
     camera: &mut impl Shots,
     table: &mut Turntable<L>,
-    writer: &ShotWriter,
+    keep: impl Fn(u32, Stop) -> Result<(), EngineError>,
     is_wanted: &dyn Fn() -> bool,
-    report: &dyn Fn(JoinNews),
 ) -> Result<(), EngineError> {
-    for stop in 0..turn.stops {
-        writer.write_shot(stop, &camera.depth()?)?;
-        writer.write_photo(stop, &camera.photo()?)?;
-        report(JoinNews::StopTaken {
-            number: stop + 1,
-            of: turn.stops,
-        });
+    for number in 0..turn.stops {
+        let shot = camera.depth()?;
+        let photo = camera.photo()?;
+        keep(number, Stop { shot, photo })?;
         // Also after the last stop, so that a full turn ends where it began.
         table.turn(turn.step, speed)?;
         while table.is_turning() {
@@ -174,19 +205,18 @@ mod tests {
                 turns: 0,
                 taken: &taken,
             };
-            let news = RefCell::new(Vec::new());
+            let kept = RefCell::new(Vec::new());
             let result = take_stops(
                 &turn,
                 TurnSpeed::default(),
                 &mut camera,
                 &mut table,
-                &writer,
-                &|| taken.get() <= wanted_pictures,
-                &|new| {
-                    if let JoinNews::StopTaken { number, of } = new {
-                        news.borrow_mut().push((number, of));
-                    }
+                |number, stop| {
+                    kept.borrow_mut().push(number);
+                    writer.write_shot(number, &stop.shot)?;
+                    Ok(writer.write_photo(number, &stop.photo)?)
                 },
+                &|| taken.get() <= wanted_pictures,
             );
             drop(table);
             let stops = ShotReader::open(&turn.folder, recorded_model)
@@ -196,7 +226,7 @@ mod tests {
             let is_complete = wanted_pictures == 6;
             assert_eq!(stops.len(), if is_complete { 3 } else { 2 });
             assert_eq!(stops[1].photo.data, [4]);
-            assert_eq!(news.borrow().len(), stops.len());
+            assert_eq!(kept.borrow().len(), stops.len());
             assert_eq!(turns(&switches), stops.len());
             if is_complete {
                 result.unwrap();

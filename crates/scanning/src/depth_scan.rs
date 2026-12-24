@@ -3,12 +3,13 @@
 
 use calibration::{ColorCalibration, Rectifier, StereoCalibration};
 use device_api::{
-    CalibrationFiles, CalibrationPart, DepthSize, FullField, Model, Photo, RawFrame, Scanners,
+    CalibrationFiles, CalibrationPart, DepthFrame, DepthSize, FullField, Model, Photo, RawFrame,
+    Scanners, WorkingDistance,
 };
 use fusion::ColoredPoint;
-use nalgebra::{Isometry3, Point3};
+use nalgebra::{Isometry3, Point3, Vector3};
 use rayon::prelude::*;
-use recon::DotKind;
+use recon::{Dot, DotKind};
 use recording::Stop;
 use tracking::{MarkerSettings, Plate, locate_markers};
 
@@ -22,6 +23,7 @@ use crate::{ScanError, dots};
 /// The infrared cameras and the colour camera.
 pub struct DepthCalibration {
     full_field: &'static dyn FullField,
+    working_distance: WorkingDistance,
     stereo: StereoCalibration,
     color: ColorCalibration,
     /// For the infrared images in a depth frame.
@@ -37,6 +39,7 @@ impl DepthCalibration {
         let stereo = model.stereo_calibration(files)?;
         Ok(Self {
             full_field,
+            working_distance: model.working_distance(),
             color: full_field.color_calibration(files)?,
             rectifier: Rectifier::for_rectified_images(&stereo)?,
             stereo,
@@ -58,6 +61,10 @@ impl DepthCalibration {
         Ok((calibration, files))
     }
 
+    pub(crate) fn working_distance(&self) -> &WorkingDistance {
+        &self.working_distance
+    }
+
     pub(crate) fn color(&self) -> &ColorCalibration {
         &self.color
     }
@@ -69,7 +76,7 @@ impl DepthCalibration {
     /// The points of a [`DepthSize::Full`] shot, seen from the rectified left
     /// camera, with the colours of a photo taken from the same place.
     pub fn color_shot(&self, shot: &RawFrame, photo: &RawFrame) -> Result<Colored, ScanError> {
-        let frame = self.full_field.depth_frame(DepthSize::Full, shot)?;
+        let frame = self.depth_frame(shot)?;
         let depth: Vec<_> = frame
             .depth
             .iter()
@@ -90,11 +97,29 @@ impl DepthCalibration {
         shot: &RawFrame,
         settings: &MarkerSettings,
     ) -> Result<Vec<Point3<f64>>, ScanError> {
-        let frame = self.full_field.depth_frame(DepthSize::Full, shot)?;
+        let dots = Self::dots(&self.depth_frame(shot)?)?;
+        Ok(self.locate(&dots, settings))
+    }
+
+    pub(crate) fn depth_frame<'a>(&self, shot: &'a RawFrame) -> Result<DepthFrame<'a>, ScanError> {
+        Ok(self.full_field.depth_frame(DepthSize::Full, shot)?)
+    }
+
+    /// The markers in the left and the right image.
+    pub(crate) fn dots(frame: &DepthFrame) -> Result<[Vec<Dot>; 2], ScanError> {
         let find = |image| dots(image, frame.width, DotKind::BrightWithoutLaser);
         let [left, right] = frame.marker_images;
-        let markers = locate_markers(&find(left)?, &find(right)?, &self.rectifier, settings);
-        Ok(markers.iter().map(|m| m.position).collect())
+        Ok([find(left)?, find(right)?])
+    }
+
+    /// The markers that both images show, seen from the scanner.
+    pub(crate) fn locate(
+        &self,
+        [left, right]: &[Vec<Dot>; 2],
+        settings: &MarkerSettings,
+    ) -> Vec<Point3<f64>> {
+        let markers = locate_markers(left, right, &self.rectifier, settings);
+        markers.iter().map(|m| m.position).collect()
     }
 }
 
@@ -128,6 +153,34 @@ pub(crate) fn place_shots(
     Ok(Scan::of_shots(views.collect::<Result<_, ScanError>>()?))
 }
 
+/// A point on the plate, its colour and its direction to the scanner.
+pub(crate) type PlacedColor = (Point3<f64>, [u8; 3], Vector3<f32>);
+
+/// Moves the points of one shot, and keeps those of the object.
+pub(crate) fn place_on_plate(
+    points: &[ColoredPoint],
+    to_plate: &Isometry3<f64>,
+    plate: &Plate,
+    above: f64,
+) -> Vec<PlacedColor> {
+    let turn = to_plate.rotation.cast::<f32>();
+    let points = points.iter().map(|p| {
+        let position = to_plate * p.position.cast::<f64>();
+        (position, p.color, turn * p.to_scanner)
+    });
+    points
+        .filter(|(p, ..)| plate.covers(p) && p.z >= above)
+        .collect()
+}
+
+pub(crate) fn blend(shots: &[Vec<PlacedColor>]) -> Vec<ColoredPoint> {
+    let mut blender = Blender::default();
+    for (position, color, to_scanner) in shots.iter().flatten() {
+        blender.add(position, *color, to_scanner);
+    }
+    blender.finish()
+}
+
 /// Joins the stops by the markers on the plate. Points lower than `above`
 /// millimetres over the plate are left out.
 pub fn join_shots(
@@ -139,29 +192,18 @@ pub fn join_shots(
     let scan = place_shots(stops, calibration, markers)?;
     let placement = scan.placement()?;
 
-    let is_object = |plate: &Plate, p: &Point3<f64>| plate.covers(p) && p.z >= above;
     let place = |(stop, to_plate): (&Stop, &Option<Isometry3<f64>>)| {
         let Some(to_plate) = to_plate else {
             return Ok(Vec::new());
         };
         let colored = calibration.color_shot(&stop.shot, &stop.photo)?;
-        let points = colored.points.iter();
-        let points = points.map(|p| {
-            let to_scanner = to_plate.rotation.cast::<f32>() * p.to_scanner;
-            (to_plate * p.position.cast::<f64>(), p.color, to_scanner)
-        });
-        Ok(points
-            .filter(|(p, ..)| is_object(&placement.plate, p))
-            .collect())
+        let points = &colored.points;
+        Ok(place_on_plate(points, to_plate, &placement.plate, above))
     };
     let stops = stops.par_iter().zip(&placement.to_plate);
     let placed: Vec<Vec<_>> = stops.map(place).collect::<Result<_, ScanError>>()?;
-    let mut blender = Blender::default();
-    for (position, color, to_scanner) in placed.iter().flatten() {
-        blender.add(position, *color, to_scanner);
-    }
     Ok(JoinedShots {
-        points: blender.finish(),
+        points: blend(&placed),
         markers: scan
             .markers()
             .iter()

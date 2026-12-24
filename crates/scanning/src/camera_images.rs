@@ -1,7 +1,7 @@
 //! What the two cameras see, with the lines and markers found in each image
 //! (story U-02).
 
-use device_api::StereoFrame;
+use device_api::{DepthFrame, StereoFrame};
 use recon::{Dot, DotKind, LineSettings, Stroke, erase_dots};
 use tracking::locate_markers;
 
@@ -91,19 +91,32 @@ pub struct CameraImages {
 
 impl CameraImages {
     pub(crate) fn new(frame: &StereoFrame, found: Detections) -> Self {
-        let full_size = [frame.width, frame.height()];
-        let [left_dots, right_dots] = found.dots;
-        let [left_lines, right_lines] = found.strokes;
+        let size = [frame.width, frame.height()];
+        Self::of([frame.left, frame.right], size, found.dots, found.strokes)
+    }
+
+    /// The infrared images of a shot in HD, which has no lines.
+    pub(crate) fn of_shot(frame: &DepthFrame, dots: [Vec<Dot>; 2]) -> Self {
+        let size = [frame.width, frame.height()];
+        Self::of(frame.marker_images, size, dots, Default::default())
+    }
+
+    fn of(
+        [left, right]: [&[u8]; 2],
+        full_size: [usize; 2],
+        [left_dots, right_dots]: [Vec<Dot>; 2],
+        [left_lines, right_lines]: [Vec<Stroke>; 2],
+    ) -> Self {
         let image = |pixels, lines, markers| CameraImage {
-            pixels: shrink(pixels, frame.width),
+            pixels: shrink(pixels, full_size[0]),
             size: full_size.map(|length| length / SHRINK),
             full_size,
             lines,
             markers,
         };
         Self {
-            left: image(frame.left, left_lines, left_dots),
-            right: image(frame.right, right_lines, right_dots),
+            left: image(left, left_lines, left_dots),
+            right: image(right, right_lines, right_dots),
         }
     }
 }

@@ -12,7 +12,7 @@ use crate::thinning::Thinner;
 /// again only when it changed by more than this, in millimetres.
 const PLATE_CHANGE: f64 = 0.1;
 /// Below this, in radians, the picture stays as it is instead of jumping.
-const TILT_CHANGE: f64 = 0.01;
+pub(crate) const TILT_CHANGE: f64 = 0.01;
 /// Fewer points can be stray ones instead of the object.
 const KNOWN_OBJECT: usize = 300;
 

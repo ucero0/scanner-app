@@ -8,14 +8,14 @@ use eframe::egui::{self, Align2, Id, Rect, Ui, vec2};
 use eframe::egui_wgpu::{RenderState, depth_format_from_bits};
 use engine::library::{self, Entry, Kind};
 use engine::{
-    Adding, EngineError, Event, Method, Notice, PartCommand, Phase, Refusal, ScanCommand, Session,
-    Source, Table, TurntableCommand,
+    Adding, EngineError, Event, JoinNews, Method, Notice, PartCommand, Phase, Refusal, ScanCommand,
+    Session, Source, Table, TurntableCommand,
 };
 use fusion::Cloud;
 use nalgebra::Point3;
 use part::Merge;
 use recording::turn_of_result;
-use scanning::Progress;
+use scanning::{Progress, ShotUpdate};
 use solidcraft_theme::Tokens;
 use solidcraft_ui_kit::{self as ui_kit, SHELL_GAP, window_chrome};
 use turntable::{Connect, Status};
@@ -306,13 +306,30 @@ impl Viewer {
         }
     }
 
+    fn show_stop(&mut self, context: &egui::Context, update: ShotUpdate) {
+        self.hd.saw(&update);
+        self.camera_panel
+            .show_images(context, update.images.clone());
+        self.camera_panel
+            .show_shot(context, &update.photo, &update.depth);
+        if let Err(error) = self.scan.show_stops(&self.uploader, update) {
+            // The shots are saved, and the turn goes on.
+            self.warn(error.to_string());
+        }
+    }
+
     fn follow_hd_turn(&mut self, next: Next) {
         // A question about closing the window is settled.
         self.forget_question();
         match next {
             Next::Show(path) => {
-                let discards = true;
-                self.send(ScanCommand::Open { path, discards });
+                let command = ScanCommand::Open {
+                    path: path.clone(),
+                    discards: true,
+                };
+                if self.send(command) {
+                    self.path = Some(path);
+                }
             }
             Next::Join(command) => {
                 self.send(command);
@@ -440,6 +457,7 @@ impl Viewer {
                 }
                 Event::Saved { path, adding } => self.show_saved(path, adding),
                 Event::Part(news) => self.part.receive(news),
+                Event::Join(JoinNews::StopSeen(update)) => self.show_stop(context, *update),
                 Event::Join(news) => {
                     if let Some(next) = self.hd.receive(news) {
                         self.follow_hd_turn(next);
@@ -965,7 +983,8 @@ impl Viewer {
             }
         } else {
             let is_scanning = self.session.scan().phase() == Phase::Scanning;
-            self.scan.view(ui, view, mouse, guides, is_scanning);
+            let is_live = is_scanning || self.is_hd_turn_active();
+            self.scan.view(ui, view, mouse, guides, is_live);
             if self.scan.is_empty() {
                 draw_message(ui, view, self.empty_text());
             }
@@ -1002,7 +1021,7 @@ impl Viewer {
         let scan = self.session.scan();
         match (scan.phase(), scan.source()) {
             _ if is_hidden => "Everything is hidden",
-            _ if self.hd.is_running() => "The points appear when all shots are taken and joined",
+            _ if self.hd.is_running() => "The points appear after the first stop",
             (Phase::Scanning, Some(Source::Scanner)) => {
                 "Waiting for the first points. After Full-field HD this can take 15 seconds."
             }
@@ -1051,6 +1070,7 @@ impl Viewer {
                 let found = self.scan.markers.len();
                 parts.extend(status_bar::scan_parts(progress, found, phase));
             }
+            parts.extend(self.hd.status());
         }
         if let Some((text, is_good)) = table_connection(self.session.table()) {
             let kind = if is_good { Plain } else { Warning };
@@ -1204,7 +1224,8 @@ impl eframe::App for Viewer {
             }
         }
         if self.shows_cameras && !self.camera_panel.is_empty() && !self.is_part_shown() {
-            let is_live = self.session.scan().phase() == Phase::Scanning;
+            let scan = self.session.scan();
+            let is_live = scan.phase() == Phase::Scanning || self.is_hd_turn_active();
             egui::Panel::bottom("cameras")
                 .resizable(true)
                 .default_size(260.0)

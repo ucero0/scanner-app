@@ -12,8 +12,8 @@ use device_api::{RawFrame, Scanners};
 use fusion::{write_colored_ply, write_ply};
 use recording::{Pace, SessionReader, ShotReader, Stop};
 use scanning::{
-    DepthCalibration, Finished, Lines, Scan, ScanError, ScanSettings, ShotNews, View, Watcher,
-    color_with_photos, join_shots, laser_sheet, process_all, recorded_rectifier,
+    DepthCalibration, Finished, Lines, Scan, ScanError, ScanSettings, ShotNews, ShotUpdate, View,
+    Watcher, color_with_photos, join_shots, laser_sheet, process_all, recorded_rectifier,
 };
 
 use crate::hd_turn::{self, Devices};
@@ -31,6 +31,9 @@ pub enum JoinNews {
         number: u32,
         of: u32,
     },
+    /// The cloud, markers and camera images with the newest stop. It comes a
+    /// little later than [`Self::StopTaken`].
+    StopSeen(Box<ShotUpdate>),
     /// The light is off and the table stands still. Joining them comes next.
     ShotsTaken,
     ShotsJoined {
@@ -131,7 +134,7 @@ impl Joining {
     }
 }
 
-type Report<'a> = &'a dyn Fn(JoinNews);
+type Report<'a> = &'a (dyn Fn(JoinNews) + Sync);
 
 fn perform(
     work: &Work,

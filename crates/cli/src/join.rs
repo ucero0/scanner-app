@@ -132,7 +132,7 @@ fn show(news: JoinNews, start: &Instant) {
             println!("Left out {strays} stray points and {unseen} that no photo shows");
         }
         JoinNews::Saved { path, points } => saved(&path, points),
-        JoinNews::ShotsTaken | JoinNews::Done(_) => {}
+        JoinNews::StopSeen(_) | JoinNews::ShotsTaken | JoinNews::Done(_) => {}
     }
 }
 

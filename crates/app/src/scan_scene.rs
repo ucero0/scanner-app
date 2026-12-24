@@ -1,12 +1,12 @@
 //! The new or opened scan in the 3D view, with its markers.
 
 use eframe::egui::{self, Color32, Rect, Ui};
-use fusion::Extent;
-use nalgebra::{Isometry3, Point3};
-use scanning::{MapMarker, Update};
+use fusion::{ColoredPoint, Extent};
+use nalgebra::{Isometry3, Point3, Vector3};
+use scanning::{MapMarker, ShotUpdate, Update};
 
 use crate::camera::{Camera, Side};
-use crate::cloud_look::{Axis, CloudLook, Coloring};
+use crate::cloud_look::CloudLook;
 use crate::cloud_view::{Dot, MarkerDot, Place, TooManyPoints, Uploader};
 use crate::mouse::Mouse;
 use crate::scene::{Drawing, Guides, Scene, Shown, wants_everything};
@@ -56,7 +56,14 @@ impl ScanScene {
         self.markers = update.markers;
         match &mut self.shown {
             Some(shown) if !update.is_new_cloud => shown.append(uploader, &dots, update.extent)?,
-            _ => self.replace(uploader, dots, update.extent)?,
+            _ => {
+                let drawing = Drawing {
+                    dots,
+                    extent: update.extent,
+                    has_colors: false,
+                };
+                self.replace(uploader, drawing)?;
+            }
         }
         if self.follows {
             self.show_all();
@@ -64,19 +71,30 @@ impl ScanScene {
         Ok(())
     }
 
-    fn replace(
+    /// Shows the stops of a turn in HD so far, with their colours.
+    pub fn show_stops(
         &mut self,
         uploader: &Uploader,
-        dots: Vec<Dot>,
-        extent: Extent,
+        update: ShotUpdate,
     ) -> Result<(), TooManyPoints> {
-        let look = self.shown.take().map(|shown| shown.look);
-        let look = look.unwrap_or_else(|| CloudLook::new(Coloring::Along(Axis::Z)));
+        let dot = |p: &ColoredPoint| Dot::new(p.position.into(), p.color, Vector3::zeros());
         let drawing = Drawing {
-            dots,
-            extent,
-            has_colors: false,
+            dots: update.points.iter().map(dot).collect(),
+            extent: update.extent,
+            has_colors: true,
         };
+        self.markers = update.markers;
+        self.replace(uploader, drawing)?;
+        if self.follows {
+            self.show_all();
+        }
+        Ok(())
+    }
+
+    fn replace(&mut self, uploader: &Uploader, drawing: Drawing) -> Result<(), TooManyPoints> {
+        let look = self.shown.take().map(|shown| shown.look);
+        let look =
+            look.unwrap_or_else(|| CloudLook::new(Shown::usual_coloring(drawing.has_colors)));
         self.shown = Some(Shown::new(uploader, drawing, look)?);
         Ok(())
     }
