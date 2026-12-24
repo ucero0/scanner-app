@@ -66,7 +66,7 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Each device
 
 | Need | Library | Version | Notes |
 |---|---|---|---|
-| Settings | `serde` + `toml` | 1.0.230 / 1.2.3 | Readable text files |
+| Settings | `serde` + `toml` | 1.0.230 / 1.2.3 | Readable text files, such as `logs/window.toml` and `logs/scan.toml`. Written to a second file first, so that a crash leaves a complete one |
 | Scanner's JSON files | `serde_json` | 1.0.157 | Reads the calibration temperature |
 | Project database | `rusqlite` | 0.44.0 | Positions, markers, settings and 3D points; protects against crashes. **Raw video goes in plain files, not here** |
 | Compressing recordings | `lz4_flex` | 0.14.2 | Optional; measure speed and benefit first |

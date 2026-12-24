@@ -544,6 +544,15 @@ As a user, I want the 3D view to show the scan from where the scanner is, so tha
 - [x] The view moves smoothly, and stays where it is while the scanner's position is unknown. When the scan is finished, it shows the whole object upright. *Tested without the scanner.*
 - [ ] It is tried with the scanner itself.
 
+### U-13 🔨 P2: Start with the last settings
+As a user, I want the app to start with the scan settings of the last time, so that I don't choose them again. *Asked for by the user on 2026-12-24. It is a text file and not a database, because it is about ten values that are read once; a searchable history of scans would be a reason for one.*
+- [x] Object, method, both brightnesses, distance filter, stops per turn, "Use Turntable" and the time per turn are kept in `logs/scan.toml`. *Tested without the scanner.*
+- [x] The file is replaced as a whole, so that a crash leaves a complete one. The same now goes for `logs/window.toml`.
+- [x] A damaged file, or one of a newer version, gives the usual settings, and impossible values are corrected or left out. Brightness and distances only come back for the same scanner model.
+- [x] The turntable connects at the start if it was in use. Nothing moves and no light goes on. *Tested with the simulated turntable.*
+- [x] HD Turn needs a connected turntable, so the app starts with the last laser method and changes to HD Turn once it is connected. A laser scan or another method before that cancels it. *Seen in the log of the real app on 2026-12-24: it changed 4 seconds after the start, when the real turntable had connected. No test covers the change itself.*
+- [ ] Settings changed by hand in the window are there at the next start. *Starting with a prepared file, a damaged one and none was tried with the real app and turntable on 2026-12-24; saving from the window was not.*
+
 ## Epic 10: Fusion and mesh
 
 ### M-01 🔨 P2: Merge frames

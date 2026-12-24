@@ -33,6 +33,7 @@ turntable-bluetooth.workspace = true
 [dev-dependencies]
 device-api = { workspace = true, features = ["other-scanner"] }
 tempfile.workspace = true
+turntable = { workspace = true, features = ["simulator"] }
 
 [lints]
 workspace = true

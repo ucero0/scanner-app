@@ -36,6 +36,9 @@ struct Seen {
 
 pub struct HdPanel {
     stops: u32,
+    /// It was the method at the last start, and is chosen again as soon as the
+    /// turntable is connected.
+    pub waits_for_table: bool,
     running: Option<Running>,
     /// How well the shots of the last scan fit.
     notice: Option<Notice>,
@@ -45,9 +48,19 @@ impl HdPanel {
     pub fn new() -> Self {
         Self {
             stops: HdTurn::USUAL_STOPS,
+            waits_for_table: false,
             running: None,
             notice: None,
         }
+    }
+
+    pub fn stops(&self) -> u32 {
+        self.stops
+    }
+
+    /// Too few or too many become what is possible.
+    pub fn set_stops(&mut self, stops: u32) {
+        self.stops = stops.clamp(*HdTurn::STOPS.start(), *HdTurn::STOPS.end());
     }
 
     /// The rows for this method in the scan settings.

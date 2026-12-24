@@ -14,7 +14,7 @@ use scanning::{CameraImages, Control, DistanceRange, Light, MapMarker, Standby};
 use crate::job::{Job, Message, ScanPlan, Source};
 use crate::joining::Parts;
 use crate::library::free_name;
-use crate::{EngineError, HdTurn, Method, Refusal, ScanCommand, Wake};
+use crate::{EngineError, HdTurn, Method, Refusal, ScanChoices, ScanCommand, Wake};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -152,6 +152,11 @@ impl Controller {
         }
     }
 
+    /// For a laser scan.
+    pub fn laser_brightness(&self) -> u32 {
+        self.laser_brightness
+    }
+
     /// For a turn in HD.
     pub fn hd_brightness(&self) -> FullFieldBrightness {
         self.hd_brightness
@@ -222,9 +227,9 @@ impl Controller {
             ScanCommand::HdTurn(_) | ScanCommand::SetMethod(Method::HdTurn) => {
                 require(can_turn, Refusal::ScanRunning)
             }
-            ScanCommand::JoinShots { .. } | ScanCommand::JoinRecording(_) => {
-                require(is_ready, Refusal::ScanRunning)
-            }
+            ScanCommand::JoinShots { .. }
+            | ScanCommand::JoinRecording(_)
+            | ScanCommand::Restore(_) => require(is_ready, Refusal::ScanRunning),
             ScanCommand::Pause => require(self.phase == Phase::Scanning, Refusal::NotScanning),
             ScanCommand::Resume => {
                 require(self.phase == Phase::Paused, Refusal::NotPaused)?;
@@ -269,6 +274,7 @@ impl Controller {
             }
             ScanCommand::SetBrightness(level) => self.set_brightness(level),
             ScanCommand::SetRange(range) => self.set_range(range),
+            ScanCommand::Restore(choices) => self.restore(choices),
         }
     }
 
@@ -534,6 +540,17 @@ impl Controller {
         self.change_laser();
     }
 
+    fn restore(&mut self, choices: ScanChoices) {
+        self.surface = choices.surface;
+        self.method = Method::Laser(choices.pattern);
+        self.suit_surface();
+        if let Some(levels) = choices.levels {
+            self.set_brightness(levels.laser_brightness);
+            self.hd_brightness = levels.hd_brightness;
+            self.set_range(levels.range);
+        }
+    }
+
     fn laser(&self) -> LaserSetup {
         let pattern = match self.method {
             Method::Laser(pattern) => pattern,
@@ -711,7 +728,7 @@ mod tests {
         CALIBRATION, Desk, FRAME_BYTES, FakeScanner, LINE_LENGTH, OBJECT_HEIGHT, PLATE_DISTANCE,
         rectifier,
     };
-    use crate::{Table, TurntableCommand};
+    use crate::{ScanLevels, Table, TurntableCommand};
 
     const FRAMES: u64 = 40;
 
@@ -883,6 +900,39 @@ mod tests {
         assert!(is_possible(&controller, ScanCommand::SetBrightness(9)));
         controller.stop();
         finish(&mut controller);
+    }
+
+    #[test]
+    fn earlier_choices_are_restored_within_what_the_scanner_can_do() {
+        let mut controller = new_controller();
+        let usual_range = controller.range();
+        let mut choices = ScanChoices {
+            surface: Surface::Dark,
+            pattern: LaserPattern::Parallel,
+            levels: None,
+        };
+        controller.execute(ScanCommand::Restore(choices.clone()));
+        assert_eq!(controller.surface(), Surface::Dark);
+        assert_eq!(controller.method(), Method::Laser(LaserPattern::Parallel));
+        assert_eq!(controller.laser_brightness(), 200, "usual for dark");
+        assert_eq!(controller.range(), usual_range);
+
+        let range = DistanceRange::new(200.0, 300.0);
+        for (saved, expected) in [(7, 7), (0, 1), (u32::MAX, controller.brightest())] {
+            choices.levels = Some(ScanLevels {
+                laser_brightness: saved,
+                hd_brightness: FullFieldBrightness::BRIGHTEST,
+                range,
+            });
+            controller.execute(ScanCommand::Restore(choices.clone()));
+            assert_eq!(controller.laser_brightness(), expected);
+        }
+        assert_eq!(controller.hd_brightness(), FullFieldBrightness::BRIGHTEST);
+        assert_eq!(controller.range(), range);
+
+        controller.phase = Phase::Paused;
+        let restore = ScanCommand::Restore(choices);
+        assert_eq!(controller.check(&restore), Err(Refusal::ScanRunning));
     }
 
     #[test]

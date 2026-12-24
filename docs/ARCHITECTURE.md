@@ -92,7 +92,7 @@ session.execute(PartCommand::Merge(Merge { spacing }).into())?;
 
 | Area | Commands |
 |---|---|
-| `scan.` | `new`, `start`, `pause`, `resume`, `stop`, `save`, `open`, `hd_turn`, `join_shots`, `join_recording`, `set_method`, `set_surface`, `set_brightness`, `set_range` |
+| `scan.` | `new`, `start`, `pause`, `resume`, `stop`, `save`, `open`, `hd_turn`, `join_shots`, `join_recording`, `set_method`, `set_surface`, `set_brightness`, `set_range`, `restore` |
 | `turntable.` | `connect`, `cancel_connecting`, `disconnect`, `use`, `set_turn_speed`, `turn`, `turn_back`, `tilt`, `level`, `stop` |
 | `part.` | `open`, `close`, `add_scan`, `read_to_click`, `add_by_points`, `remove_scan`, `merge`, `delete_merge`, `align_origin`, `reset_origin` |
 

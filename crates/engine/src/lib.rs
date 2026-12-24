@@ -20,8 +20,8 @@ mod table_scan;
 use std::sync::Arc;
 
 pub use command::{
-    Command, Effect, HdTurn, Method, PartCommand, RecordingToJoin, Refusal, ScanCommand,
-    TurntableCommand,
+    Command, Effect, HdTurn, Method, PartCommand, RecordingToJoin, Refusal, ScanChoices,
+    ScanCommand, ScanLevels, TurntableCommand,
 };
 pub use controller::{Controller, Phase};
 pub use errors::EngineError;

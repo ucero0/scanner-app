@@ -51,6 +51,11 @@ fn scanner(ui: &mut Ui, session: &Session, hd: &mut HdPanel, commands: &mut Vec<
             "Another object or method interrupts the scan for about 3 seconds. The scan stays one. \
              HD Turn can be chosen during a pause.",
         );
+    } else if hd.waits_for_table {
+        forms::note(
+            ui,
+            "HD Turn is chosen again, as the last time, when the turntable is connected.",
+        );
     } else if is_connected || phase == Phase::HdTurn {
         // During a turn in HD, that has the connection.
     } else if current == Method::HdTurn {
