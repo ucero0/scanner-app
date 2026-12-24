@@ -5,7 +5,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use calibration::Rectifier;
-use device::{CalibrationFiles, CalibrationPart, Model};
+use device_api::{CalibrationFiles, CalibrationPart, Model};
 use scanning::load_rectifier;
 
 pub fn read(folder: &Path, model: Model, parts: &[CalibrationPart]) -> Result<CalibrationFiles> {

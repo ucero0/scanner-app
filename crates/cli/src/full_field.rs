@@ -5,7 +5,8 @@ use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
-use device::{DepthFrame, DepthSize, FullFieldBrightness, Model, Photo, RawFrame, connect};
+use device::connect;
+use device_api::{DepthFrame, DepthSize, FullFieldBrightness, Model, Photo, RawFrame};
 use fusion::write_colored_ply;
 use image::{ExtendedColorType, save_buffer};
 use scanning::{DepthCalibration, full_field};

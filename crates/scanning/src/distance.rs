@@ -4,7 +4,7 @@
 use std::ops::RangeInclusive;
 
 use calibration::Rectifier;
-use device::Model;
+use device_api::Model;
 use nalgebra::Point3;
 
 use crate::View;

@@ -9,10 +9,11 @@
 use std::thread;
 use std::time::Duration;
 
+use device_api::{CommandError, DepthSize, FullFieldBrightness, LaserSetup, ScannerLight, Surface};
+
 use super::protocol::register_command;
 use super::settings::{PAUSE_DEPTH, RESUME_DEPTH, RegisterWrite, Setting, TAKE_SHOT};
 use crate::usb::{HidLink, Link};
-use crate::{CommandError, DepthSize, FullFieldBrightness, LaserSetup, ScannerLight, Surface};
 
 /// Revo Scan leaves about this much time between commands.
 const PAUSE: Duration = Duration::from_millis(150);
@@ -260,8 +261,9 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
+    use device_api::{LaserPattern, ReadError};
+
     use super::*;
-    use crate::{LaserPattern, ReadError};
 
     const ON: &str = "0x707 200 600|0x3001 7|0xb01 0|0xb05 0|0x488 0|0x903 16|0xb07 42|0xb01 1|\
                       0xb04 1|0x910 7000|0x911 200|0x48d 255|0xb08 218|0xb07 42|0xb04 1";

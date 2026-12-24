@@ -1,10 +1,11 @@
-//! A made-up second scanner for tests. It shows that nothing outside the
-//! `device` crate depends on the image size or byte layout of a real one.
+//! A made-up scanner for tests. It shows that nothing outside the `device`
+//! crate depends on the image size, byte layout or files of a real one.
 
 use std::ops::Range;
 
 use calibration::{CalibrationError, LaserLines, StereoCalibration};
-use device::{
+
+use crate::{
     Button, ButtonWatcher, CalibrationFiles, CalibrationPart, ConnectError, FoundScanner,
     FrameSizeError, FullField, LaserPattern, RawFrame, Scanner, ScannerModel, StereoFrame, Surface,
     UsbId, VideoCamera, VideoFormat, WorkingDistance,
@@ -93,8 +94,12 @@ impl ScannerModel for OtherScanner {
         Box::new(NoButtons)
     }
 
-    fn file_names(&self, _: CalibrationPart) -> Vec<&'static str> {
-        Vec::new()
+    fn file_names(&self, part: CalibrationPart) -> Vec<&'static str> {
+        match part {
+            CalibrationPart::Stereo => vec!["cameras.txt"],
+            CalibrationPart::LaserLines => vec!["lines.txt"],
+            CalibrationPart::Color | CalibrationPart::Temperature => Vec::new(),
+        }
     }
 
     fn stereo_calibration(

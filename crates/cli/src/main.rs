@@ -5,10 +5,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
-use device::{
-    CalibrationFiles, CalibrationPart, DepthSize, FullFieldBrightness, connect, find_scanners,
-    not_connected,
-};
+use device::{connect, find_scanners, not_connected};
+use device_api::{CalibrationFiles, CalibrationPart, DepthSize, FullFieldBrightness};
 use recon::ProfileSettings;
 use scanning::{Lines, ScanSettings};
 use tracing_subscriber::EnvFilter;
@@ -411,7 +409,7 @@ fn info() -> Result<()> {
         bail!(not_connected());
     }
     for scanner in scanners {
-        println!("{}, serial {}", scanner.model.name(), scanner.serial());
+        println!("{}, serial {}", scanner.model.name(), scanner.serial);
     }
     Ok(())
 }

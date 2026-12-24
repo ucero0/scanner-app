@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use device::{Model, RawFrame, VideoError};
+use device_api::{Model, RawFrame, VideoError};
 use recon::LineSettings;
 
 use crate::ScanError;
@@ -88,8 +88,9 @@ fn has_laser(model: Model, raw: &RawFrame) -> Result<bool, ScanError> {
 
 #[cfg(test)]
 mod tests {
+    use device_api::other_scanner::{OtherScanner, SIZE};
+
     use super::*;
-    use crate::other_scanner::{OtherScanner, SIZE};
 
     /// A camera that sees upright laser lines while its laser is on.
     struct Fake {

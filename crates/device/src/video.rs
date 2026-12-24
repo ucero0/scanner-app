@@ -11,14 +11,13 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError, bounded};
-use thiserror::Error;
+use device_api::{RawFrame, UsbId, VideoCamera, VideoError, VideoFormat};
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{
     COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
 };
 use windows::core::{GUID, PWSTR};
 
-use crate::UsbId;
 use crate::programs::running_program;
 
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
@@ -27,65 +26,29 @@ const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 const QUEUE_FRAMES: usize = 176;
 const STOP_PATIENCE: Duration = Duration::from_millis(500);
 
-#[derive(Debug, Error)]
-pub enum VideoError {
-    #[error("the scanner's camera was not found; check the USB cable")]
-    NotFound,
-    #[error("the scanner is in use by {0}; close it and try again")]
-    InUse(String),
-    #[error("the camera does not offer the requested format")]
-    UnsupportedFormat,
-    #[error("no video arrived for {0:?}")]
-    Stalled(Duration),
-    #[error("the video stopped; was the scanner disconnected?")]
-    Ended,
-    #[error("an image arrived incomplete; check the USB cable")]
-    Incomplete,
-    #[error("Windows camera error: {0}")]
-    Windows(#[from] windows::core::Error),
-}
+/// An error inside this module. It takes over those of Windows, which the
+/// general [`VideoError`] must not know.
+struct Failure(VideoError);
 
-/// Which camera of which device.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct VideoCamera {
-    /// For the user.
-    pub name: &'static str,
-    pub usb_id: UsbId,
-    /// The camera's USB interface in the device.
-    pub interface: u8,
-    /// Other programs that may be using it, by the start of their name in small
-    /// letters.
-    pub rivals: &'static [&'static str],
-}
-
-impl VideoCamera {
-    /// Part of the Windows device path that identifies this camera.
-    fn path_marker(&self) -> String {
-        let UsbId { vendor, product } = self.usb_id;
-        format!(
-            "vid_{vendor:04x}&pid_{product:04x}&mi_{:02x}",
-            self.interface
-        )
+impl From<VideoError> for Failure {
+    fn from(error: VideoError) -> Self {
+        Self(error)
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct VideoFormat {
-    /// Four-letter code, such as YUY2 or MJPG.
-    pub encoding: String,
-    pub width: u32,
-    pub height: u32,
-    pub frame_rate: f64,
+impl From<windows::core::Error> for Failure {
+    fn from(error: windows::core::Error) -> Self {
+        Self(VideoError::System(error.to_string()))
+    }
 }
 
-/// One frame, byte for byte as the scanner sent it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RawFrame {
-    /// Counts every frame received, so gaps show where frames were dropped.
-    pub number: u64,
-    /// Time given by Windows, relative to an arbitrary start.
-    pub time: Duration,
-    pub data: Vec<u8>,
+/// Part of the Windows device path that identifies this camera.
+fn path_marker(camera: VideoCamera) -> String {
+    let UsbId { vendor, product } = camera.usb_id;
+    format!(
+        "vid_{vendor:04x}&pid_{product:04x}&mi_{:02x}",
+        camera.interface
+    )
 }
 
 /// Lists the formats a camera offers, without starting its video.
@@ -105,7 +68,8 @@ pub fn video_formats(camera: VideoCamera) -> Result<Vec<VideoFormat>, VideoError
         result
     })
     .join()
-    .unwrap_or(Err(VideoError::Ended))
+    .unwrap_or(Err(Failure(VideoError::Ended)))
+    .map_err(|failure| failure.0)
 }
 
 /// A running video stream. Dropping it stops the camera.
@@ -119,7 +83,8 @@ pub struct VideoStream {
 
 impl VideoStream {
     pub fn start(camera: VideoCamera, format: &VideoFormat) -> Result<Self, VideoError> {
-        if let Some(program) = running_program(camera.rivals)? {
+        let running = running_program(camera.rivals).map_err(|e| Failure::from(e).0)?;
+        if let Some(program) = running {
             return Err(VideoError::InUse(program));
         }
         let (frames_in, frames) = bounded(QUEUE_FRAMES);
@@ -217,7 +182,7 @@ fn capture(
     });
     let (_session, source, reader) = match opened {
         Ok(parts) => parts,
-        Err(error) => {
+        Err(Failure(error)) => {
             let _ = ready.send(Err(error));
             return;
         }
@@ -229,7 +194,7 @@ fn capture(
         let item = match read_frame(&reader, number) {
             Ok(None) => continue,
             Ok(Some(frame)) => Ok(frame),
-            Err(error) => Err(error),
+            Err(Failure(error)) => Err(error),
         };
         number += 1;
         let failed = item.is_err();
@@ -253,7 +218,7 @@ fn capture(
 }
 
 /// Returns `None` when Windows reports an event without an image.
-fn read_frame(reader: &IMFSourceReader, number: u64) -> Result<Option<RawFrame>, VideoError> {
+fn read_frame(reader: &IMFSourceReader, number: u64) -> Result<Option<RawFrame>, Failure> {
     let mut flags = 0;
     let mut time = 0;
     let mut sample = None;
@@ -270,7 +235,7 @@ fn read_frame(reader: &IMFSourceReader, number: u64) -> Result<Option<RawFrame>,
     }
     let ended = MF_SOURCE_READERF_ERROR.0 | MF_SOURCE_READERF_ENDOFSTREAM.0;
     if flags & ended as u32 != 0 {
-        return Err(VideoError::Ended);
+        return Err(VideoError::Ended.into());
     }
     let Some(sample) = sample else {
         return Ok(None);
@@ -296,7 +261,7 @@ fn read_frame(reader: &IMFSourceReader, number: u64) -> Result<Option<RawFrame>,
 struct Session;
 
 impl Session {
-    fn start() -> Result<Self, VideoError> {
+    fn start() -> Result<Self, Failure> {
         // SAFETY: both calls are paired with the ones in `drop`.
         unsafe {
             CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
@@ -319,7 +284,7 @@ impl Drop for Session {
     }
 }
 
-fn open_source(camera: VideoCamera) -> Result<IMFMediaSource, VideoError> {
+fn open_source(camera: VideoCamera) -> Result<IMFMediaSource, Failure> {
     // SAFETY: Windows returns an array of `count` entries that we take over and
     // free, and strings that we free after copying them.
     unsafe {
@@ -333,7 +298,7 @@ fn open_source(camera: VideoCamera) -> Result<IMFMediaSource, VideoError> {
         let mut list = std::ptr::null_mut();
         let mut count = 0;
         MFEnumDeviceSources(&attributes, &mut list, &mut count)?;
-        let marker = camera.path_marker();
+        let marker = path_marker(camera);
         let mut found = None;
         for i in 0..count as usize {
             let Some(device) = list.add(i).read() else {
@@ -366,12 +331,12 @@ fn device_path(device: &IMFActivate) -> String {
     }
 }
 
-fn open_reader(source: &IMFMediaSource) -> Result<IMFSourceReader, VideoError> {
+fn open_reader(source: &IMFMediaSource) -> Result<IMFSourceReader, Failure> {
     // SAFETY: the source is valid.
     Ok(unsafe { MFCreateSourceReaderFromMediaSource(source, None)? })
 }
 
-fn native_types(reader: &IMFSourceReader) -> Result<Vec<(VideoFormat, IMFMediaType)>, VideoError> {
+fn native_types(reader: &IMFSourceReader) -> Result<Vec<(VideoFormat, IMFMediaType)>, Failure> {
     let mut types = Vec::new();
     for index in 0.. {
         // SAFETY: the reader is valid, and so is every type it returns.

@@ -2,12 +2,12 @@
 
 The app knows scanners only through a few general traits. Everything about one model is in its own folder in the `device` crate, and one line registers it. The window, the command line, recordings and all calculations then work with it unchanged.
 
-> This describes the code today. Story [S-05](USER_STORIES.md#s-05--p2-solidcrafts-architecture) moves the traits and general types to `device-api`, and only `main.rs` will use the list of models. The folder and the one line for a new scanner stay in `device`. See [ARCHITECTURE.md](ARCHITECTURE.md).
+> With story [S-05](USER_STORIES.md#s-05--p2-solidcrafts-architecture), only `main.rs` will use the list of models. The steps for a new scanner stay the same. See [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ```mermaid
 flowchart LR
-    A["app, cli, scanning, recording"] -->|"general traits"| M["model.rs"]
-    A -->|"find, connect"| R["models.rs<br/>list of models"]
+    A["app, cli, scanning, recording"] -->|"general traits"| M["device-api"]
+    B["app, cli, scanning"] -->|"find, connect"| R["device: models.rs<br/>list of models"]
     R --> U["metroy_ultra/"]
     R --> N["your_scanner/"]
     U -.->|"implements"| M
@@ -16,13 +16,13 @@ flowchart LR
 
 ## The parts
 
-All in [crates/device/src](../crates/device/src/):
+The general part is in [crates/device-api/src](../crates/device-api/src/), without USB or Windows. Real scanners are in [crates/device/src](../crates/device/src/):
 
 | File | What it holds |
 |---|---|
 | [models.rs](../crates/device/src/models.rs) | `MODELS`, the list of supported scanners, and the functions that find and connect one |
-| [model.rs](../crates/device/src/model.rs) | The traits, see below |
-| [frames.rs](../crates/device/src/frames.rs), [controls.rs](../crates/device/src/controls.rs), [calibration_files.rs](../crates/device/src/calibration_files.rs) | General images, settings and calibration files |
+| [model.rs](../crates/device-api/src/model.rs) | The traits, see below |
+| [frames.rs](../crates/device-api/src/frames.rs), [controls.rs](../crates/device-api/src/controls.rs), [calibration_files.rs](../crates/device-api/src/calibration_files.rs) | General images, settings and calibration files |
 | [usb.rs](../crates/device/src/usb.rs), [video.rs](../crates/device/src/video.rs) | USB and video for every model |
 | [metroy_ultra/](../crates/device/src/metroy_ultra/) | The first model, as an example |
 
@@ -47,7 +47,7 @@ All in [crates/device/src](../crates/device/src/):
 
 ## What the app expects
 
-- Two grey images side by side, of any size, from cameras with a known stereo calibration. [other_scanner.rs](../crates/scanning/src/other_scanner.rs) is a made-up scanner with smaller images for tests.
+- Two grey images side by side, of any size, from cameras with a known stereo calibration. [other_scanner.rs](../crates/device-api/src/other_scanner.rs) is a made-up scanner with smaller images for tests.
 - A calibration that can be turned into `StereoCalibration`, and `LaserLines` for patterns with many lines.
 - Reflective markers for finding the position.
 - A working distance between 150 and 600 mm. The app searches for points only there, and a test fails if a registered scanner needs more. Then change `DistanceRange::LIMITS` and the defaults of `MarkerSettings` and `ProfileSettings`.

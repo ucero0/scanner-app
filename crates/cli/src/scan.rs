@@ -2,7 +2,8 @@ use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use device::RawFrame;
+use device::recorded_model;
+use device_api::RawFrame;
 use fusion::write_colored_ply;
 use recording::{Pace, SessionReader};
 use scanning::{
@@ -27,7 +28,7 @@ pub fn build_cloud(
     let start = Instant::now();
     // Read first, so that a wrong folder shows at once.
     let photos = photos.map(read_shots).transpose()?;
-    let mut reader = SessionReader::open(folder, Pace::OnRequest)?;
+    let mut reader = SessionReader::open(folder, Pace::OnRequest, recorded_model)?;
     let model = reader.model();
     let rectifier = recorded_rectifier(&reader)?;
     settings.lines = Lines::of_recording(&reader)?;

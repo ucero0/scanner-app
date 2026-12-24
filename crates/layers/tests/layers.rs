@@ -11,6 +11,7 @@ use serde_json::Value;
 const ALLOWED: &[(&str, &[&str])] = &[
     // Basics
     ("calibration", &[]),
+    ("device-api", &["calibration"]),
     ("fusion", &[]),
     // Measuring
     ("recon", &["calibration"]),
@@ -18,20 +19,28 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("alignment", &["recon"]),
     ("turntable", &[]),
     // Adapters
-    ("device", &["calibration"]),
+    ("device", &["calibration", "device-api"]),
     // Data on disk
     ("part", &["alignment", "fusion", "tracking"]),
-    ("recording", &[]),
+    ("recording", &["device-api"]),
     // Scan process
     (
         "scanning",
-        &["calibration", "fusion", "recon", "recording", "tracking"],
+        &[
+            "calibration",
+            "device-api",
+            "fusion",
+            "recon",
+            "recording",
+            "tracking",
+        ],
     ),
     // Programs
     (
         "app",
         &[
             "device",
+            "device-api",
             "fusion",
             "part",
             "recording",
@@ -45,6 +54,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "alignment",
             "calibration",
             "device",
+            "device-api",
             "fusion",
             "part",
             "recon",
@@ -71,11 +81,7 @@ const KIT: &str = "solidcraft-";
 
 /// Uses from before the architecture was decided. This list may only get
 /// shorter.
-const GAPS: &[(&str, &str)] = &[
-    ("recording", "device"),
-    ("scanning", "device"),
-    ("turntable", "windows"),
-];
+const GAPS: &[(&str, &str)] = &[("scanning", "device"), ("turntable", "windows")];
 
 /// Which crate uses which other one, also only in its tests.
 type Use = (String, String);

@@ -249,6 +249,7 @@ dependencies = [
  "bytemuck",
  "ctrlc",
  "device",
+ "device-api",
  "eframe",
  "fusion",
  "nalgebra",
@@ -763,6 +764,7 @@ dependencies = [
  "clap",
  "ctrlc",
  "device",
+ "device-api",
  "fusion",
  "image",
  "nalgebra",
@@ -933,11 +935,20 @@ version = "0.1.0"
 dependencies = [
  "calibration",
  "crossbeam-channel",
+ "device-api",
  "hidapi",
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
  "windows 0.101.0",
+]
+
+[[package]]
+name = "device-api"
+version = "0.1.0"
+dependencies = [
+ "calibration",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -3040,7 +3051,7 @@ dependencies = [
 name = "recording"
 version = "0.1.0"
 dependencies = [
- "device",
+ "device-api",
  "fs4",
  "serde",
  "tempfile",
@@ -3178,6 +3189,7 @@ dependencies = [
  "calibration",
  "crossbeam-channel",
  "device",
+ "device-api",
  "fusion",
  "nalgebra",
  "rayon",

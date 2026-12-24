@@ -1,7 +1,7 @@
 //! What the two cameras see, with the lines and markers found in each image
 //! (story U-02).
 
-use device::StereoFrame;
+use device_api::StereoFrame;
 use recon::{Dot, DotKind, LineSettings, Stroke, erase_dots};
 use tracking::locate_markers;
 
@@ -129,10 +129,11 @@ fn shrink(pixels: &[u8], width: usize) -> Vec<u8> {
 mod tests {
     use std::time::Duration;
 
-    use device::{Model, RawFrame, default_model};
+    use device::default_model;
+    use device_api::other_scanner::{self, OtherScanner};
+    use device_api::{Model, RawFrame};
 
     use super::*;
-    use crate::other_scanner::{self, OtherScanner};
 
     type Place = (usize, usize);
 

@@ -1,7 +1,7 @@
 //! Tells whether the object is being scanned, and whether the scanner is too
 //! close to it or too far away (story U-04).
 
-use device::WorkingDistance;
+use device_api::WorkingDistance;
 use eframe::egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
 use scanning::{DistanceRange, Progress, Target};
 

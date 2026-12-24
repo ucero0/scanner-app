@@ -9,7 +9,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use device::{DepthSize, FullFieldBrightness, RawFrame, connect, recorded_model};
+use device::{connect, recorded_model};
+use device_api::{DepthSize, FullFieldBrightness, RawFrame};
 use fusion::write_colored_ply;
 use scanning::{DepthCalibration, Stop, join_shots};
 use tracking::MarkerSettings;

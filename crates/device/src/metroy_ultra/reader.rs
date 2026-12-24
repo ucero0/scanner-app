@@ -3,13 +3,14 @@
 
 use std::time::{Duration, Instant};
 
+use device_api::{ReadError, Temperatures};
+
 use super::files::ReadableFile;
 use super::protocol::{
     HEADER_SIZE, Kind, READ_FILE, READ_PROPERTY, REPORT_SIZE, Reply, parse_reply,
     parse_temperatures, read_request, temperature_request,
 };
 use crate::usb::Link;
-use crate::{ReadError, Temperatures};
 
 /// The SDK allows up to 1 MB for calibration files.
 const MAX_FILE_SIZE: usize = 1024 * 1024;

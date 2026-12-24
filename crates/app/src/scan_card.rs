@@ -1,6 +1,6 @@
 //! The Laser Settings card: what the object is like, and which points count.
 
-use device::{LaserPattern, Surface};
+use device_api::{LaserPattern, Surface};
 use eframe::egui::Ui;
 use scanning::DistanceRange;
 use solidcraft_ui_kit::{self as ui_kit, Slider};

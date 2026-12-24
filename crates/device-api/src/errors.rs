@@ -8,11 +8,11 @@ pub enum ConnectError {
     #[error("the scanner is in use by {0}; close it and try again")]
     InUse(String),
     #[error("found the scanner but could not open it: {0}")]
-    Open(hidapi::HidError),
+    Open(String),
     #[error("could not search USB devices: {0}")]
-    Search(hidapi::HidError),
+    Search(String),
     #[error("could not check for other scanning programs: {0}")]
-    ProcessCheck(#[from] windows::core::Error),
+    ProcessCheck(String),
 }
 
 #[derive(Debug, Error)]

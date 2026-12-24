@@ -4,10 +4,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use device::{
+use device::{VideoStream, connect_to, video_formats};
+use device_api::{
     Button, ButtonWatcher, CalibrationFiles, CalibrationPart, CommandError, DepthSize,
     FullFieldBrightness, LaserPattern, LaserSetup, Model, RawFrame, ScannerLight, Surface,
-    VideoError, VideoFormat, VideoStream, video_formats,
+    VideoError, VideoFormat,
 };
 use recording::{FrameSource, RecordingError, SessionReader};
 
@@ -118,7 +119,7 @@ impl LaserCamera {
         camera.stream.next_frame(FIRST_FRAME_TIMEOUT)?;
         tracing::info!("the first frame arrived");
         if let Some(setup) = setup {
-            camera.light = Some(model.connect()?.start_laser(setup)?);
+            camera.light = Some(connect_to(model)?.start_laser(setup)?);
             camera.skip_waiting_frames();
         }
         Ok(camera)
@@ -138,7 +139,7 @@ impl LaserCamera {
         size: DepthSize,
         brightness: FullFieldBrightness,
     ) -> Result<(), ScanError> {
-        let scanner = self.model.connect()?;
+        let scanner = connect_to(self.model)?;
         self.light = Some(scanner.start_full_field(size, brightness)?);
         self.skip_waiting_frames();
         Ok(())
@@ -270,7 +271,7 @@ impl LiveScanner {
         let_scanner_rest();
         let parts = [CalibrationPart::Stereo, CalibrationPart::LaserLines];
         // The laser commands need this connection again, so it closes here.
-        let calibration = model.connect()?.read_calibration(&parts)?;
+        let calibration = connect_to(model)?.read_calibration(&parts)?;
         Ok(Self {
             model,
             camera: None,
@@ -303,7 +304,7 @@ impl LiveScanner {
         self.light = Light::On;
         // The connection from before must close first. This also switches off.
         camera.camera.light = None;
-        let scanner = self.model.connect().map_err(ScanError::from);
+        let scanner = connect_to(self.model).map_err(ScanError::from);
         match scanner.and_then(|scanner| Ok(scanner.start_laser(setup)?)) {
             Ok(light) => camera.camera.light = Some(light),
             Err(error) => {
@@ -324,7 +325,7 @@ impl LiveScanner {
             camera.forget_presses();
         } else {
             let mut camera = LaserCamera::start(self.model, None)?;
-            camera.light = Some(self.model.connect()?.light_without_setup());
+            camera.light = Some(connect_to(self.model)?.light_without_setup());
             self.camera = Some(ButtonCamera::new(camera, self.on_press.clone()));
             self.light = Light::On;
         }
@@ -419,8 +420,9 @@ impl LiveSource for LiveScanner {
 
 #[cfg(test)]
 mod tests {
+    use device_api::other_scanner::{OtherScanner, SIZE};
+
     use super::*;
-    use crate::other_scanner::{OtherScanner, SIZE};
 
     #[test]
     fn an_incomplete_image_counts_as_a_video_failure() {

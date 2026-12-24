@@ -11,8 +11,9 @@ pub struct Temperatures {
 }
 
 impl Temperatures {
-    /// Takes the processor first, then the sensors, as the scanner sends them.
-    pub(crate) fn new(values: &[i32]) -> Option<Self> {
+    /// Takes the processor first, then the sensors, in thousandths of a
+    /// degree Celsius. `None` when they are impossible or no sensor is among them.
+    pub fn new(values: &[i32]) -> Option<Self> {
         if !values.iter().all(|v| PLAUSIBLE.contains(v)) {
             return None;
         }

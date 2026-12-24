@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use calibration::{LaserLine, LaserLines};
-use device::{CalibrationFiles, CalibrationPart, LaserPattern, Model};
+use device_api::{CalibrationFiles, CalibrationPart, LaserPattern, Model};
 use recon::LineSettings;
 use recording::SessionReader;
 

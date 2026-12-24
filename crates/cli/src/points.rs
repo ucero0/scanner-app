@@ -2,7 +2,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use device::default_model;
+use device::{default_model, recorded_model};
 use fusion::{CloudPoint, write_ply};
 use nalgebra::{Point3, Vector3};
 use recon::{LineFit, PlaneFit, Profile, ProfileSettings};
@@ -18,7 +18,7 @@ pub fn from_recording(
     board: Option<&Path>,
     save: Option<&Path>,
 ) -> Result<()> {
-    let mut reader = SessionReader::open(folder, Pace::OnRequest)?;
+    let mut reader = SessionReader::open(folder, Pace::OnRequest, recorded_model)?;
     let model = reader.model();
     let rectifier = recorded_rectifier(&reader)?;
     if let Some(board) = board {

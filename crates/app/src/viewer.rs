@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
-use device::Button;
+use device_api::Button;
 use eframe::egui::{self, Align2, Id, Rect, Ui, vec2};
 use eframe::egui_wgpu::{RenderState, depth_format_from_bits};
 use scanning::Progress;

@@ -2,7 +2,7 @@
 //! cloud (stories H-02 and H-03).
 
 use calibration::{ColorCalibration, Rectifier, StereoCalibration};
-use device::{CalibrationFiles, CalibrationPart, DepthSize, FullField, Model, Photo, RawFrame};
+use device_api::{CalibrationFiles, CalibrationPart, DepthSize, FullField, Model, Photo, RawFrame};
 use fusion::ColoredPoint;
 use nalgebra::{Isometry3, Point3};
 use rayon::prelude::*;

@@ -29,7 +29,7 @@ It is a **layered modular monolith**: one program, made of crates with clear bor
 | | `turntable` | Approved turntable commands, their logic, and the port `Link` | – |
 | **L1** Adapters | `device` | Scanners over USB and video, one folder per model | `device-api`, `calibration` |
 | | `turntable-bluetooth` 🆕 | `Link` over Bluetooth | `turntable` |
-| **L0** Basics | `device-api` 🆕 | The scanner's ports, and general frames, settings and errors | `calibration` |
+| **L0** Basics | `device-api` | The scanner's ports, and general frames, settings and errors | `calibration` |
 | | `calibration` | Camera geometry | – |
 | | `fusion` | Clouds, merging, later meshes, and their files | – |
 
@@ -77,7 +77,7 @@ A port is a trait that belongs to **our** side and says what we need. An adapter
 | `Wake` 🆕, a callback | Tells the program that something changed | `request_repaint` in `app`, a channel in `cli` |
 
 - **A port uses our words**, such as `set_brightness`. No port contains the register numbers or file names of one scanner; `file_names` only asks the model for them.
-- **Every port has a stand-in for tests**, so that all logic runs without hardware.
+- **Every port has a stand-in for tests**, so that all logic runs without hardware. For a scanner model it is `OtherScanner` in `device-api`, behind the feature `other-scanner`.
 - **No port without a need.** Add one for hardware, or for something that really has two versions. Files need none: their owners use `std::fs`, and tests use temporary folders.
 - **Safety stays in L1, where commands are sent.** Approved settings and limits are checked where they are sent: `metroy_ultra/settings.rs` for the scanner, `turntable/src/command.rs` for the table. No check in the engine or the window replaces that. To prove the scanner's limits (S-04), that logic may move to a small crate without USB, used only by `device`.
 
@@ -155,12 +155,10 @@ Checked in the code on 2026-12-24. This list may only get shorter: remove a line
 | `Command` covers the ribbon only. Cards and panels call the controller, desk or turntable directly | `scan_card.rs`, `part_panel.rs`, `turntable_panel.rs`, `react_to_browser` in `viewer.rs` |
 | `cli` reads and writes the turn-scan folders itself | `turn_scan.rs`, `full_field.rs` in `crates/cli/src/` |
 | `cli` runs its scans and part commands separately from the window | `turn_scan.rs`, `scan.rs`, `part.rs` in `crates/cli/src/` |
-| The scanner's ports are in the same crate as their adapter, so `recording` and `scanning` pull in `hidapi` and `windows` | `crates/device` |
-| `scanning` opens the video and connects to the scanner itself | `source.rs`, `color_camera.rs` |
-| `recording` finds the scanner's model in the adapter's list | `reader.rs` |
+| `scanning` opens the video and connects to the scanner itself, so it pulls in `hidapi` and `windows` | `source.rs`, `color_camera.rs` |
 | `turntable` contains its Bluetooth adapter, and `Remote::connect` always uses it | `bluetooth.rs`, `remote.rs` |
-| Modules other than `main.rs` name an adapter | Most of `cli`, and `app` for types such as `Button` |
-| The general error types contain errors of `hidapi` and `windows` | `errors.rs` and `video.rs` in `crates/device`, `lib.rs` in `crates/turntable` |
+| Modules other than `main.rs` name an adapter | Most of `cli`, and `controller.rs` and `loading.rs` in `app` |
+| The turntable's error type contains an error of `windows` | `lib.rs` in `crates/turntable` |
 
 ## What we don't copy
 

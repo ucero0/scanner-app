@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use anyhow::Result;
-use device::RawFrame;
+use device_api::RawFrame;
 use rayon::prelude::*;
 use recording::{FrameSource, SessionReader};
 

@@ -1,6 +1,6 @@
 //! Everything the ribbon, the bars and the Browser can ask the window to do.
 
-use device::Button;
+use device_api::Button;
 
 use crate::camera::Side;
 

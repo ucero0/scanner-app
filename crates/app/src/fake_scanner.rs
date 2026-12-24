@@ -5,7 +5,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use device::{CalibrationFiles, ConnectError, Model, RawFrame, VideoError, default_model};
+use device::default_model;
+use device_api::{CalibrationFiles, ConnectError, Model, RawFrame, VideoError};
 use recording::{FrameSource, RecordingError};
 use scanning::{Light, LiveSource, Rectifier, ScanError, load_rectifier};
 

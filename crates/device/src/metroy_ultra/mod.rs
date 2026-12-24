@@ -17,13 +17,12 @@ mod settings;
 mod stereo_frame;
 
 use calibration::{CalibrationError, ColorCalibration, LaserLines, StereoCalibration};
-
-use crate::usb::{FoundScanner, UsbId};
-use crate::{
+use device_api::{
     ButtonWatcher, CalibrationFiles, CalibrationPart, ConnectError, DepthFrame, DepthSize,
-    FrameSizeError, FullField, LaserPattern, Photo, RawFrame, Scanner, ScannerModel, StereoFrame,
-    Surface, VideoCamera, VideoFormat, WorkingDistance,
+    FoundScanner, FrameSizeError, FullField, LaserPattern, Photo, RawFrame, Scanner, ScannerModel,
+    StereoFrame, Surface, UsbId, VideoCamera, VideoFormat, WorkingDistance,
 };
+
 use files::ReadableFile;
 
 const USB_ID: UsbId = UsbId {

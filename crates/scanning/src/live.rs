@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use calibration::Rectifier;
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
-use device::{Model, RawFrame};
+use device_api::{Model, RawFrame};
 use fusion::{CloudPoint, Extent};
 use rayon::prelude::*;
 
@@ -367,12 +367,12 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use device::{CommandError, ConnectError, ReadError, VideoError};
+    use device_api::other_scanner::{OtherScanner, SIZE};
+    use device_api::{CommandError, ConnectError, ReadError, VideoError};
     use recording::{FrameSource, RecordingError};
 
     use super::*;
     use crate::DistanceRange;
-    use crate::other_scanner::{OtherScanner, SIZE};
 
     /// Dark frames, or an error once they run out. Notes what happened to it.
     #[derive(Default)]

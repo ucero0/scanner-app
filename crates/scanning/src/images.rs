@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use calibration::{LaserLine, Rectifier};
-use device::{CalibrationFiles, CalibrationPart, Model, StereoFrame};
+use device_api::{CalibrationFiles, CalibrationPart, Model, StereoFrame};
 use recon::{
     Dot, DotKind, GrayImage, LineSettings, PlaneFit, Profile, ProfileSettings, Stroke,
     build_many_lines, build_profile, find_dots, find_strokes,

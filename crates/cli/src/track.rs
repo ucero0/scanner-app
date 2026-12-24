@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use calibration::Rectifier;
-use device::{RawFrame, StereoFrame};
+use device::recorded_model;
+use device_api::{RawFrame, StereoFrame};
 use nalgebra::{Isometry3, Point3};
 use recon::DotKind;
 use recording::{Pace, SessionReader};
@@ -38,7 +39,7 @@ fn see_markers(
 
 pub fn follow(folder: &Path, settings: &MarkerSettings, save: Option<&Path>) -> Result<()> {
     let mut table = String::from(TABLE_HEADER);
-    let mut reader = SessionReader::open(folder, Pace::OnRequest)?;
+    let mut reader = SessionReader::open(folder, Pace::OnRequest, recorded_model)?;
     let model = reader.model();
     let rectifier = recorded_rectifier(&reader)?;
 

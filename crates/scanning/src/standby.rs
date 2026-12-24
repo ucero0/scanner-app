@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use device::{Button, Model};
+use device_api::{Button, Model};
 
 use crate::ScanError;
 use crate::control::{Control, Light, State};
@@ -200,11 +200,11 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Instant;
 
-    use device::{RawFrame, VideoError};
+    use device_api::other_scanner::OtherScanner;
+    use device_api::{RawFrame, VideoError};
     use recording::{FrameSource, RecordingError};
 
     use super::*;
-    use crate::other_scanner::OtherScanner;
 
     #[derive(Clone, Default)]
     struct Fake {

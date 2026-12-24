@@ -5,14 +5,13 @@ use std::ops::RangeInclusive;
 
 use calibration::{CalibrationError, ColorCalibration, LaserLines, StereoCalibration};
 
-use crate::usb::{FoundScanner, UsbId};
 use crate::{
-    Button, CalibrationFiles, CommandError, ConnectError, DepthFrame, DepthSize, FrameSizeError,
-    FullFieldBrightness, LaserPattern, LaserSetup, Photo, RawFrame, ReadError, StereoFrame,
-    Surface, Temperatures, VideoCamera, VideoFormat,
+    Button, CalibrationFiles, CommandError, ConnectError, DepthFrame, DepthSize, FoundScanner,
+    FrameSizeError, FullFieldBrightness, LaserPattern, LaserSetup, Photo, RawFrame, ReadError,
+    StereoFrame, Surface, Temperatures, UsbId, VideoCamera, VideoFormat,
 };
 
-/// A registered model. The list is in [`crate::MODELS`].
+/// A supported model. The `device` crate has the list.
 pub type Model = &'static dyn ScannerModel;
 
 /// One kind of scanner. It knows how to connect to it and how to read what it
@@ -150,14 +149,6 @@ pub struct WorkingDistance {
 }
 
 impl dyn ScannerModel {
-    /// Connects to the first scanner of this model.
-    pub fn connect(&self) -> Result<Box<dyn Scanner>, ConnectError> {
-        let found = crate::find_scanners()?;
-        let mine = found.iter().find(|f| f.model.id() == self.id());
-        let not_connected = || ConnectError::NotConnected(self.name().to_owned());
-        self.open(mine.ok_or_else(not_connected)?)
-    }
-
     /// Collects calibration files from a recording or a folder. `read` gets the
     /// name of each.
     pub fn collect_files<E>(

@@ -6,9 +6,8 @@
 
 use std::fmt;
 
+use device_api::{CommandError, LaserPattern};
 use thiserror::Error;
-
-use crate::{CommandError, LaserPattern};
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub(super) enum SettingError {

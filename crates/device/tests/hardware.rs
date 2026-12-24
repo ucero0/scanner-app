@@ -1,7 +1,8 @@
 //! Read-only tests that need a connected scanner. Run them with:
 //! `cargo test -p device --test hardware -- --ignored --test-threads=1`
 
-use device::{CalibrationPart, connect};
+use device::connect;
+use device_api::CalibrationPart;
 
 #[test]
 #[ignore = "needs a connected scanner"]

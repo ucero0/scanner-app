@@ -1,7 +1,7 @@
 //! Joins what single frames show into one cloud.
 
 use calibration::Rectifier;
-use device::StereoFrame;
+use device_api::StereoFrame;
 use fusion::CloudPoint;
 use nalgebra::{Isometry3, Point3, Vector3};
 use recon::ProfileSettings;

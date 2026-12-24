@@ -4,7 +4,7 @@
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use device::Button;
+use device_api::Button;
 use eframe::egui;
 
 /// What + and - change.

@@ -3,8 +3,9 @@
 //! The layout and the numbers come from reading Revo Scan's code (reference
 //! section 21.3). Real presses of all four confirmed them on 2026-12-24.
 
+use device_api::{Button, ButtonWatcher, RawFrame};
+
 use super::stereo_frame::{decode, header_u32};
-use crate::{Button, ButtonWatcher, RawFrame};
 
 const NUMBER: usize = 0x08;
 const LEVEL: usize = 0x09;

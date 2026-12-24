@@ -15,8 +15,6 @@ mod laser_check;
 mod lines;
 mod live;
 mod meter;
-#[cfg(test)]
-mod other_scanner;
 mod photo_coloring;
 mod preview;
 mod source;
@@ -27,7 +25,7 @@ use std::io;
 use std::path::PathBuf;
 
 use calibration::CalibrationError;
-use device::{CommandError, ConnectError, FrameSizeError, ReadError, VideoError};
+use device_api::{CommandError, ConnectError, FrameSizeError, ReadError, VideoError};
 use recording::RecordingError;
 use thiserror::Error;
 

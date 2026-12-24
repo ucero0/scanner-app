@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use device::Model;
+use device_api::Model;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {

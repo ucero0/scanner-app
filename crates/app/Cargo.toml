@@ -10,6 +10,7 @@ anyhow.workspace = true
 bytemuck.workspace = true
 ctrlc.workspace = true
 device.workspace = true
+device-api.workspace = true
 eframe.workspace = true
 fusion.workspace = true
 nalgebra.workspace = true

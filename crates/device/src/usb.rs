@@ -3,15 +3,8 @@
 use std::ffi::CString;
 use std::time::Duration;
 
+use device_api::{ConnectError, FoundScanner, ReadError, UsbId};
 use hidapi::{HidApi, HidDevice};
-
-use crate::{ConnectError, Model, ReadError};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct UsbId {
-    pub vendor: u16,
-    pub product: u16,
-}
 
 /// A HID device that has not been opened.
 #[derive(Debug, Clone)]
@@ -21,21 +14,9 @@ pub(crate) struct UsbDevice {
     pub path: CString,
 }
 
-/// A connected scanner that has not been opened.
-pub struct FoundScanner {
-    pub model: Model,
-    pub(crate) device: UsbDevice,
-}
-
-impl FoundScanner {
-    pub fn serial(&self) -> &str {
-        &self.device.serial
-    }
-}
-
 /// Sends no command to any of them.
 pub(crate) fn list_devices() -> Result<Vec<UsbDevice>, ConnectError> {
-    let api = HidApi::new().map_err(ConnectError::Search)?;
+    let api = HidApi::new().map_err(|e| ConnectError::Search(e.to_string()))?;
     let device = |d: &hidapi::DeviceInfo| UsbDevice {
         id: UsbId {
             vendor: d.vendor_id(),
@@ -57,9 +38,11 @@ pub(crate) trait Link {
 pub(crate) struct HidLink(HidDevice);
 
 impl HidLink {
-    pub fn open(device: &UsbDevice) -> Result<Self, ConnectError> {
-        let opened = HidApi::new().and_then(|api| api.open_path(&device.path));
-        opened.map(Self).map_err(ConnectError::Open)
+    pub fn open(found: &FoundScanner) -> Result<Self, ConnectError> {
+        let opened = HidApi::new().and_then(|api| api.open_path(&found.path));
+        opened
+            .map(Self)
+            .map_err(|e| ConnectError::Open(e.to_string()))
     }
 }
 

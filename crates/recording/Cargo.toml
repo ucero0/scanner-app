@@ -9,11 +9,12 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-device.workspace = true
+device-api.workspace = true
 fs4.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
+device-api = { workspace = true, features = ["other-scanner"] }
 tempfile.workspace = true

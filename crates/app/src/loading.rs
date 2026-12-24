@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use anyhow::Result;
-use device::{LaserSetup, Model};
+use device::recorded_model;
+use device_api::{LaserSetup, Model};
 use eframe::egui;
 use fusion::{Cloud, CloudPoint};
 use nalgebra::Point3;
@@ -230,7 +231,7 @@ fn scan(
     let mut settings = ScanSettings::default();
     match source {
         Source::Recording(folder) => {
-            let mut reader = SessionReader::open(folder, Pace::RealTime)?;
+            let mut reader = SessionReader::open(folder, Pace::RealTime, recorded_model)?;
             let rectifier = recorded_rectifier(&reader)?;
             settings.lines = Lines::of_recording(&reader)?;
             let neighbours = folder.parent();

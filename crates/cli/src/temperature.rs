@@ -1,5 +1,6 @@
 use anyhow::Result;
-use device::{CalibrationFiles, CalibrationPart, ReadError, Scanner, Temperatures, connect};
+use device::connect;
+use device_api::{CalibrationFiles, CalibrationPart, ReadError, Scanner, Temperatures};
 
 /// Differences above this are worth a warning. A first guess: we have not
 /// measured yet how much temperature changes our points.

@@ -5,16 +5,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::temperature::Reading;
 use anyhow::{Result, bail};
 use clap::{Args, ValueEnum};
-use device::{
-    CalibrationPart, LaserPattern, LaserSetup, Model, RawFrame, StereoFrame, Surface, connect,
-    connected_model, video_formats,
+use device::{connect, connected_model, recorded_model, video_formats};
+use device_api::{
+    CalibrationPart, LaserPattern, LaserSetup, Model, RawFrame, StereoFrame, Surface,
 };
 use image::{ExtendedColorType, save_buffer};
 use recording::{FrameSource, Pace, SessionReader, SessionWriter};
 use scanning::LaserCamera;
+
+use crate::temperature::Reading;
 
 const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -318,7 +319,7 @@ pub fn replay(folder: &Path, real_time: bool) -> Result<()> {
     } else {
         Pace::OnRequest
     };
-    let mut reader = SessionReader::open(folder, pace)?;
+    let mut reader = SessionReader::open(folder, pace, recorded_model)?;
     println!("Scanner: {}", reader.model().name());
     println!("Settings: {}", reader.info().settings.join(", "));
     if let Some(temperature) = reader.info().temperature {

@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 
 use anyhow::{Context, Result};
-use device::{Button, LaserPattern, LaserSetup, Model, Surface, connected_model, default_model};
+use device::{connected_model, default_model};
+use device_api::{Button, LaserPattern, LaserSetup, Model, Surface};
 use eframe::egui;
 use fusion::CloudPoint;
 use nalgebra::Point3;
@@ -482,7 +483,7 @@ mod tests {
     use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
 
-    use device::{CalibrationFiles, RawFrame};
+    use device_api::{CalibrationFiles, RawFrame};
     use nalgebra::Point3;
     use recording::SessionWriter;
     use scanning::{Progress, Target};

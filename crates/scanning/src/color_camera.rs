@@ -2,11 +2,12 @@
 
 use std::time::Duration;
 
-use device::{FullField, RawFrame, VideoError, VideoStream, video_formats};
+use device::{VideoStream, video_formats};
+use device_api::{FullField, RawFrame, VideoError};
 
 /// The running colour camera. Dropping it stops the video.
 ///
-/// Known scanners only take a photo together with a [`device::DepthSize::Full`]
+/// Known scanners only take a photo together with a [`device_api::DepthSize::Full`]
 /// shot.
 pub struct ColorCamera(VideoStream);
 

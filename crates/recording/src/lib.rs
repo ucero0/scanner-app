@@ -5,7 +5,7 @@
 //! - `frames.raw`: every frame, unchanged
 //! - `calibration/`: the scanner's calibration files
 //!
-//! Live video and recordings share [`FrameSource`], so the same code can
+//! Live scans and recordings share [`FrameSource`], so the same code can
 //! process both.
 
 mod reader;
@@ -14,7 +14,7 @@ mod writer;
 use std::io;
 use std::time::Duration;
 
-use device::{RawFrame, VideoError, VideoStream};
+use device_api::{RawFrame, VideoError};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -69,10 +69,4 @@ pub struct SessionInfo {
 pub trait FrameSource {
     /// Returns `None` at the end of a recording.
     fn next_frame(&mut self, timeout: Duration) -> Result<Option<RawFrame>, RecordingError>;
-}
-
-impl FrameSource for VideoStream {
-    fn next_frame(&mut self, timeout: Duration) -> Result<Option<RawFrame>, RecordingError> {
-        Ok(Some(VideoStream::next_frame(self, timeout)?))
-    }
 }

@@ -101,8 +101,9 @@ pub(super) fn parse_reply(report: &[u8], kind: Kind) -> Option<Reply> {
 
 #[cfg(test)]
 mod tests {
+    use device_api::LaserPattern;
+
     use super::*;
-    use crate::LaserPattern;
     use crate::metroy_ultra::settings::Setting;
 
     #[test]

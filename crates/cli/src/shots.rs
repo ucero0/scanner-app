@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use device::{
+use device_api::{
     CalibrationFiles, DepthSize, FullFieldBrightness, Model, RawFrame, Scanner, VideoError,
 };
 use scanning::{ColorCamera, DepthCalibration, LaserCamera, full_field};

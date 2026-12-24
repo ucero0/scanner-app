@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use anyhow::{Result, bail};
 use calibration::Rectifier;
-use device::{StereoFrame, default_model};
+use device::{default_model, recorded_model};
+use device_api::StereoFrame;
 use nalgebra::Point3;
 use recon::{Dot, DotKind, GridFit};
 use recording::{FrameSource, Pace, SessionReader};
@@ -75,7 +76,7 @@ pub fn measure(folder: &Path, calibration: &Path) -> Result<()> {
     let mut images = 0;
     let mut without_grid = Vec::new();
     if folder.join("session.toml").exists() {
-        let mut reader = SessionReader::open(folder, Pace::OnRequest)?;
+        let mut reader = SessionReader::open(folder, Pace::OnRequest, recorded_model)?;
         let rectifier = recorded_rectifier(&reader)?;
         while let Some(raw) = reader.next_frame(Duration::ZERO)? {
             if !board.add(&reader.model().stereo_frame(&raw)?, &rectifier)? {
@@ -117,7 +118,7 @@ pub fn measure(folder: &Path, calibration: &Path) -> Result<()> {
 
 /// Measures the reflective markers in every frame of a recording.
 pub fn measure_markers(folder: &Path, settings: &MarkerSettings) -> Result<()> {
-    let mut reader = SessionReader::open(folder, Pace::OnRequest)?;
+    let mut reader = SessionReader::open(folder, Pace::OnRequest, recorded_model)?;
     let rectifier = recorded_rectifier(&reader)?;
     let (mut rows, mut columns, mut fit_errors) = (Vec::new(), Vec::new(), Vec::new());
     let (mut row_errors, mut diameters) = (Vec::new(), Vec::new());

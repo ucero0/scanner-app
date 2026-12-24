@@ -97,7 +97,8 @@ This is the layout today. How the crates may use each other, and where this is g
 ```
 scanner-app/
 ├─ crates/
-│  ├─ device/       scanners: general traits, list of models, USB and video
+│  ├─ device-api/   general traits, frames, settings and errors of a scanner
+│  ├─ device/       scanners: list of models, USB and video
 │  │  └─ src/metroy_ultra/  all that is only for the MetroY Ultra
 │  ├─ turntable/    turntable commands over Bluetooth
 │  ├─ recording/    record and replay sessions
@@ -134,7 +135,7 @@ flowchart LR
 ## Rules
 
 1. **Approved commands only.** A command channel can have full rights on the scanner, as on the MetroY Ultra. The app sends only listed registers with checked values, and has no firmware or free-form shell function.
-2. **Device facts stay in the device crate.** Register numbers, file names, image sizes and headers belong in the folder of that scanner. Everything else uses the general traits, which move to `device-api` with S-05.
+2. **Device facts stay in the device crate.** Register numbers, file names, image sizes and headers belong in the folder of that scanner. Everything else uses the general traits in `device-api`.
 3. **CPU first, GPU second.** Get a correct, tested version, then speed it up and compare the results. GPU code stays out of the measuring crates, see [ARCHITECTURE.md](ARCHITECTURE.md#layers).
 4. **Capture never waits.** If processing is slow, frames are dropped and counted.
 5. **Development outside OneDrive.** Raw recording is about 20 GB per minute. Drive A: had 494 GB free, C: 441 GB and B: 213 GB on 2026-12-21.
