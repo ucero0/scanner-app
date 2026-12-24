@@ -28,7 +28,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [9. App interface](#epic-9-app-interface) | U-01 to U-12 | U-09 to U-11 done, U-01 to U-06 and U-12 in progress |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | M-01, M-02 in progress |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-04 | H-01 to H-03 in progress, H-04 ⬜ |
-| [12. Release](#epic-12-release) | Q-01 to Q-05 | Q-04 in progress |
+| [12. Release](#epic-12-release) | Q-01 to Q-05 | Q-04, Q-05 in progress |
 | [13. Several positions](#epic-13-several-positions) | A-01 to A-10 | A-01, A-02 and A-04 to A-06 and A-08 done, A-03, A-07 and A-10 in progress |
 
 ## Milestones
@@ -660,17 +660,19 @@ As a developer, I want a version tag to build and publish the app, so that every
 - [x] The zip holds only the program, its licences, a short text and an empty `scans` folder. *Packed from a fresh clone, unpacked elsewhere and started on this PC. The program doesn't contain the serial number (2026-12-24).*
 - [x] A library with a licence that is not on our list stops the packaging.
 - [x] `check.ps1` passes on GitHub's Windows, which first needs Media Foundation. *A rehearsal on GitHub passed all tests in 14 minutes and built the same files as here (2026-12-24).*
-- [ ] A pushed tag publishes the release with the zip and `SHA256SUMS.txt`.
+- [x] A pushed tag publishes the release with the zip and `SHA256SUMS.txt`. *[0.1.0](https://github.com/ucero0/scanner-app/releases/tag/v0.1.0), loaded without a login, and its SHA-256 is right (2026-12-24).*
 - [ ] The zip starts on a PC without developer tools.
 
-### Q-05 ⬜ P2: Updates in the app
-As a user, I want the app to offer me a new version, so that I don't have to look for it. *The proposal is in [UPDATES.md](UPDATES.md). It is not agreed yet.*
-- [ ] A newer release shows a button in the title bar, with its notes, and can be skipped or put off.
-- [ ] Nothing is downloaded or replaced without a click.
-- [ ] Nothing starts or goes on during a scan, with the camera open or while the table moves.
-- [ ] A download with a wrong SHA-256 or signature is deleted, and the old version stays.
-- [ ] Scans, recordings, parts, settings and logs are still there after an update.
-- [ ] If replacing fails halfway, the old version still starts.
+### Q-05 🔨 P2: Updates in the app
+As a user, I want the app to offer me a new version, so that I don't have to look for it. *How: [UPDATES.md](UPDATES.md). Tried on this PC with a copy that called itself 0.0.9: with three clicks it became the published 0.1.0 and started again (2026-12-24).*
+- [x] A newer release shows a button in the title bar, with its notes, and can be skipped or put off. *Seen in the trial; when a skipped version comes back is tested without a window.*
+- [x] Nothing is downloaded or replaced without a click.
+- [x] Nothing starts or goes on during a scan, with the camera open or while the table moves. *Tested with the made-up scanner and the simulated table, not with the real ones.*
+- [x] A download with a wrong SHA-256 or signature is deleted, and the old version stays.
+- [x] Scans, recordings, parts, settings and logs are still there after an update. *Also in the trial.*
+- [x] If replacing fails halfway, the old version is back in its place.
+- [ ] Releases are signed. *The app and the workflow are ready. The owner has to make the key, see [RELEASING.md](RELEASING.md#signing).*
+- [ ] A release with the updater updates itself to the next one. *0.1.0 has none yet.*
 
 ## Epic 13: Several positions
 

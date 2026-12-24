@@ -67,7 +67,10 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Each device
 | Need | Library | Version | Notes |
 |---|---|---|---|
 | Settings | `serde` + `toml` | 1.0.230 / 1.2.3 | Readable text files, such as `logs/window.toml` and `logs/scan.toml`. Written to a second file first, so that a crash leaves a complete one |
-| Scanner's JSON files | `serde_json` | 1.0.157 | Reads the calibration temperature |
+| Scanner's JSON files | `serde_json` | 1.0.157 | Reads the calibration temperature, and GitHub's answers about releases |
+| Updates: HTTPS | `ureq` | 3.6.0 | Small. Uses the encryption, certificates and proxy of Windows |
+| Updates: checks | `sha2`, `minisign-verify` | 0.11.3, 0.3.2 | Whether a download is the published one |
+| Updates: versions and zip | `semver`, `zip` | 1.0.28, 9.10.1 | Compare versions, unpack a release |
 | Project database | `rusqlite` | 0.44.0 | Positions, markers, settings and 3D points; protects against crashes. **Raw video goes in plain files, not here** |
 | Compressing recordings | `lz4_flex` | 0.14.2 | Optional; measure speed and benefit first |
 | PNG images | `image` | 0.25.10 | Debug images |
@@ -109,6 +112,8 @@ scanner-app/
 │  │  └─ src/metroy_ultra/  all that is only for the MetroY Ultra
 │  ├─ turntable/    turntable commands, with a simulated one for tests
 │  ├─ turntable-bluetooth/  the connection to the real turntable
+│  ├─ update/       finds, checks and installs a new version
+│  ├─ update-web/   reads releases from GitHub
 │  ├─ recording/    record and replay sessions, and the shots of HD turns
 │  ├─ calibration/  camparam.yaml, metroExtra.bin, rectification
 │  ├─ recon/        lines, markers, matching, 3D points
@@ -126,7 +131,7 @@ scanner-app/
 └─ testdata/        short recordings and synthetic images
 ```
 
-Only `device` and `turntable-bluetooth` touch hardware. Everything else also works from a recording.
+Only `device` and `turntable-bluetooth` touch hardware, and only `update-web` the internet. Everything else also works from a recording.
 
 ## Data flow
 

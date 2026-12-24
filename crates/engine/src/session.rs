@@ -3,12 +3,13 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 use device_api::{Button, Scanners};
 use fusion::Cloud;
 use scanning::{CameraImages, Update};
 use turntable::Connect;
+use update::{Staged, Updates};
 
 use crate::hd_turn::Devices;
 use crate::job::Message;
@@ -16,7 +17,7 @@ use crate::joining::{Joining, Work};
 use crate::library::{Kind, free_folder};
 use crate::{
     Command, Controller, Desk, Effect, EngineError, JoinNews, Method, NewScan, News, PartCommand,
-    Phase, Refusal, ScanCommand, Source, Table, TurntableCommand, Wake,
+    Phase, Refusal, ScanCommand, Source, Table, TurntableCommand, UpdateCommand, Updater, Wake,
 };
 
 /// What happened to the part when a scan was saved.
@@ -62,6 +63,7 @@ pub struct Session {
     scan: Controller,
     table: Table,
     part: Desk,
+    updater: Updater,
     presses: Receiver<Button>,
     /// From commands, still to be handed out.
     events: VecDeque<Event>,
@@ -87,11 +89,22 @@ impl Session {
             scan: Controller::new(wake.clone(), scanners, on_press),
             table: Table::new(wake.clone(), connect_turntable),
             part: Desk::new(wake.clone()),
+            updater: Updater::new(wake.clone()),
             presses,
             events: VecDeque::new(),
             wake,
             tracked: 0,
         }
+    }
+
+    /// Makes updates possible. A new version goes to `installer`, which must wait for
+    /// the end of this session: only then the laser is off and the table stands still.
+    pub fn offer_updates(&mut self, updates: Updates, installer: Sender<Staged>) {
+        self.updater.offer(updates, installer);
+    }
+
+    pub fn updater(&self) -> &Updater {
+        &self.updater
     }
 
     pub fn scan(&self) -> &Controller {
@@ -124,6 +137,34 @@ impl Session {
             }
             Command::Turntable(command) => self.table.check(command),
             Command::Part(command) => self.part.check(command),
+            Command::Update(command) => self.check_update(*command),
+        }
+    }
+
+    /// An update must never disturb a scan, the laser or the table.
+    fn check_update(&self, command: UpdateCommand) -> Result<(), Refusal> {
+        self.updater.check(command)?;
+        if command == UpdateCommand::Cancel {
+            return Ok(());
+        }
+        if self.scan.phase() != Phase::Ready || self.joining.is_some() || self.scan.is_loading() {
+            return Err(Refusal::ScanRunning);
+        }
+        // Then its camera can be open, or just be opening.
+        if self.scan.source() == Some(&Source::Scanner) {
+            return Err(Refusal::ScannerInUse);
+        }
+        if self.table.is_moving() {
+            return Err(Refusal::TableMoving);
+        }
+        if self.part.is_working() {
+            return Err(Refusal::PartBusy);
+        }
+        match command {
+            UpdateCommand::Install { discards: false } if self.scan.has_unique_scan() => {
+                Err(Refusal::UnsavedScan)
+            }
+            _ => Ok(()),
         }
     }
 
@@ -174,7 +215,9 @@ impl Session {
                 lights_laser: false,
                 moves_table: true,
             },
-            Command::Scan(_) | Command::Turntable(_) | Command::Part(_) => Effect::default(),
+            Command::Scan(_) | Command::Turntable(_) | Command::Part(_) | Command::Update(_) => {
+                Effect::default()
+            }
         }
     }
 
@@ -189,6 +232,9 @@ impl Session {
         if !command.is_adjustment() {
             let effect = self.effect(&command);
             tracing::info!(effect.lights_laser, effect.moves_table, "{id}");
+        }
+        if self.is_before_scan(&command) {
+            self.updater.make_way();
         }
         match command {
             Command::Scan(ScanCommand::Save { folder, parts }) => {
@@ -246,8 +292,19 @@ impl Session {
                 self.table.execute(command);
             }
             Command::Part(command) => self.part.execute(command),
+            Command::Update(command) => self.updater.execute(command),
         }
         Ok(())
+    }
+
+    /// Whether the command uses the scanner or the table, or plays a recording.
+    fn is_before_scan(&self, command: &Command) -> bool {
+        let effect = self.effect(command);
+        let is_scan = matches!(
+            command,
+            Command::Scan(ScanCommand::New { .. } | ScanCommand::Start { .. })
+        );
+        effect.lights_laser || effect.moves_table || is_scan
     }
 
     /// Starts to join the parts of a scan as soon as it has ended.
@@ -298,6 +355,7 @@ impl Session {
 
     /// `None` when there is no more news for now.
     pub fn next_event(&mut self) -> Option<Event> {
+        self.updater.follow();
         if let Some(event) = self.events.pop_front() {
             return Some(event);
         }
@@ -383,7 +441,7 @@ fn check_beside(joining: &Joining, command: &Command) -> Result<(), Refusal> {
         ) => Err(Refusal::ScanRunning),
         Command::Turntable(TurntableCommand::Stop) => Ok(()),
         Command::Turntable(_) if joining.uses_table() => Err(Refusal::TableScanning),
-        Command::Scan(_) | Command::Turntable(_) | Command::Part(_) => Ok(()),
+        Command::Scan(_) | Command::Turntable(_) | Command::Part(_) | Command::Update(_) => Ok(()),
     }
 }
 
@@ -396,10 +454,12 @@ mod tests {
     use part::Merge;
     use turntable::simulator::Simulator;
     use turntable::{TiltAngle, TiltSpeed, TurnAngle};
+    use update::Version;
+    use update::fake_web::{FakeWeb, NEW_PROGRAM};
 
     use super::*;
     use crate::joining::Parts;
-    use crate::{HdTurn, Notice};
+    use crate::{HdTurn, Notice, UpdatePhase};
 
     fn session() -> Session {
         Session::new(Arc::new(|| {}), Arc::new(NoScanners), |_| {
@@ -729,5 +789,154 @@ mod tests {
         });
         session.execute(PartCommand::Close.into()).unwrap();
         assert!(session.part().folder().is_none());
+    }
+
+    /// A session that finds version 0.2.0, with an installed program in `folder`.
+    fn with_updates(folder: &std::path::Path) -> (Session, Arc<FakeWeb>, Receiver<Staged>) {
+        let program = folder.join("scanner-app.exe");
+        std::fs::write(&program, "old").unwrap();
+        let web = Arc::new(FakeWeb::new("0.2.0"));
+        let mut session = session();
+        let (installer, staged) = channel();
+        let updates = Updates {
+            web: web.clone(),
+            program,
+            version: Version::new(0, 1, 0),
+            key: None,
+        };
+        session.offer_updates(updates, installer);
+        (session, web, staged)
+    }
+
+    fn run(session: &mut Session, command: UpdateCommand, until: UpdatePhase) {
+        session.execute(command.into()).unwrap();
+        wait_until(session, |s, _| s.updater().phase() == until);
+    }
+
+    const INSTALL: UpdateCommand = UpdateCommand::Install { discards: false };
+
+    #[test]
+    fn an_update_is_found_loaded_and_handed_over_step_by_step() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut session, _, staged) = with_updates(folder.path());
+        let check = |s: &Session, command: UpdateCommand| s.check(&command.into());
+        assert_eq!(
+            check(&session, UpdateCommand::Download),
+            Err(Refusal::NoNewVersion)
+        );
+        run(&mut session, UpdateCommand::Check, UpdatePhase::Idle);
+        let found = session.updater().release().map(|r| r.version.clone());
+        assert_eq!(found, Some(Version::new(0, 2, 0)));
+        assert_eq!(check(&session, INSTALL), Err(Refusal::UpdateNotLoaded));
+
+        run(&mut session, UpdateCommand::Download, UpdatePhase::Ready);
+        assert!(staged.try_recv().is_err(), "only after another command");
+        run(&mut session, INSTALL, UpdatePhase::Closing);
+        let staged = staged.try_recv().unwrap();
+        drop(session);
+        let program = staged.install().unwrap();
+        assert_eq!(std::fs::read(program).unwrap(), NEW_PROGRAM);
+    }
+
+    #[test]
+    fn a_copy_that_is_no_release_never_asks_for_updates() {
+        let session = session();
+        let check = UpdateCommand::Check.into();
+        assert_eq!(session.check(&check), Err(Refusal::NoUpdates));
+        assert!(!session.updater().is_possible());
+    }
+
+    #[test]
+    fn no_update_beside_the_scanner_or_a_moving_table() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut session, web, staged) = with_updates(folder.path());
+        run(&mut session, UpdateCommand::Check, UpdatePhase::Idle);
+        run(&mut session, UpdateCommand::Download, UpdatePhase::Ready);
+        let requests = web.requests();
+        let refused = |session: &mut Session, why| {
+            let result = session.execute(INSTALL.into());
+            assert!(
+                matches!(result, Err(EngineError::Refused(r)) if r == why),
+                "{why}"
+            );
+        };
+
+        session.execute(TurntableCommand::Connect.into()).unwrap();
+        wait_until(&mut session, |s, _| s.check(&turn(300.0)).is_ok());
+        session.execute(turn(300.0)).unwrap();
+        wait_until(&mut session, |s, _| s.table().is_moving());
+        refused(&mut session, Refusal::TableMoving);
+        session.execute(TurntableCommand::Stop.into()).unwrap();
+        wait_until(&mut session, |s, _| !s.table().is_moving());
+
+        session.execute(new(Source::Scanner)).unwrap();
+        refused(&mut session, Refusal::ScannerInUse);
+        session
+            .execute(hd_turn(folder.path().join("turn")))
+            .unwrap();
+        refused(&mut session, Refusal::ScanRunning);
+        session.execute(UpdateCommand::Cancel.into()).unwrap();
+        for command in [UpdateCommand::Check, UpdateCommand::Download] {
+            assert_eq!(session.check(&command.into()), Err(Refusal::ScanRunning));
+        }
+        assert_eq!(web.requests(), requests);
+        assert!(staged.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_scan_stops_a_download_at_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let recording = Source::Recording(folder.path().join("recording"));
+        for command in [new(Source::Scanner), new(recording)] {
+            let (mut session, web, _staged) = with_updates(folder.path());
+            run(&mut session, UpdateCommand::Check, UpdatePhase::Idle);
+            web.hangs.store(true, std::sync::atomic::Ordering::Relaxed);
+            session.execute(UpdateCommand::Download.into()).unwrap();
+            let downloading = UpdatePhase::Downloading { done: 0 };
+            assert_eq!(session.updater().phase(), downloading);
+            session.execute(command).unwrap();
+            assert_eq!(session.updater().phase(), UpdatePhase::Idle);
+            assert!(session.updater().problem().is_some());
+            // The thread ends too and leaves nothing.
+            let staging = folder.path().join(".scanner-update");
+            wait_until(&mut session, |_, _| {
+                Arc::strong_count(&web) == 2 && !staging.exists()
+            });
+        }
+    }
+
+    #[test]
+    fn an_unsaved_scan_is_not_lost_for_an_update() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut session, _, staged) = with_updates(folder.path());
+        run(&mut session, UpdateCommand::Check, UpdatePhase::Idle);
+        run(&mut session, UpdateCommand::Download, UpdatePhase::Ready);
+        session.scan.set_unsaved(Arc::new(Cloud {
+            points: Vec::new(),
+            colors: None,
+            markers: Vec::new(),
+        }));
+        assert_eq!(session.check(&INSTALL.into()), Err(Refusal::UnsavedScan));
+        assert!(staged.try_recv().is_err());
+        let discards = true;
+        run(
+            &mut session,
+            UpdateCommand::Install { discards },
+            UpdatePhase::Closing,
+        );
+        assert!(staged.try_recv().is_ok());
+    }
+
+    #[test]
+    fn a_failed_update_is_told_and_can_be_tried_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut session, _, _staged) = with_updates(folder.path());
+        run(&mut session, UpdateCommand::Check, UpdatePhase::Idle);
+        std::fs::write(folder.path().join(".scanner-update"), "in the way").unwrap();
+        run(&mut session, UpdateCommand::Download, UpdatePhase::Idle);
+        assert!(session.updater().problem().is_some());
+        std::fs::remove_file(folder.path().join(".scanner-update")).unwrap();
+        run(&mut session, UpdateCommand::Download, UpdatePhase::Ready);
+        assert!(session.updater().problem().is_none());
     }
 }

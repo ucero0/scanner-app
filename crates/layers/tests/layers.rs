@@ -18,9 +18,11 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("tracking", &["calibration", "recon"]),
     ("alignment", &["recon"]),
     ("turntable", &[]),
+    ("update", &[]),
     // Adapters
     ("device", &["calibration", "device-api"]),
     ("turntable-bluetooth", &["turntable"]),
+    ("update-web", &["update"]),
     // Data on disk
     ("part", &["alignment", "fusion", "tracking"]),
     ("recording", &["device-api"]),
@@ -46,6 +48,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "recording",
             "scanning",
             "turntable",
+            "update",
         ],
     ),
     // Programs
@@ -61,6 +64,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "scanning",
             "turntable",
             "turntable-bluetooth",
+            "update",
+            "update-web",
         ],
     ),
     (

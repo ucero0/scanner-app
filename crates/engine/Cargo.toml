@@ -18,8 +18,10 @@ scanning.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 turntable.workspace = true
+update.workspace = true
 
 [dev-dependencies]
 device-api = { workspace = true, features = ["other-scanner"] }
 tempfile.workspace = true
 turntable = { workspace = true, features = ["simulator"] }
+update = { workspace = true, features = ["fake-web"] }

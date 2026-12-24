@@ -17,6 +17,7 @@ pub enum Command {
     Scan(ScanCommand),
     Turntable(TurntableCommand),
     Part(PartCommand),
+    Update(UpdateCommand),
 }
 
 /// How the scanner takes the shape.
@@ -186,6 +187,27 @@ impl From<ScanCommand> for Command {
     }
 }
 
+/// New versions of the app. Except for cancelling, none of them is possible
+/// during a scan, while the scanner is chosen or while the table moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateCommand {
+    /// Asks GitHub for the newest version.
+    Check,
+    /// Loads it and checks that it is the published one. The program stays as it is.
+    Download,
+    /// Also forgets a version that is already loaded.
+    Cancel,
+    /// The new version takes the place of the program **when the window is closed**,
+    /// which is up to the program. `discards` as in [`ScanCommand`].
+    Install { discards: bool },
+}
+
+impl From<UpdateCommand> for Command {
+    fn from(command: UpdateCommand) -> Self {
+        Self::Update(command)
+    }
+}
+
 impl From<TurntableCommand> for Command {
     fn from(command: TurntableCommand) -> Self {
         Self::Turntable(command)
@@ -243,6 +265,12 @@ impl Command {
                 PartCommand::AlignOrigin => "part.align_origin",
                 PartCommand::ResetOrigin => "part.reset_origin",
             },
+            Self::Update(command) => match command {
+                UpdateCommand::Check => "update.check",
+                UpdateCommand::Download => "update.download",
+                UpdateCommand::Cancel => "update.cancel",
+                UpdateCommand::Install { .. } => "update.install",
+            },
         }
     }
 
@@ -299,4 +327,14 @@ pub enum Refusal {
     NotMerged,
     #[error("the part already has the origin of its first scan")]
     NoOwnAxes,
+    #[error("this copy of the app was not made by a release, so it can't update itself")]
+    NoUpdates,
+    #[error("the scanner is in use; open a saved scan, or close the app and start it again")]
+    ScannerInUse,
+    #[error("an update is being worked on; wait or cancel it")]
+    UpdateBusy,
+    #[error("there is no newer version")]
+    NoNewVersion,
+    #[error("the new version is not loaded yet")]
+    UpdateNotLoaded,
 }

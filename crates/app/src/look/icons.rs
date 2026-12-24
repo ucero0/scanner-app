@@ -181,6 +181,11 @@ const DRAWINGS: &[(&str, &str, &str)] = &[
         "<svg><path d='M52 24C48 15 41 10 32 10C20 10 11 19 10 30M12 40C16 49 23 54 32 54C44 54 53 45 54 34M52 10L52 25L37 25M12 54L12 39L27 39' fill='none' stroke='currentColor' stroke-width='5'/></svg>",
     ),
     (
+        "update",
+        "app",
+        "<svg><path d='M32 6L32 40M18 27L32 41L46 27' fill='none' stroke='currentColor' stroke-width='6'/><path d='M8 44L8 56L56 56L56 44' fill='none' stroke='currentColor' stroke-width='6'/></svg>",
+    ),
+    (
         "remote",
         "app",
         "<svg><path d='M20 6L44 6L44 58L20 58Z' fill='#a0a0a0'/><path d='M20 6L44 6L44 58L20 58Z' fill='none' stroke='currentColor' stroke-width='3'/><circle cx='32' cy='20' r='6' fill='#4090e0'/><circle cx='32' cy='36' r='4' fill='currentColor'/><circle cx='32' cy='48' r='4' fill='currentColor'/></svg>",

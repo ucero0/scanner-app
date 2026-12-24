@@ -1,0 +1,16 @@
+[package]
+name = "update-web"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+update.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

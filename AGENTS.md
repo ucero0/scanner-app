@@ -20,7 +20,7 @@ The `research/` folder is **not in Git**, because it holds decompiled code and t
 | Everything about the MetroY Ultra: commands, scan modes, data, calibration, results | [docs/devices/METROY_ULTRA.md](docs/devices/METROY_ULTRA.md) |
 | How to support another scanner | [docs/ADDING_A_SCANNER.md](docs/ADDING_A_SCANNER.md) |
 | How a release is made, and what is in it | [docs/RELEASING.md](docs/RELEASING.md) |
-| Updates in the app (a proposal, not agreed yet) | [docs/UPDATES.md](docs/UPDATES.md) |
+| Updates in the app, and when they are refused | [docs/UPDATES.md](docs/UPDATES.md) |
 | Optics, tracking and surface algorithms | [docs/ALGORITHMS.md](docs/ALGORITHMS.md) |
 | Everything known about the SDK and scanner | [research/RevoScan_SDK_Reference.md](research/RevoScan_SDK_Reference.md) (long: use the sections below) |
 | The turntable's commands | [docs/devices/TURNTABLE.md](docs/devices/TURNTABLE.md) |
