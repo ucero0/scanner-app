@@ -60,10 +60,10 @@ Without a key, whoever takes over the GitHub account could offer a changed progr
 
 **There is no key yet.** Only the owner should make it, on their own PC, with [minisign](https://jedisct1.github.io/minisign/). Never put the secret key in Git or in a chat.
 
-1. Make the key. `-W` leaves out the password, because GitHub can't type one:
+1. Make the key. `-E` is needed: without it, version 2 makes a new kind of key that the `minisign` on GitHub's Ubuntu 24.04 can't use. `-W` leaves out the password, because GitHub can't type one:
 
    ```powershell
-   minisign -G -W -p minisign.pub -s minisign.key
+   minisign -G -E -W -p minisign.pub -s minisign.key
    ```
 
 2. Give the secret one to GitHub, then keep `minisign.key` in a safe place offline:
