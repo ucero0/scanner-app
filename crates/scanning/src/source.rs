@@ -17,8 +17,10 @@ use crate::depth_scan::full_field;
 use crate::laser_check::{self, Laser, skip_waiting};
 use crate::{Lines, Rectifier, load_rectifier};
 
-/// Windows needs a moment before the first frame.
-const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
+/// A scanner that was in another video mode needs 13 to 15 seconds to change.
+/// Closing its camera before that made it stop answering (story D-06). Revo Scan
+/// also waits this long.
+const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Rest for the scanner after its camera closes. Once, starting again soon
 /// after a stop came together with a failure of the computer's USB controller,
@@ -127,13 +129,20 @@ impl LaserCamera {
         setup: Option<LaserSetup>,
     ) -> Result<Self, ScanError> {
         let mut camera = Self::open(scanners, model, |format| model.is_stereo_format(format))?;
-        camera.stream.next_frame(FIRST_FRAME_TIMEOUT)?;
-        tracing::info!("the first frame arrived");
+        camera.wait_for_video()?;
         if let Some(setup) = setup {
             camera.light = Some(camera.scanners.connect_to(model)?.start_laser(setup)?);
             camera.skip_waiting_frames();
         }
         Ok(camera)
+    }
+
+    /// Waits for the first frame. Nothing may cut this short, because the
+    /// scanner can be changing its video mode.
+    pub(crate) fn wait_for_video(&self) -> Result<(), VideoError> {
+        self.stream.next_frame(FIRST_FRAME_TIMEOUT)?;
+        tracing::info!("the first frame arrived");
+        Ok(())
     }
 
     /// Opens Full-field HD video without sending any setting (story H-01).
@@ -501,6 +510,15 @@ mod tests {
         assert!(fake.is_lit());
         drop(camera);
         assert_eq!(fake.take_steps(), ["end light", "disconnect", "camera off"]);
+    }
+
+    #[test]
+    fn a_change_from_another_video_mode_is_waited_for() {
+        let fake = FakeScanners::default();
+        fake.delay_first_frame(Duration::from_secs(15));
+        let camera = LaserCamera::start(Arc::new(fake.clone()), &OtherScanner, Some(setup()));
+        assert!(camera.is_ok());
+        assert_eq!(fake.take_steps(), ["camera on", "connect", "set up laser"]);
     }
 
     #[test]

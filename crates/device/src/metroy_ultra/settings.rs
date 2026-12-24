@@ -176,8 +176,8 @@ pub(super) enum Setting {
     },
     Projector(bool),
     ReturnScan(bool),
-    /// Holds back Full-field HD video. [`Self::ResumeDepth`] must follow, at
-    /// the latest when the light goes off.
+    /// Holds back Full-field HD video, also right before its camera closes. It
+    /// doesn't hold back the laser video that is opened next.
     PauseDepth,
     ResumeDepth,
     /// Asks for one Full-field HD frame while the video is paused.

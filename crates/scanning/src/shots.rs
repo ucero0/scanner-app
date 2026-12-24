@@ -7,8 +7,7 @@ use device_api::{DepthSize, FullFieldBrightness, Model, RawFrame, Scanners, Vide
 
 use crate::{ColorCamera, LaserCamera, ScanError, full_field};
 
-/// Revo Scan often waits 13 to 15 seconds for the first frame, and gives up
-/// after 20.
+/// Revo Scan gives up after this time.
 const FRAME_TIMEOUT: Duration = Duration::from_secs(20);
 /// A shot takes about 0.7 seconds. Some get no answer, and Revo Scan asks again
 /// after 1 to 2 seconds.
@@ -62,7 +61,10 @@ impl<'a> ShotCamera<'a> {
     ) -> Result<Self, ScanError> {
         let mut camera = LaserCamera::open_depth(scanners.clone(), model, size)?;
         (watcher.report)(ShotNews::WaitingForVideo);
-        wait_for_frame(|t| camera.next_frame(t), FRAME_TIMEOUT, watcher.is_wanted)?;
+        camera.wait_for_video()?;
+        if !(watcher.is_wanted)() {
+            return Err(ScanError::Cancelled);
+        }
         let full_field = full_field(model)?;
         let open_color =
             || ColorCamera::open(&*scanners, full_field).map_err(ScanError::ColorCamera);

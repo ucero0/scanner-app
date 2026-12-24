@@ -106,6 +106,8 @@ Windows shows the scanner as two cameras: stereo and colour. We choose a video f
 
 `scanner formats` lists all of them. The bytes are only labelled as these formats: Windows must not convert them. The frame rate that Windows shows, 5 per second, is only a label.
 
+**Changing the video mode takes the scanner 13 to 15 seconds** 📄, for example from HD to a laser mode or back. In Revo Scan's log this was so for every start in another format or size than the one before. When both were the same, the first frame came after 0.5 to 0.8 seconds, except in two of 16, both on 2026-11-26 and one of them after a failed start. Revo Scan waits up to 20 seconds. **Never close the camera in that time:** our app did so after 5 seconds, and the scanner stopped answering (section 15).
+
 > **Opening the stereo camera turns on the laser**, even if we send no command. ✅
 
 ## 3. Every setting we may send
@@ -312,7 +314,17 @@ Stop: `0xb04 0` → `0xb01 0` → `0xb05 0`, as in the laser modes.
 - Step 3 is `0x484 1` (take a shot) in place of `0x481 1`, so the video stays paused.
 - Step 8 is `0x911 6000`, as in Revo Scan.
 
-Then the app sends `0x484 1` for each frame, and one frame comes back about 0.7 seconds later. If none comes within 2 seconds, it asks again, up to 5 times. At the end it sends `0x481 1` after the stop commands, so the scanner isn't left paused. Revo Scan sends more before each shot (5c), but it isn't needed.
+Then the app sends `0x484 1` for each frame, and one frame comes back about 0.7 seconds later. If none comes within 2 seconds, it asks again, up to 5 times. At the end it sends `0x481 1` after the stop commands, and `0x483` right before the camera closes, see below. Revo Scan sends more before each shot (5c), but it isn't needed.
+
+**How Revo Scan changes between HD and laser** 📄 (its log, and the SDK's `CameraDevice::stopStream` for camera type 36). Our app does the same since 2026-12-24, not yet tried on the scanner:
+
+1. Light off: `0xb01 0` → `0xb05 0`. After shots, `0x481 1`.
+2. `0x483` right before the depth video closes. Before 2026-12-24 our app closed it while it ran.
+3. Close the depth camera, then the colour camera, about 0.5 seconds each.
+4. Open the other mode and send no setting. The first frame comes after 13 to 15 seconds (section 2).
+5. Only then send the start sequence. No `0x481 1` is needed for the laser video.
+
+Revo Scan also writes `/dev/zx_misc` before opening: 0 for HD at 1600x1200, 1 otherwise. That isn't what lets the change work: one from HD to laser worked with 0. It also sends `SetCmd s 0x104 0` after the first laser frame, which ends a trigger mode that our app never turns on.
 
 **Brightness** (`--brightness`, 1 to 10) is the same as "Exposure" in Revo Scan. That button does not change the exposure `0x911`. It changes three other settings ✅:
 
@@ -382,7 +394,7 @@ Seen in 13 sessions at 1600x1200. We could check two of them against its other l
 4. With the turntable: turn a step, stop, take the shots, repeat. In the session of 1 December it took three shots per position, about 4.5 seconds per position, with colour video stopped meanwhile.
 5. At the end, continue the normal video with `0x481 1`.
 
-In all but one of 22 starts in its log, no setting was sent before the first frame, which often takes 13 to 15 seconds.
+In all but one of 22 starts in its log, no setting was sent before the first frame, which takes 13 to 15 seconds after another video mode (section 2).
 
 ### What each frame contains ✅
 
@@ -713,7 +725,7 @@ After a restart the scanner is back at its own start settings, with a dim laser,
 | Question | How to find out |
 |---|---|
 | Are Revo Scan's values for shiny metal better than ours? | Compare both on a shiny object |
-| Why does the scanner stop sending video? Seen three times on 2026-12-23: once about 4 minutes after closing Revo Scan, and both times when laser video was opened right after a full HD turn. The first two times it left USB and came back by itself. The third time it stayed on USB for 5 minutes, but still sent no video and no longer answered commands | The app already continues the paused depth video after HD (`0x481 1`), so that alone isn't the cause. Compare with what Revo Scan sends between HD and laser |
+| Does the scanner still stop sending video when a laser mode follows HD? It did three times out of three on 2026-12-23 and 24. We found two differences from Revo Scan (section 5a): our app gave up after 5 seconds, in the middle of the change of mode, and it closed the HD video without pausing it. Both are corrected, not yet tried on the scanner. One more failure, about 4 minutes after closing Revo Scan, fits the first one if Revo Scan was in HD, which we don't know | One short HD turn, then a laser scan |
 | Can the table turn slowly during HD? | Compare a slow turn with a still table |
 | What do `0x488`, `0x48d` and `0xb07` really do? | Change one at a time and compare the images |
 | Does the HD light go off at the end? | Look at the scanner after a test |

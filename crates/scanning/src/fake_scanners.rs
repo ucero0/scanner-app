@@ -17,6 +17,7 @@ struct Desk {
     is_lit: bool,
     ignores_laser_off: bool,
     refuses_start: bool,
+    first_frame_after: Duration,
 }
 
 /// Clones share the same scanner.
@@ -44,6 +45,11 @@ impl FakeScanners {
 
     pub fn refuse_start(&self) {
         self.desk().refuses_start = true;
+    }
+
+    /// Nobody really waits: a shorter patience just gets no frame.
+    pub fn delay_first_frame(&self, delay: Duration) {
+        self.desk().first_frame_after = delay;
     }
 
     fn note(&self, step: &'static str) {
@@ -96,9 +102,10 @@ struct Camera(FakeScanners);
 
 impl Video for Camera {
     fn next_frame(&self, timeout: Duration) -> Result<RawFrame, VideoError> {
-        if timeout.is_zero() {
+        if timeout.is_zero() || timeout < self.0.desk().first_frame_after {
             return Err(VideoError::Stalled(timeout));
         }
+        self.0.desk().first_frame_after = Duration::ZERO;
         let line = if self.0.is_lit() { 200 } else { 10 };
         let mut image = vec![10; SIZE[0] * SIZE[1]];
         for row in 100..300 {

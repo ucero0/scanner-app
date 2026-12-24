@@ -931,6 +931,9 @@ impl Viewer {
         let scan = self.session.scan();
         match (scan.phase(), scan.source()) {
             _ if is_hidden => "Everything is hidden",
+            (Phase::Scanning, Some(Source::Scanner)) => {
+                "Waiting for the first points. After Full-field HD this can take 15 seconds."
+            }
             (Phase::Scanning, _) => "Waiting for the first points...",
             (Phase::Paused, _) => "Paused before the first points",
             (Phase::Finishing, _) => "Finishing...",
