@@ -1,6 +1,6 @@
 //! Pauses and stops a running scan from another thread.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -16,23 +16,33 @@ pub(crate) enum State {
     Cancelled,
 }
 
+/// What is known about the laser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Light {
+    /// It is on, or may still be on.
+    On,
+    /// It was told to go off, but no picture could confirm it.
+    Unconfirmed,
+    Off,
+}
+
 pub struct Control {
     state: Mutex<State>,
     changed: Condvar,
     brightness: AtomicU32,
     range: Mutex<DistanceRange>,
-    is_source_on: AtomicBool,
+    light: Mutex<Light>,
 }
 
 impl Control {
-    /// `brightness` is the laser's, from 1 to 255.
+    /// `brightness` is the laser's, from 1 to the model's brightest.
     pub fn new(brightness: u32, range: DistanceRange) -> Self {
         Self {
             state: Mutex::new(State::Running),
             changed: Condvar::new(),
             brightness: AtomicU32::new(brightness),
             range: Mutex::new(range),
-            is_source_on: AtomicBool::new(true),
+            light: Mutex::new(Light::On),
         }
     }
 
@@ -69,14 +79,14 @@ impl Control {
         *self.range.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether the source may still be on. Pausing or stopping takes a moment,
-    /// and this turns `false` only once it is done.
-    pub fn is_source_on(&self) -> bool {
-        self.is_source_on.load(Ordering::SeqCst)
+    /// Pausing or stopping takes a moment, and this changes only once it is
+    /// done.
+    pub fn light(&self) -> Light {
+        *self.light.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(crate) fn set_source_on(&self, is_on: bool) {
-        self.is_source_on.store(is_on, Ordering::SeqCst);
+    pub(crate) fn set_light(&self, light: Light) {
+        *self.light.lock().unwrap_or_else(PoisonError::into_inner) = light;
     }
 
     pub(crate) fn brightness(&self) -> u32 {

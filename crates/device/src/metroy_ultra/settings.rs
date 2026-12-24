@@ -2,14 +2,16 @@
 //!
 //! Every register write goes through [`RegisterWrite::new`], which checks the
 //! table below. Limits stay within what Revo Scan itself sent to a MetroY Ultra
-//! (`sdk.log`, November and December 2026). [`crate::LaserMode`] sends them.
+//! (`sdk.log`, November and December 2026). `light.rs` sends them.
 
 use std::fmt;
 
 use thiserror::Error;
 
+use crate::{CommandError, LaserPattern};
+
 #[derive(Debug, Error, PartialEq, Eq)]
-pub enum SettingError {
+pub(super) enum SettingError {
     #[error("register {0:#x} is not approved")]
     Register(u16),
     #[error("register {register:#x} needs {expected} value(s), got {actual}")]
@@ -22,6 +24,12 @@ pub enum SettingError {
     Value { register: u16, value: u32 },
     #[error("the near distance must be smaller than the far distance")]
     DepthOrder,
+}
+
+impl From<SettingError> for CommandError {
+    fn from(error: SettingError) -> Self {
+        Self::NotAllowed(error.to_string())
+    }
 }
 
 enum Allowed {
@@ -38,9 +46,9 @@ impl Allowed {
     }
 }
 
-pub(crate) const RESUME_DEPTH: u16 = 0x481;
-pub(crate) const PAUSE_DEPTH: u16 = 0x483;
-pub(crate) const TAKE_SHOT: u16 = 0x484;
+pub(super) const RESUME_DEPTH: u16 = 0x481;
+pub(super) const PAUSE_DEPTH: u16 = 0x483;
+pub(super) const TAKE_SHOT: u16 = 0x484;
 const RETURN_SCAN: u16 = 0x488;
 const LEVEL_48D: u16 = 0x48D;
 const DEPTH_RANGE: u16 = 0x707;
@@ -84,9 +92,9 @@ const APPROVED: &[(u16, &[Allowed])] = &[
     (PATTERN, &[Allowed::OneOf(&[7, 9, 11])]),
 ];
 
-/// One checked register write. Other crates can read it but not create it.
+/// One checked register write. Only [`Setting::writes`] creates it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RegisterWrite {
+pub(super) struct RegisterWrite {
     register: u16,
     values: Vec<u32>,
 }
@@ -118,10 +126,6 @@ impl RegisterWrite {
     pub fn register(&self) -> u16 {
         self.register
     }
-
-    pub fn values(&self) -> &[u32] {
-        &self.values
-    }
 }
 
 impl fmt::Display for RegisterWrite {
@@ -131,38 +135,27 @@ impl fmt::Display for RegisterWrite {
     }
 }
 
-/// Laser line patterns. The meanings come from CloudClean's notes; Revo Scan
-/// sent all three values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LaserPattern {
-    Cross,
-    Single,
-    Parallel,
+/// The meanings come from CloudClean's notes; Revo Scan sent all three values.
+fn pattern_code(pattern: LaserPattern) -> u32 {
+    match pattern {
+        LaserPattern::Cross => 7,
+        LaserPattern::Single => 9,
+        LaserPattern::Parallel => 11,
+    }
 }
 
-impl LaserPattern {
-    pub const ALL: [Self; 3] = [Self::Single, Self::Cross, Self::Parallel];
-
-    fn code(self) -> u32 {
-        match self {
-            Self::Cross => 7,
-            Self::Single => 9,
-            Self::Parallel => 11,
-        }
-    }
-
-    /// The last pattern chosen by commands that were saved as text.
-    pub fn from_sent(commands: &[String]) -> Option<Self> {
-        let is_choice =
-            |pattern: &Self, command: &str| command == format!("{PATTERN:#x} {}", pattern.code());
-        let mut newest_first = commands.iter().rev();
-        newest_first.find_map(|c| Self::ALL.into_iter().find(|p| is_choice(p, c)))
-    }
+/// The last pattern chosen by commands that were saved as text.
+pub(super) fn sent_pattern(sent: &[String]) -> Option<LaserPattern> {
+    let is_choice = |pattern: LaserPattern, command: &str| {
+        command == format!("{PATTERN:#x} {}", pattern_code(pattern))
+    };
+    let mut newest_first = sent.iter().rev();
+    newest_first.find_map(|c| LaserPattern::ALL.into_iter().find(|&p| is_choice(p, c)))
 }
 
 /// A setting the app may change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Setting {
+pub(super) enum Setting {
     /// Working distance in millimetres.
     DepthRange {
         near: u32,
@@ -209,7 +202,7 @@ impl Setting {
                 }
                 Ok(vec![write])
             }
-            Self::Pattern(pattern) => one(PATTERN, pattern.code()),
+            Self::Pattern(pattern) => one(PATTERN, pattern_code(pattern)),
             Self::LaserPower(on) => one(LASER_POWER, on.into()),
             Self::LaserBrightness(level) => {
                 let code = brightness_code(level).ok_or(SettingError::Value {
@@ -238,10 +231,13 @@ impl Setting {
     }
 }
 
+/// Laser brightness goes from 1 to this, as in Revo Scan.
+pub(super) const BRIGHTEST: u32 = 255;
+
 /// Turns 1 to 255 into 49 to 1045 in even steps. This gives every pair of
 /// brightness and command in Revo Scan's logs.
 fn brightness_code(level: u32) -> Option<u32> {
-    let steps = (1..=255).contains(&level).then(|| level - 1)?;
+    let steps = (1..=BRIGHTEST).contains(&level).then(|| level - 1)?;
     Some(49 + (steps * 996 + 127) / 254)
 }
 
@@ -395,8 +391,8 @@ mod tests {
             let mut saved = vec!["0x3001 5".to_owned(), "0x3001 7".to_owned()];
             saved.extend(writes.iter().map(ToString::to_string));
             saved.push("0xb04 1".to_owned());
-            assert_eq!(LaserPattern::from_sent(&saved), Some(pattern));
+            assert_eq!(sent_pattern(&saved), Some(pattern));
         }
-        assert_eq!(LaserPattern::from_sent(&[]), None);
+        assert_eq!(sent_pattern(&[]), None);
     }
 }

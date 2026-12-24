@@ -3,40 +3,27 @@
 //! The scanner offers NV12: a full-size brightness image, followed by the
 //! colour of each 2x2 block as a blue and a red value.
 
-use crate::{FrameSizeError, RawFrame, VideoFormat};
+use crate::{FrameSizeError, Photo, RawFrame, VideoFormat};
 
 const WIDTH: usize = 1600;
 const HEIGHT: usize = 1200;
 
-#[derive(Debug, Clone, Copy)]
-pub struct ColorFrame<'a> {
-    data: &'a [u8],
+pub(super) fn is_format(format: &VideoFormat) -> bool {
+    format.encoding == "NV12" && format.width as usize == WIDTH && format.height as usize == HEIGHT
 }
 
-impl<'a> ColorFrame<'a> {
-    pub const WIDTH: usize = WIDTH;
-    pub const HEIGHT: usize = HEIGHT;
-
-    pub fn is_format(format: &VideoFormat) -> bool {
-        format.encoding == "NV12"
-            && format.width as usize == WIDTH
-            && format.height as usize == HEIGHT
-    }
-
-    pub fn new(frame: &'a RawFrame) -> Result<Self, FrameSizeError> {
-        FrameSizeError::check(&frame.data, WIDTH * HEIGHT * 3 / 2).map(|data| Self { data })
-    }
-
-    /// Red, green and blue of every pixel, row by row.
-    pub fn to_rgb(self) -> Vec<[u8; 3]> {
-        let (brightness, colors) = self.data.split_at(WIDTH * HEIGHT);
-        let pixel = |(i, &y): (usize, &u8)| {
-            let (row, column) = (i / WIDTH, i % WIDTH);
-            let at = row / 2 * WIDTH + column / 2 * 2;
-            rgb(y, colors[at], colors[at + 1])
-        };
-        brightness.iter().enumerate().map(pixel).collect()
-    }
+pub(super) fn decode(raw: &RawFrame) -> Result<Photo, FrameSizeError> {
+    let data = FrameSizeError::check(&raw.data, WIDTH * HEIGHT * 3 / 2)?;
+    let (brightness, colors) = data.split_at(WIDTH * HEIGHT);
+    let pixel = |(i, &y): (usize, &u8)| {
+        let (row, column) = (i / WIDTH, i % WIDTH);
+        let at = row / 2 * WIDTH + column / 2 * 2;
+        rgb(y, colors[at], colors[at + 1])
+    };
+    Ok(Photo {
+        width: WIDTH,
+        pixels: brightness.iter().enumerate().map(pixel).collect(),
+    })
 }
 
 /// The usual conversion for camera video (BT.601, brightness 16 to 235).
@@ -88,8 +75,9 @@ mod tests {
         // The red value of the second block in the second row of blocks.
         data[WIDTH * HEIGHT + WIDTH + 3] = 240;
         let raw = raw(data);
-        let image = ColorFrame::new(&raw).unwrap().to_rgb();
-        assert_eq!(image.len(), WIDTH * HEIGHT);
+        let photo = decode(&raw).unwrap();
+        assert_eq!((photo.width, photo.height()), (WIDTH, HEIGHT));
+        let image = photo.pixels;
         let gray = rgb(128, 128, 128);
         let is_red = |i: &usize| image[*i] != gray;
         let red: Vec<_> = (0..image.len()).filter(is_red).collect();
@@ -100,7 +88,7 @@ mod tests {
     #[test]
     fn rejects_other_sizes_and_formats() {
         for size in [0, 2_879_999, 2_880_001] {
-            assert!(ColorFrame::new(&raw(vec![0; size])).is_err());
+            assert!(decode(&raw(vec![0; size])).is_err());
         }
         let format = |encoding: &str, width| VideoFormat {
             encoding: encoding.into(),
@@ -108,8 +96,8 @@ mod tests {
             height: 1200,
             frame_rate: 10.0,
         };
-        assert!(ColorFrame::is_format(&format("NV12", 1600)));
-        assert!(!ColorFrame::is_format(&format("MJPG", 1600)));
-        assert!(!ColorFrame::is_format(&format("NV12", 800)));
+        assert!(is_format(&format("NV12", 1600)));
+        assert!(!is_format(&format("MJPG", 1600)));
+        assert!(!is_format(&format("NV12", 800)));
     }
 }

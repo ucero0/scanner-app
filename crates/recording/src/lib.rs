@@ -1,7 +1,7 @@
 //! Records raw sessions and replays them (stories P-01 and P-02).
 //!
 //! A session is a folder:
-//! - `session.toml`: format version, settings in use, and when it was made
+//! - `session.toml`: format version, scanner model, settings in use, and when it was made
 //! - `frames.raw`: every frame, unchanged
 //! - `calibration/`: the scanner's calibration files
 //!
@@ -38,6 +38,8 @@ pub enum RecordingError {
     DiskFull { free_gb: u64 },
     #[error("recording version {0} is not supported")]
     Version(u32),
+    #[error("this recording comes from a scanner that this version does not know ({0})")]
+    UnknownScanner(String),
     #[error("the recording is damaged: {0}")]
     Damaged(&'static str),
     #[error("could not read session.toml: {0}")]
@@ -54,7 +56,9 @@ pub struct SessionInfo {
     pub version: u32,
     /// Seconds since 1970.
     pub created: u64,
-    /// Register writes sent before recording; empty means start-up defaults.
+    /// The scanner's model. Older recordings do not have it.
+    pub scanner: Option<String>,
+    /// Commands sent before recording; empty means start-up defaults.
     pub settings: Vec<String>,
     /// Inside the scanner at the start, in degrees Celsius. Older recordings
     /// do not have it.

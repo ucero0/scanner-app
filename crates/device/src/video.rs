@@ -18,7 +18,8 @@ use windows::Win32::System::Com::{
 };
 use windows::core::{GUID, PWSTR};
 
-use crate::conflict::running_revopoint_app;
+use crate::UsbId;
+use crate::programs::running_program;
 
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 /// Two seconds at full speed, or 680 MB when full. Pauses of the disk can last
@@ -44,20 +45,27 @@ pub enum VideoError {
     Windows(#[from] windows::core::Error),
 }
 
+/// Which camera of which device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VideoCamera {
-    /// The two infrared cameras, delivered as one image.
-    Stereo,
-    Color,
+pub struct VideoCamera {
+    /// For the user.
+    pub name: &'static str,
+    pub usb_id: UsbId,
+    /// The camera's USB interface in the device.
+    pub interface: u8,
+    /// Other programs that may be using it, by the start of their name in small
+    /// letters.
+    pub rivals: &'static [&'static str],
 }
 
 impl VideoCamera {
     /// Part of the Windows device path that identifies this camera.
-    fn path_marker(self) -> &'static str {
-        match self {
-            Self::Stereo => "vid_2207&pid_110c&mi_00",
-            Self::Color => "vid_2207&pid_110c&mi_02",
-        }
+    fn path_marker(&self) -> String {
+        let UsbId { vendor, product } = self.usb_id;
+        format!(
+            "vid_{vendor:04x}&pid_{product:04x}&mi_{:02x}",
+            self.interface
+        )
     }
 }
 
@@ -111,7 +119,7 @@ pub struct VideoStream {
 
 impl VideoStream {
     pub fn start(camera: VideoCamera, format: &VideoFormat) -> Result<Self, VideoError> {
-        if let Some(program) = running_revopoint_app()? {
+        if let Some(program) = running_program(camera.rivals)? {
             return Err(VideoError::InUse(program));
         }
         let (frames_in, frames) = bounded(QUEUE_FRAMES);
@@ -325,12 +333,13 @@ fn open_source(camera: VideoCamera) -> Result<IMFMediaSource, VideoError> {
         let mut list = std::ptr::null_mut();
         let mut count = 0;
         MFEnumDeviceSources(&attributes, &mut list, &mut count)?;
+        let marker = camera.path_marker();
         let mut found = None;
         for i in 0..count as usize {
             let Some(device) = list.add(i).read() else {
                 continue;
             };
-            if found.is_none() && device_path(&device).contains(camera.path_marker()) {
+            if found.is_none() && device_path(&device).contains(&marker) {
                 found = Some(device);
             }
         }

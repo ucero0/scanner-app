@@ -1,12 +1,13 @@
 # Technology stack
 
-Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). The methods we write ourselves are in [ALGORITHMS.md](ALGORITHMS.md). Versions are the latest stable releases on crates.io that day. Built and tested so far: the `device` commands, `calibration` and `cli` parts needed for M1, plus video capture and `recording` for M2. The rest is still a plan.
+Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Each device has its own document: [METROY_ULTRA.md](devices/METROY_ULTRA.md) and [TURNTABLE.md](devices/TURNTABLE.md). The methods we write ourselves are in [ALGORITHMS.md](ALGORITHMS.md). Versions are the latest stable releases on crates.io that day. Built and tested so far: the `device` commands, `calibration` and `cli` parts needed for M1, plus video capture and `recording` for M2. The rest is still a plan.
 
 ## Decisions
 
 | Topic | Decision | Reason |
 |---|---|---|
 | Scanner access | **Direct USB** | Laser modes send raw images, and the DLL can't turn them into 3D without a file we don't have |
+| Several scanners | **General traits and one list of models** (2026-12-24) | A new scanner needs its own folder and one line, see [ADDING_A_SCANNER.md](ADDING_A_SCANNER.md) |
 | Language | **Rust** | Speed and memory safety with about 340 MB/s of video |
 | Platform | **Windows 11, 64-bit** | Your current PC. Only the video capture code depends on Windows |
 | First scan mode | **Single-line laser** | No ambiguity about which line is which |
@@ -93,7 +94,8 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). The methods
 ```
 scanner-app/
 ├─ crates/
-│  ├─ device/       USB commands, approved-command list, video capture
+│  ├─ device/       scanners: general traits, list of models, USB and video
+│  │  └─ src/metroy_ultra/  all that is only for the MetroY Ultra
 │  ├─ turntable/    turntable commands over Bluetooth
 │  ├─ recording/    record and replay sessions
 │  ├─ calibration/  camparam.yaml, metroExtra.bin, rectification
@@ -127,14 +129,15 @@ flowchart LR
 
 ## Rules
 
-1. **Approved commands only.** The HID channel runs commands with full rights on the scanner. The app sends only listed registers with checked values, and has no firmware or free-form shell function.
-2. **CPU first, GPU second.** Get a correct, tested version, then speed it up and compare the results.
-3. **Capture never waits.** If processing is slow, frames are dropped and counted.
-4. **Development outside OneDrive.** Raw recording is about 20 GB per minute. Drive A: had 494 GB free, C: 441 GB and B: 213 GB on 2026-12-21.
-5. **Arke stays optional.** The app only exchanges messages with it, uses none of its code (AGPL licence), and works without it.
-6. **CAD work belongs in SolidCraft.** Our app ends at a clean, correctly sized mesh or point cloud (M-07). It aligns scans of the same part with each other (epic 13), but not with a CAD model. SolidCraft stays optional too.
-7. **Reused code keeps its notices.** Anything taken from an Apache 2.0 project such as SolidCore keeps its licence and attribution files. SolidCraft's code may be used, but not its name, logo or icons.
-8. **Clean code origin.** No Revopoint DLLs, no pasted decompiled code, and no CloudClean code, since it has no licence. We use protocol facts and write our own implementation.
+1. **Approved commands only.** A command channel can have full rights on the scanner, as on the MetroY Ultra. The app sends only listed registers with checked values, and has no firmware or free-form shell function.
+2. **Device facts stay in the device crate.** Register numbers, file names, image sizes and headers belong in the folder of that scanner. Everything else uses the general traits.
+3. **CPU first, GPU second.** Get a correct, tested version, then speed it up and compare the results.
+4. **Capture never waits.** If processing is slow, frames are dropped and counted.
+5. **Development outside OneDrive.** Raw recording is about 20 GB per minute. Drive A: had 494 GB free, C: 441 GB and B: 213 GB on 2026-12-21.
+6. **Arke stays optional.** The app only exchanges messages with it, uses none of its code (AGPL licence), and works without it.
+7. **CAD work belongs in SolidCraft.** Our app ends at a clean, correctly sized mesh or point cloud (M-07). It aligns scans of the same part with each other (epic 13), but not with a CAD model. SolidCraft stays optional too.
+8. **Reused code keeps its notices.** Anything taken from an Apache 2.0 project such as SolidCore keeps its licence and attribution files. SolidCraft's code may be used, but not its name, logo or icons.
+9. **Clean code origin.** No Revopoint DLLs, no pasted decompiled code, and no CloudClean code, since it has no licence. We use protocol facts and write our own implementation.
 
 ## Alternatives not chosen
 
@@ -149,7 +152,6 @@ flowchart LR
 
 ## Still to confirm
 
-- The exact video format Windows offers for the depth camera (V-01).
 - That Media Foundation sustains full speed without losing frames (V-02).
 - Whether live scanning needs the GPU. Measured on 2026-12-21: finding markers and the laser line takes about 11 ms per frame on one core, and about 4 ms on all 8, reading from disk included. Live needs 11 ms, so the CPU is enough for this part with single-line mode. Still open for the 3D view, fusion and many lines at once.
 - The meshing method (M-03). An existing C++ library is acceptable here.

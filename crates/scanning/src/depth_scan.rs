@@ -2,7 +2,7 @@
 //! cloud (stories H-02 and H-03).
 
 use calibration::{ColorCalibration, Rectifier, StereoCalibration};
-use device::{ColorFrame, DepthFrame, DepthSize, InfraredImage, RawFrame, ReadableFile};
+use device::{CalibrationFiles, CalibrationPart, DepthSize, FullField, Model, Photo, RawFrame};
 use fusion::ColoredPoint;
 use nalgebra::{Isometry3, Point3};
 use rayon::prelude::*;
@@ -17,6 +17,7 @@ use crate::{ScanError, dots};
 
 /// The infrared cameras and the colour camera.
 pub struct DepthCalibration {
+    full_field: &'static dyn FullField,
     stereo: StereoCalibration,
     color: ColorCalibration,
     /// For the infrared images in a depth frame.
@@ -24,20 +25,15 @@ pub struct DepthCalibration {
 }
 
 impl DepthCalibration {
-    pub const FILES: [ReadableFile; 4] = [
-        ReadableFile::StereoCalibration,
-        ReadableFile::ColorCamera,
-        ReadableFile::ColorDistortion,
-        ReadableFile::ColorPosition,
-    ];
+    /// The parts that `new` needs.
+    pub const PARTS: [CalibrationPart; 2] = [CalibrationPart::Stereo, CalibrationPart::Color];
 
-    /// The contents of [`Self::FILES`], in that order.
-    pub fn from_files(files: &[Vec<u8>; 4]) -> Result<Self, ScanError> {
-        let [stereo, camera, distortion, position] = files;
-        let text = str::from_utf8(stereo).map_err(|_| ScanError::CalibrationNotText)?;
-        let stereo = StereoCalibration::from_yaml(text)?;
+    pub fn new(model: Model, files: &CalibrationFiles) -> Result<Self, ScanError> {
+        let full_field = full_field(model)?;
+        let stereo = model.stereo_calibration(files)?;
         Ok(Self {
-            color: ColorCalibration::from_files(camera, distortion, position)?,
+            full_field,
+            color: full_field.color_calibration(files)?,
             rectifier: Rectifier::for_rectified_images(&stereo)?,
             stereo,
         })
@@ -51,22 +47,26 @@ impl DepthCalibration {
         &self.color
     }
 
-    /// The points of a 1600x1200 shot, seen from the rectified left camera, with
-    /// the colours of a photo taken from the same place.
+    pub(crate) fn photo(&self, raw: &RawFrame) -> Result<Photo, ScanError> {
+        Ok(self.full_field.photo(raw)?)
+    }
+
+    /// The points of a [`DepthSize::Full`] shot, seen from the rectified left
+    /// camera, with the colours of a photo taken from the same place.
     pub fn color_shot(&self, shot: &RawFrame, photo: &RawFrame) -> Result<Colored, ScanError> {
-        let depth = DepthFrame::new(shot, DepthSize::Full)?.depth();
-        let depth: Vec<_> = depth
+        let frame = self.full_field.depth_frame(DepthSize::Full, shot)?;
+        let depth: Vec<_> = frame
+            .depth
             .iter()
-            .map(|&steps| f64::from(steps) * DepthFrame::STEP_MM)
+            .map(|&steps| f64::from(steps) * frame.step_mm)
             .collect();
-        let width = DepthSize::Full.width();
         let projection = &self.stereo.rectified_left;
         Ok(color_points(
-            remove_steep_parts(&depth, width, projection[(0, 0)]),
-            width,
+            remove_steep_parts(&depth, frame.width, projection[(0, 0)]),
+            frame.width,
             projection,
             &self.color,
-            &ColorFrame::new(photo)?.to_rgb(),
+            &self.photo(photo)?.pixels,
         ))
     }
 
@@ -75,13 +75,19 @@ impl DepthCalibration {
         shot: &RawFrame,
         settings: &MarkerSettings,
     ) -> Result<Vec<Point3<f64>>, ScanError> {
-        let frame = DepthFrame::new(shot, DepthSize::Full)?;
-        let find = |image| dots(frame.infrared(image), DotKind::BrightWithoutLaser);
-        let left = find(InfraredImage::OriginalLeft)?;
-        let right = find(InfraredImage::OriginalRight)?;
-        let markers = locate_markers(&left, &right, &self.rectifier, settings);
+        let frame = self.full_field.depth_frame(DepthSize::Full, shot)?;
+        let find = |image| dots(image, frame.width, DotKind::BrightWithoutLaser);
+        let [left, right] = frame.marker_images;
+        let markers = locate_markers(&find(left)?, &find(right)?, &self.rectifier, settings);
         Ok(markers.iter().map(|m| m.position).collect())
     }
+}
+
+/// Fails if this scanner can't take depth images.
+pub fn full_field(model: Model) -> Result<&'static dyn FullField, ScanError> {
+    model
+        .full_field()
+        .ok_or(ScanError::NoFullField(model.name()))
 }
 
 /// One stop of the turntable.

@@ -1,20 +1,11 @@
 //! The buttons on the scanner (story U-09). Presses arrive through a queue, so
-//! it does not matter who sends them: today the simulated buttons in the
-//! window, later the scanner itself.
+//! it does not matter who sends them: the scanner itself, or the simulated
+//! buttons in the window.
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use device::Button;
 use eframe::egui;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Button {
-    /// Starts, pauses and continues.
-    Play,
-    /// Chooses what + and - change.
-    Mode,
-    Plus,
-    Minus,
-}
 
 /// What + and - change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

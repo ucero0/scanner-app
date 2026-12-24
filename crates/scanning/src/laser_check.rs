@@ -5,11 +5,12 @@
 
 use std::time::Duration;
 
-use device::{RawFrame, VideoError};
+use device::{Model, RawFrame, VideoError};
 use recon::LineSettings;
 
 use crate::ScanError;
 use crate::camera_images::Detections;
+use crate::control::Light;
 
 /// Only the laser makes unbroken lines this long. The calibration images
 /// without laser have shorter pieces only, from the edges of the bright dots.
@@ -24,35 +25,37 @@ const FRAME_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// A running camera with a laser.
 pub(crate) trait Laser {
+    fn model(&self) -> Model;
     fn switch(&mut self, is_on: bool) -> Result<(), ScanError>;
     fn next_frame(&mut self, timeout: Duration) -> Result<RawFrame, VideoError>;
 }
 
-/// Switches the laser off. Returns `false` when it may still be on.
-pub(crate) fn switch_off(camera: &mut impl Laser) -> Result<bool, ScanError> {
+/// Switches the laser off and tells what the pictures show after that.
+pub(crate) fn switch_off(camera: &mut impl Laser) -> Result<Light, ScanError> {
     skip_waiting(camera);
     let mut was_seen = false;
     for _ in 0..FRAMES {
-        was_seen |= shows_laser(&camera.next_frame(FRAME_TIMEOUT)?)?;
+        was_seen |= shows_laser(camera)?;
     }
     camera.switch(false)?;
-    if !was_seen {
-        // Then its absence afterwards would prove nothing.
-        tracing::info!("no laser line in view, so it can't be seen to go off");
-        return Ok(false);
-    }
     skip_waiting(camera);
     let mut dark = 0;
     for _ in 0..PATIENCE {
-        let is_lit = shows_laser(&camera.next_frame(FRAME_TIMEOUT)?)?;
+        let is_lit = shows_laser(camera)?;
+        was_seen |= is_lit;
         dark = if is_lit { 0 } else { dark + 1 };
         if dark == FRAMES {
-            tracing::info!("the laser is off, the camera stays open");
-            return Ok(true);
+            tracing::info!(was_seen, "no laser line in view, the camera stays open");
+            // Without a line before, its absence now proves nothing.
+            return Ok(if was_seen {
+                Light::Off
+            } else {
+                Light::Unconfirmed
+            });
         }
     }
     tracing::warn!("the pictures still show laser lines");
-    Ok(false)
+    Ok(Light::On)
 }
 
 /// Looks at the newest frame. The others must be taken too, or they would fill
@@ -62,7 +65,7 @@ pub(crate) fn is_still_off(camera: &mut impl Laser) -> Result<bool, ScanError> {
     while let Ok(frame) = camera.next_frame(Duration::ZERO) {
         newest = frame;
     }
-    let is_lit = shows_laser(&newest)?;
+    let is_lit = has_laser(camera.model(), &newest)?;
     if is_lit {
         tracing::warn!("a laser line appeared during the pause");
     }
@@ -73,15 +76,20 @@ pub(crate) fn skip_waiting(camera: &mut impl Laser) {
     while camera.next_frame(Duration::ZERO).is_ok() {}
 }
 
-fn shows_laser(frame: &RawFrame) -> Result<bool, ScanError> {
-    Ok(Detections::new(frame, &LineSettings::default())?.has_line(LINE_ROWS))
+fn shows_laser(camera: &mut impl Laser) -> Result<bool, ScanError> {
+    let raw = camera.next_frame(FRAME_TIMEOUT)?;
+    has_laser(camera.model(), &raw)
+}
+
+fn has_laser(model: Model, raw: &RawFrame) -> Result<bool, ScanError> {
+    let found = Detections::new(&model.stereo_frame(raw)?, &LineSettings::default())?;
+    Ok(found.has_line(LINE_ROWS))
 }
 
 #[cfg(test)]
 mod tests {
-    use device::{STEREO_HEIGHT, STEREO_WIDTH};
-
     use super::*;
+    use crate::other_scanner::{OtherScanner, SIZE};
 
     /// A camera that sees upright laser lines while its laser is on.
     struct Fake {
@@ -107,6 +115,10 @@ mod tests {
     }
 
     impl Laser for Fake {
+        fn model(&self) -> Model {
+            &OtherScanner
+        }
+
         fn switch(&mut self, is_on: bool) -> Result<(), ScanError> {
             self.commands.push(is_on);
             self.is_on = is_on || !self.obeys;
@@ -121,10 +133,10 @@ mod tests {
                 self.late = self.late.saturating_sub(1);
             }
             let is_seen = self.is_on || self.late > 0;
-            let mut data = vec![10; 2 * STEREO_WIDTH * STEREO_HEIGHT];
+            let mut data = vec![10; 2 * SIZE[0] * SIZE[1]];
             for line in (0..self.lines).filter(|_| is_seen) {
                 for row in 100..300 {
-                    let start = row * STEREO_WIDTH + 300 + 60 * line;
+                    let start = row * SIZE[0] + 300 + 60 * line;
                     data[start..start + 5].fill(200);
                 }
             }
@@ -139,7 +151,7 @@ mod tests {
     #[test]
     fn the_camera_may_stay_open_once_the_lines_are_gone() {
         let mut camera = fake(4);
-        assert!(switch_off(&mut camera).unwrap());
+        assert_eq!(switch_off(&mut camera).unwrap(), Light::Off);
         assert_eq!(camera.commands, [false]);
         assert!(is_still_off(&mut camera).unwrap());
         camera.is_on = true;
@@ -152,13 +164,17 @@ mod tests {
             obeys: false,
             ..fake(4)
         };
-        assert!(!switch_off(&mut camera).unwrap());
+        assert_eq!(switch_off(&mut camera).unwrap(), Light::On);
     }
 
     #[test]
     fn without_lines_before_nothing_is_proven() {
         let mut camera = fake(0);
-        assert!(!switch_off(&mut camera).unwrap());
+        assert_eq!(switch_off(&mut camera).unwrap(), Light::Unconfirmed);
         assert_eq!(camera.commands, [false], "it is switched off anyway");
+        // It is on after all, and a line comes into view.
+        camera.is_on = true;
+        camera.lines = 1;
+        assert!(!is_still_off(&mut camera).unwrap());
     }
 }

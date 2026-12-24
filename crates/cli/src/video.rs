@@ -9,8 +9,8 @@ use crate::temperature::Reading;
 use anyhow::{Result, bail};
 use clap::{Args, ValueEnum};
 use device::{
-    LaserPattern, LaserSetup, RawFrame, ReadableFile, STEREO_HEIGHT, STEREO_WIDTH, Scanner,
-    StereoFrame, Surface, VideoCamera, video_formats,
+    CalibrationPart, LaserPattern, LaserSetup, Model, RawFrame, StereoFrame, Surface, connect,
+    connected_model, video_formats,
 };
 use image::{ExtendedColorType, save_buffer};
 use recording::{FrameSource, Pace, SessionReader, SessionWriter};
@@ -97,12 +97,12 @@ struct Live {
 }
 
 impl Live {
-    fn start(args: &CameraArgs) -> Result<Self> {
+    fn start(args: &CameraArgs, model: Model) -> Result<Self> {
         args.check_laser_allowed()?;
         let interrupted = watch_for_interrupt()?;
 
-        let setup = |pattern: Pattern| LaserSetup::new(pattern.into(), args.object.into());
-        let camera = LaserCamera::start(args.pattern.map(setup))?;
+        let setup = |pattern: Pattern| LaserSetup::new(model, pattern.into(), args.object.into());
+        let camera = LaserCamera::start(model, args.pattern.map(setup))?;
         Ok(Self {
             camera,
             interrupted,
@@ -133,7 +133,7 @@ struct Summary {
 }
 
 impl Summary {
-    fn add(&mut self, raw: &RawFrame) -> Result<()> {
+    fn add(&mut self, raw: &RawFrame, frame: &StereoFrame) {
         if let Some((number, time)) = self.last {
             self.missing += raw.number.saturating_sub(number + 1);
             self.longest_gap = self.longest_gap.max(raw.time.saturating_sub(time));
@@ -143,14 +143,12 @@ impl Summary {
         self.last = Some((raw.number, raw.time));
         self.frames += 1;
         self.bytes += raw.data.len() as u64;
-        let frame = StereoFrame::new(raw)?;
-        *self.directions.entry(frame.direction()).or_default() += 1;
+        *self.directions.entry(frame.direction).or_default() += 1;
         if let Some(last) = self.last_counter {
-            let steps = u64::from(frame.counter().saturating_sub(last));
+            let steps = u64::from(frame.counter.saturating_sub(last));
             self.skipped += steps.saturating_sub(1);
         }
-        self.last_counter = Some(frame.counter());
-        Ok(())
+        self.last_counter = Some(frame.counter);
     }
 
     fn print(&self) {
@@ -181,8 +179,10 @@ impl Summary {
 }
 
 pub fn formats() -> Result<()> {
-    for camera in [VideoCamera::Stereo, VideoCamera::Color] {
-        println!("{camera:?} camera:");
+    let model = connected_model()?;
+    let color = model.full_field().map(|f| f.color_camera());
+    for camera in [model.stereo_camera()].into_iter().chain(color) {
+        println!("{} camera:", camera.name);
         for f in video_formats(camera)? {
             println!(
                 "  {} {}x{} at {:.2} fps",
@@ -194,7 +194,9 @@ pub fn formats() -> Result<()> {
 }
 
 pub fn grab(folder: &Path, count: u32, every: u32, camera: &CameraArgs) -> Result<()> {
-    let live = Live::start(camera)?;
+    camera.check_laser_allowed()?;
+    let model = connected_model()?;
+    let live = Live::start(camera, model)?;
     fs::create_dir_all(folder)?;
     let mut saved = 0;
     while saved < count {
@@ -202,43 +204,45 @@ pub fn grab(folder: &Path, count: u32, every: u32, camera: &CameraArgs) -> Resul
         if !raw.number.is_multiple_of(every.into()) {
             continue;
         }
-        save_pair(folder, &raw)?;
+        save_pair(folder, &raw, &model.stereo_frame(&raw)?)?;
         saved += 1;
     }
     println!("Saved {saved} pairs to {}", folder.display());
     Ok(())
 }
 
-fn save_pair(folder: &Path, raw: &RawFrame) -> Result<()> {
-    let frame = StereoFrame::new(raw)?;
+fn save_pair(folder: &Path, raw: &RawFrame, frame: &StereoFrame) -> Result<()> {
     let name = format!("{:06}", raw.number);
-    for (side, pixels) in [("left", frame.left()), ("right", frame.right())] {
+    for (side, pixels) in [("left", frame.left), ("right", frame.right)] {
         save_buffer(
             folder.join(format!("{name}-{side}.png")),
             pixels,
-            STEREO_WIDTH as u32,
-            STEREO_HEIGHT as u32,
+            frame.width as u32,
+            frame.height() as u32,
             ExtendedColorType::L8,
         )?;
     }
-    let header: String = frame.header().iter().map(|b| format!("{b:02x}")).collect();
+    let header: String = frame.header.iter().map(|b| format!("{b:02x}")).collect();
     let text = format!(
         "time {:.4} s\ndirection {}\nclock {} ms\ncounter {}\nheader {header}\n",
         raw.time.as_secs_f64(),
-        frame.direction(),
-        frame.timestamp_ms(),
-        frame.counter()
+        frame.direction,
+        frame.timestamp_ms,
+        frame.counter
     );
     fs::write(folder.join(format!("{name}.txt")), text)?;
     Ok(())
 }
 
 pub fn speed(seconds: u64, camera: &CameraArgs) -> Result<()> {
-    let live = Live::start(camera)?;
+    camera.check_laser_allowed()?;
+    let model = connected_model()?;
+    let live = Live::start(camera, model)?;
     let start = Instant::now();
     let mut summary = Summary::default();
     while start.elapsed() < Duration::from_secs(seconds) {
-        summary.add(&live.next()?)?;
+        let raw = live.next()?;
+        summary.add(&raw, &model.stereo_frame(&raw)?);
     }
     summary.print();
     Ok(())
@@ -261,21 +265,18 @@ pub fn record(folder: Option<PathBuf>, seconds: u64, camera: &CameraArgs) -> Res
         bail!("recordings are too large for OneDrive; choose another folder");
     }
 
-    let (mut calibration, temperature) = {
-        let scanner = Scanner::connect()?;
-        let read = |file: ReadableFile| Ok((file.file_name(), scanner.read_file(file)?));
-        let calibration = ReadableFile::CALIBRATION
-            .into_iter()
-            .map(read)
-            .collect::<Result<Vec<_>>>()?;
-        (calibration, Reading::take(&scanner))
+    // This connection closes before the camera opens, which needs its own.
+    let (model, mut calibration, temperature) = {
+        let scanner = connect()?;
+        let parts = [CalibrationPart::Stereo, CalibrationPart::LaserLines];
+        let calibration = scanner.read_calibration(&parts)?;
+        (scanner.model(), calibration, Reading::take(&*scanner))
     };
     // A recording without its temperature is still useful.
     let temperature = match temperature {
         Ok(reading) => {
             reading.print();
-            let file = ReadableFile::CalibrationTemperature.file_name();
-            calibration.extend(reading.calibration_file.map(|data| (file, data)));
+            calibration.extend(reading.files);
             Some(reading.now.inside())
         }
         Err(error) => {
@@ -283,10 +284,10 @@ pub fn record(folder: Option<PathBuf>, seconds: u64, camera: &CameraArgs) -> Res
             None
         }
     };
-    let files: Vec<_> = calibration.iter().map(|(n, d)| (*n, &d[..])).collect();
 
-    let live = Live::start(camera)?;
-    let mut writer = SessionWriter::create(&folder, live.camera.settings(), temperature, &files)?;
+    let live = Live::start(camera, model)?;
+    let settings = live.camera.settings();
+    let mut writer = SessionWriter::create(&folder, model, settings, temperature, &calibration)?;
     let start = Instant::now();
     let mut summary = Summary::default();
     let result = loop {
@@ -295,7 +296,8 @@ pub fn record(folder: Option<PathBuf>, seconds: u64, camera: &CameraArgs) -> Res
         }
         let step = live.next().and_then(|raw| {
             writer.write(&raw)?;
-            summary.add(&raw)
+            summary.add(&raw, &model.stereo_frame(&raw)?);
+            Ok(())
         });
         if step.is_err() {
             break step;
@@ -317,6 +319,7 @@ pub fn replay(folder: &Path, real_time: bool) -> Result<()> {
         Pace::OnRequest
     };
     let mut reader = SessionReader::open(folder, pace)?;
+    println!("Scanner: {}", reader.model().name());
     println!("Settings: {}", reader.info().settings.join(", "));
     if let Some(temperature) = reader.info().temperature {
         println!("Scanner temperature: {temperature:.1} C inside");
@@ -324,7 +327,7 @@ pub fn replay(folder: &Path, real_time: bool) -> Result<()> {
     let start = Instant::now();
     let mut summary = Summary::default();
     while let Some(raw) = reader.next_frame(FRAME_TIMEOUT)? {
-        summary.add(&raw)?;
+        summary.add(&raw, &reader.model().stereo_frame(&raw)?);
     }
     summary.print();
     println!("Played in {:.1} s", start.elapsed().as_secs_f64());

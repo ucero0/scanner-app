@@ -1,18 +1,12 @@
 //! Tells whether the object is being scanned, and whether the scanner is too
 //! close to it or too far away (story U-04).
 
-use std::ops::RangeInclusive;
-
+use device::WorkingDistance;
 use eframe::egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
 use scanning::{DistanceRange, Progress, Target};
 
-/// The scanner's working distance according to Revopoint, in millimetres.
-const WORKING: RangeInclusive<f64> = 200.0..=400.0;
-/// In our recordings, laser points scatter about 0.04 mm up to here, and
-/// almost twice as much at 340 mm.
-const PRECISE_TO: f64 = 300.0;
-/// The ends of the bar.
-const SHOWN: RangeInclusive<f64> = 150.0..=450.0;
+/// How far the bar goes on beyond the working distance, in millimetres.
+const MARGIN: f64 = 50.0;
 
 const BAR: [f32; 2] = [400.0, 12.0];
 const RED: Color32 = Color32::from_rgb(225, 75, 65);
@@ -29,12 +23,12 @@ enum Zone {
 }
 
 impl Zone {
-    fn of(millimetres: f64) -> Self {
-        if millimetres < *WORKING.start() {
+    fn of(millimetres: f64, working: &WorkingDistance) -> Self {
+        if millimetres < *working.range.start() {
             Self::TooClose
-        } else if millimetres <= PRECISE_TO {
+        } else if millimetres <= working.precise_to {
             Self::Good
-        } else if millimetres <= *WORKING.end() {
+        } else if millimetres <= *working.range.end() {
             Self::LessPrecise
         } else {
             Self::TooFar
@@ -51,24 +45,35 @@ impl Zone {
 }
 
 /// Draws the gauge at the bottom of the view. `range` is what the filter keeps.
-pub fn draw(painter: &Painter, view: Rect, progress: &Progress, range: &DistanceRange) {
-    let bar = Rect::from_center_size(
+pub fn draw(
+    painter: &Painter,
+    view: Rect,
+    progress: &Progress,
+    range: &DistanceRange,
+    working: &WorkingDistance,
+) {
+    let rect = Rect::from_center_size(
         pos2(view.center().x, view.bottom() - 34.0),
         vec2(BAR[0].min(view.width() - 60.0), BAR[1]),
     );
-    let panel = Rect::from_min_max(bar.min - vec2(18.0, 38.0), bar.max + vec2(18.0, 24.0));
+    let (nearest, farthest) = (*working.range.start(), *working.range.end());
+    let bar = Bar {
+        rect,
+        ends: [nearest - MARGIN, farthest + MARGIN],
+    };
+    let panel = Rect::from_min_max(rect.min - vec2(18.0, 38.0), rect.max + vec2(18.0, 24.0));
     painter.rect_filled(panel, 8.0, BACKGROUND);
 
-    let limits = [*SHOWN.start(), *WORKING.start(), PRECISE_TO, *WORKING.end()];
-    let ends = limits.iter().skip(1).chain([SHOWN.end()]);
+    let limits = [bar.ends[0], nearest, working.precise_to, farthest];
+    let ends = limits.iter().skip(1).chain([&bar.ends[1]]);
     for (&start, &end) in limits.iter().zip(ends) {
-        let zone = Zone::of((start + end) / 2.0);
-        let part = Rect::from_x_y_ranges(x(bar, start)..=x(bar, end), bar.y_range());
+        let zone = Zone::of((start + end) / 2.0, working);
+        let part = Rect::from_x_y_ranges(bar.x(start)..=bar.x(end), rect.y_range());
         painter.rect_filled(part, 0.0, zone.color().gamma_multiply(0.55));
     }
     let small = FontId::proportional(12.0);
     for limit in &limits[1..] {
-        let place = pos2(x(bar, *limit), bar.bottom() + 4.0);
+        let place = pos2(bar.x(*limit), rect.bottom() + 4.0);
         let text = format!("{limit:.0}");
         painter.text(
             place,
@@ -79,14 +84,14 @@ pub fn draw(painter: &Painter, view: Rect, progress: &Progress, range: &Distance
         );
     }
     let kept = Rect::from_x_y_ranges(
-        x(bar, range.near())..=x(bar, range.far()),
-        bar.y_range().expand(3.0),
+        bar.x(range.near())..=bar.x(range.far()),
+        rect.y_range().expand(3.0),
     );
     let frame = Stroke::new(1.5, Color32::WHITE);
     painter.rect_stroke(kept, 2.0, frame, StrokeKind::Middle);
 
-    let (text, color) = verdict(progress);
-    let place = pos2(bar.center().x, bar.top() - 9.0);
+    let (text, color) = verdict(progress, working);
+    let place = pos2(rect.center().x, rect.top() - 9.0);
     painter.text(
         place,
         Align2::CENTER_BOTTOM,
@@ -95,13 +100,13 @@ pub fn draw(painter: &Painter, view: Rect, progress: &Progress, range: &Distance
         color,
     );
     if let Some(distance) = progress.distance {
-        let tip = pos2(x(bar, distance.millimetres), bar.center().y);
+        let tip = pos2(bar.x(distance.millimetres), rect.center().y);
         needle(painter, tip);
     }
 }
 
 /// One line that says whether the object is being scanned well.
-fn verdict(progress: &Progress) -> (String, Color32) {
+fn verdict(progress: &Progress, working: &WorkingDistance) -> (String, Color32) {
     let Some(distance) = progress.distance else {
         let text = if progress.is_lost() {
             "Not scanning: the position is unknown"
@@ -110,7 +115,7 @@ fn verdict(progress: &Progress) -> (String, Color32) {
         };
         return (text.to_owned(), YELLOW);
     };
-    let zone = Zone::of(distance.millimetres);
+    let zone = Zone::of(distance.millimetres, working);
     let far = format!("{:.0} mm", distance.millimetres);
     let warning = match zone {
         Zone::TooClose => Some("Too close"),
@@ -144,11 +149,19 @@ fn verdict(progress: &Progress) -> (String, Color32) {
     }
 }
 
-/// Distances beyond the ends are shown at the ends.
-fn x(bar: Rect, millimetres: f64) -> f32 {
-    let (first, last) = (*SHOWN.start(), *SHOWN.end());
-    let share = (millimetres.clamp(first, last) - first) / (last - first);
-    bar.left() + bar.width() * share as f32
+struct Bar {
+    rect: Rect,
+    /// The distances at its ends, in millimetres.
+    ends: [f64; 2],
+}
+
+impl Bar {
+    /// Distances beyond the ends are shown at the ends.
+    fn x(&self, millimetres: f64) -> f32 {
+        let [first, last] = self.ends;
+        let share = (millimetres.clamp(first, last) - first) / (last - first);
+        self.rect.left() + self.rect.width() * share as f32
+    }
 }
 
 fn needle(painter: &Painter, center: Pos2) {
@@ -175,7 +188,7 @@ mod tests {
             unplaced: if is_lost { usize::MAX } else { 0 },
             ..Default::default()
         };
-        verdict(&progress).0
+        verdict(&progress, &device::default_model().working_distance()).0
     }
 
     #[test]
@@ -216,8 +229,11 @@ mod tests {
 
     #[test]
     fn the_needle_stays_on_the_bar() {
-        let bar = Rect::from_min_size(pos2(100.0, 0.0), vec2(300.0, 10.0));
-        assert_eq!(x(bar, 300.0), 250.0);
-        assert_eq!((x(bar, 0.0), x(bar, 9999.0)), (100.0, 400.0));
+        let bar = Bar {
+            rect: Rect::from_min_size(pos2(100.0, 0.0), vec2(300.0, 10.0)),
+            ends: [150.0, 450.0],
+        };
+        assert_eq!(bar.x(300.0), 250.0);
+        assert_eq!((bar.x(0.0), bar.x(9999.0)), (100.0, 400.0));
     }
 }

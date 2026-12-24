@@ -2,23 +2,23 @@
 
 use std::time::Duration;
 
-use device::{ColorFrame, RawFrame, VideoCamera, VideoError, VideoStream, video_formats};
+use device::{FullField, RawFrame, VideoError, VideoStream, video_formats};
 
 /// The running colour camera. Dropping it stops the video.
 ///
-/// The scanner takes a photo with every 1600x1200 depth frame, and none
-/// without one: no video arrived alone or with 800x600 depth (tested on
-/// 2026-12-23).
+/// Known scanners only take a photo together with a [`device::DepthSize::Full`]
+/// shot.
 pub struct ColorCamera(VideoStream);
 
 impl ColorCamera {
-    /// Open it after the depth video has started, as Revo Scan does.
-    pub fn open() -> Result<Self, VideoError> {
-        let format = video_formats(VideoCamera::Color)?
+    /// Open it after the depth video has started.
+    pub fn open(full_field: &dyn FullField) -> Result<Self, VideoError> {
+        let camera = full_field.color_camera();
+        let format = video_formats(camera)?
             .into_iter()
-            .find(ColorFrame::is_format)
+            .find(|format| full_field.is_photo_format(format))
             .ok_or(VideoError::UnsupportedFormat)?;
-        VideoStream::start(VideoCamera::Color, &format).map(Self)
+        VideoStream::start(camera, &format).map(Self)
     }
 
     pub fn next_photo(&self, timeout: Duration) -> Result<RawFrame, VideoError> {

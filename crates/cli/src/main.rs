@@ -3,16 +3,19 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
-use calibration::StereoCalibration;
+use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
-use device::{ConnectError, DepthSize, FullFieldBrightness, ReadableFile, Scanner, find_scanners};
+use device::{
+    CalibrationFiles, CalibrationPart, DepthSize, FullFieldBrightness, connect, find_scanners,
+    not_connected,
+};
 use recon::ProfileSettings;
 use scanning::{Lines, ScanSettings};
 use tracing_subscriber::EnvFilter;
 use tracking::MarkerSettings;
 
 mod align;
+mod calibration_folder;
 mod dots;
 mod frames;
 mod full_field;
@@ -32,7 +35,7 @@ use turntable_control::TurntableAction;
 use video::CameraArgs;
 
 #[derive(Parser)]
-#[command(name = "scanner", about = "Tools for the MetroY Ultra", version)]
+#[command(name = "scanner", about = "Tools for 3D scanners", version)]
 struct Args {
     #[command(subcommand)]
     command: Command,
@@ -76,7 +79,7 @@ enum Command {
         /// Number of frames to save
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=20))]
         count: u32,
-        /// Use continuous 800x600 video instead of single 1600x1200 shots
+        /// Use continuous video at the small size instead of full-size shots
         #[arg(long)]
         small: bool,
         /// Low for light objects, high for dark ones: 1 to 10, the same as
@@ -405,20 +408,20 @@ fn main() -> Result<()> {
 fn info() -> Result<()> {
     let scanners = find_scanners()?;
     if scanners.is_empty() {
-        bail!(ConnectError::NotConnected);
+        bail!(not_connected());
     }
     for scanner in scanners {
-        println!("MetroY Ultra, serial {}", scanner.serial);
+        println!("{}, serial {}", scanner.model.name(), scanner.serial());
     }
     Ok(())
 }
 
 fn read_calibration(compare: Option<&Path>, save: Option<&Path>) -> Result<()> {
-    let scanner = Scanner::connect()?;
+    let scanner = connect()?;
+    let model = scanner.model();
 
-    let stereo = scanner.read_file(ReadableFile::StereoCalibration)?;
-    let text = std::str::from_utf8(&stereo).context("the calibration is not text")?;
-    let c = StereoCalibration::from_yaml(text)?;
+    let mut files = scanner.read_calibration(&[CalibrationPart::Stereo])?;
+    let c = model.stereo_calibration(&files)?;
     c.check_serial(scanner.serial())?;
     println!(
         "Calibration is valid for this scanner: {}x{}, baseline {:.3} mm, made {}",
@@ -428,16 +431,12 @@ fn read_calibration(compare: Option<&Path>, save: Option<&Path>) -> Result<()> {
         c.calibrated_at
     );
 
-    let laser = scanner.read_file(ReadableFile::LaserCalibration)?;
-    let mut files = vec![
-        (ReadableFile::StereoCalibration, stereo),
-        (ReadableFile::LaserCalibration, laser),
-    ];
-    for file in ReadableFile::COLOR_CALIBRATION {
-        files.push((file, scanner.read_file(file)?));
+    files.extend(scanner.read_calibration(&[CalibrationPart::LaserLines])?);
+    if model.full_field().is_some() {
+        files.extend(scanner.read_calibration(&[CalibrationPart::Color])?);
     }
-    for (file, data) in &files {
-        println!("Read {} ({} bytes)", file.file_name(), data.len());
+    for (name, data) in files.iter() {
+        println!("Read {name} ({} bytes)", data.len());
     }
     if let Some(folder) = save {
         save_files(folder, &files)?;
@@ -448,29 +447,24 @@ fn read_calibration(compare: Option<&Path>, save: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
-fn save_files(folder: &Path, files: &[(ReadableFile, Vec<u8>)]) -> Result<()> {
+fn save_files(folder: &Path, files: &CalibrationFiles) -> Result<()> {
     fs::create_dir_all(folder)?;
-    for (file, data) in files {
-        let path = folder.join(file.file_name());
-        fs::write(&path, data).with_context(|| format!("could not write {}", path.display()))?;
-    }
+    calibration_folder::write(folder, files)?;
     println!("Saved to {}", folder.display());
     Ok(())
 }
 
-fn compare_files(folder: &Path, files: &[(ReadableFile, Vec<u8>)]) -> Result<()> {
+fn compare_files(folder: &Path, files: &CalibrationFiles) -> Result<()> {
     let mut all_same = true;
-    for (file, data) in files {
-        let path = folder.join(file.file_name());
-        let copy = fs::read(&path).with_context(|| format!("could not read {}", path.display()))?;
-        let same = copy == *data;
+    for (name, data) in files.iter() {
+        let same = calibration_folder::read_file(&folder.join(name))? == data;
         all_same &= same;
         let verdict = if same {
             "identical to"
         } else {
             "DIFFERENT from"
         };
-        println!("{} is {verdict} the copy on disk", file.file_name());
+        println!("{name} is {verdict} the copy on disk");
     }
     if !all_same {
         bail!("the scanner and the copy on disk do not match");

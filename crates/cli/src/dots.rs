@@ -1,16 +1,17 @@
-use std::fs;
 use std::ops::RangeInclusive;
 use std::path::Path;
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use calibration::Rectifier;
-use device::{ReadableFile, StereoFrame};
+use device::{StereoFrame, default_model};
 use nalgebra::Point3;
 use recon::{Dot, DotKind, GridFit};
 use recording::{FrameSource, Pace, SessionReader};
-use scanning::{dots, load_rectifier};
+use scanning::{dots, recorded_rectifier};
 use tracking::{MarkerSettings, locate_markers};
+
+use crate::calibration_folder::{read_file, read_rectifier};
 
 /// Matching dots may be this many rows apart after rectification.
 const ROW_TOLERANCE: f64 = 2.0;
@@ -36,9 +37,9 @@ struct BoardSpacing {
 
 impl BoardSpacing {
     /// Returns whether the images show a grid.
-    fn add(&mut self, left: &[u8], right: &[u8], rectifier: &Rectifier) -> Result<bool> {
-        let left = dots(left, DotKind::Dark)?;
-        let right = dots(right, DotKind::Dark)?;
+    fn add(&mut self, frame: &StereoFrame, rectifier: &Rectifier) -> Result<bool> {
+        let left = dots(frame.left, frame.width, DotKind::Dark)?;
+        let right = dots(frame.right, frame.width, DotKind::Dark)?;
         let matches = match_dots(&left, &right, rectifier);
         let Some(grid) = GridFit::new(&matches.points) else {
             return Ok(false);
@@ -75,22 +76,23 @@ pub fn measure(folder: &Path, calibration: &Path) -> Result<()> {
     let mut without_grid = Vec::new();
     if folder.join("session.toml").exists() {
         let mut reader = SessionReader::open(folder, Pace::OnRequest)?;
-        let file = reader.calibration_file(ReadableFile::StereoCalibration.file_name())?;
-        let rectifier = load_rectifier(&file)?;
+        let rectifier = recorded_rectifier(&reader)?;
         while let Some(raw) = reader.next_frame(Duration::ZERO)? {
-            let frame = StereoFrame::new(&raw)?;
-            if !board.add(frame.left(), frame.right(), &rectifier)? {
+            if !board.add(&reader.model().stereo_frame(&raw)?, &rectifier)? {
                 without_grid.push(images);
             }
             images += 1;
         }
     } else {
-        let file = read(&calibration.join(ReadableFile::StereoCalibration.file_name()))?;
-        let rectifier = load_rectifier(&file)?;
+        let model = default_model();
+        let rectifier = read_rectifier(calibration, model)?;
         let path = |side, index| folder.join(format!("IRData{side}{index}.bin"));
         while path('L', images).exists() {
-            let (left, right) = (read(&path('L', images))?, read(&path('R', images))?);
-            if !board.add(&left, &right, &rectifier)? {
+            let (left, right) = (
+                read_file(&path('L', images))?,
+                read_file(&path('R', images))?,
+            );
+            if !board.add(&model.stereo_images(&left, &right)?, &rectifier)? {
                 without_grid.push(images);
             }
             images += 1;
@@ -116,16 +118,15 @@ pub fn measure(folder: &Path, calibration: &Path) -> Result<()> {
 /// Measures the reflective markers in every frame of a recording.
 pub fn measure_markers(folder: &Path, settings: &MarkerSettings) -> Result<()> {
     let mut reader = SessionReader::open(folder, Pace::OnRequest)?;
-    let file = reader.calibration_file(ReadableFile::StereoCalibration.file_name())?;
-    let rectifier = load_rectifier(&file)?;
+    let rectifier = recorded_rectifier(&reader)?;
     let (mut rows, mut columns, mut fit_errors) = (Vec::new(), Vec::new(), Vec::new());
     let (mut row_errors, mut diameters) = (Vec::new(), Vec::new());
     let mut far_apart = Vec::new();
     let (mut frames, mut fewest, mut most) = (0, usize::MAX, 0);
     while let Some(raw) = reader.next_frame(Duration::ZERO)? {
-        let frame = StereoFrame::new(&raw)?;
-        let left = dots(frame.left(), DotKind::Bright)?;
-        let right = dots(frame.right(), DotKind::Bright)?;
+        let frame = reader.model().stereo_frame(&raw)?;
+        let left = dots(frame.left, frame.width, DotKind::Bright)?;
+        let right = dots(frame.right, frame.width, DotKind::Bright)?;
         let markers = locate_markers(&left, &right, &rectifier, settings);
         frames += 1;
         fewest = fewest.min(markers.len());
@@ -176,10 +177,6 @@ pub fn measure_markers(folder: &Path, settings: &MarkerSettings) -> Result<()> {
         root_mean_square(&fit_errors)
     );
     Ok(())
-}
-
-fn read(path: &Path) -> Result<Vec<u8>> {
-    fs::read(path).with_context(|| format!("could not read {}", path.display()))
 }
 
 /// Dots with several possible partners, in either image, are left out.
@@ -237,6 +234,7 @@ pub fn root_mean_square(values: &[f64]) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use calibration::StereoCalibration;
     use nalgebra::{Point2, Vector2};
 
     use super::*;
@@ -250,8 +248,8 @@ mod tests {
 
     #[test]
     fn dots_with_several_possible_partners_are_dropped() {
-        let text = include_bytes!("../../calibration/testdata/example-camparam.yaml");
-        let rectifier = load_rectifier(text).unwrap();
+        let text = include_str!("../../calibration/testdata/example-camparam.yaml");
+        let rectifier = Rectifier::new(&StereoCalibration::from_yaml(text).unwrap()).unwrap();
         let count = |left: &[f64], right: &[f64]| {
             // This example's right camera sees the same dots 5 rows lower.
             let left: Vec<_> = left.iter().map(|&x| dot(x, 600.0)).collect();

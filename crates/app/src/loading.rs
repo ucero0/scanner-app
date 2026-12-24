@@ -7,14 +7,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use anyhow::Result;
-use device::{LaserSetup, ReadableFile, Scanner};
+use device::{LaserSetup, Model};
 use eframe::egui;
 use fusion::{Cloud, CloudPoint};
 use nalgebra::Point3;
 use recording::{Pace, SessionReader};
 use scanning::{
-    CameraImages, Control, DistanceRange, Lines, LiveScanner, LiveSource, News, Outcome,
-    ScanSettings, Update, laser_sheet, let_scanner_rest, load_rectifier, run_live,
+    CameraImages, Control, DistanceRange, Lines, LiveSource, News, Outcome, Rectifier,
+    ScanSettings, Standby, Update, laser_sheet, recorded_rectifier, run_live,
 };
 
 use crate::library::{Kind, find_folder, laser_images};
@@ -86,31 +86,43 @@ impl Job {
         }
     }
 
-    /// **Turns the laser on** when the source is the scanner.
+    /// **Turns the laser on** when the source is the scanner, which is of this
+    /// model. It comes from `standby` and goes back there.
     pub fn scan(
         source: Source,
+        model: Model,
         laser: LaserSetup,
         range: DistanceRange,
+        standby: Arc<Standby>,
         context: egui::Context,
     ) -> Self {
         let control = Control::new(laser.brightness, range);
         Self::run_scan(control, context, move |control, report| {
             tracing::info!(?source, ?laser, ?range, "scan started");
-            scan(&source, laser, ScanSettings::default(), control, report)
+            scan(&source, model, laser, &standby, control, report)
         })
     }
 
     /// Scans with a stand-in for the scanner.
     #[cfg(test)]
     pub fn scan_with(
-        source: impl LiveSource + 'static,
-        calibration: &'static [u8],
+        mut source: impl LiveSource + 'static,
+        rectifier: Rectifier,
         range: DistanceRange,
         context: egui::Context,
     ) -> Self {
         Self::run_scan(Control::new(255, range), context, move |control, report| {
             let settings = ScanSettings::default();
-            calculate(|| Ok(source), calibration, None, settings, control, report)
+            let start = |_: &mut _| Ok(());
+            calculate(
+                &mut source,
+                start,
+                &rectifier,
+                None,
+                settings,
+                control,
+                report,
+            )
         })
     }
 
@@ -209,61 +221,69 @@ struct Scanned {
 
 fn scan(
     source: &Source,
+    model: Model,
     laser: LaserSetup,
-    mut settings: ScanSettings,
+    standby: &Standby,
     control: &Control,
     report: Report,
 ) -> Result<Scanned> {
-    let calibration = ReadableFile::StereoCalibration;
+    let mut settings = ScanSettings::default();
     match source {
         Source::Recording(folder) => {
-            let reader = SessionReader::open(folder, Pace::RealTime)?;
-            let file = reader.calibration_file(calibration.file_name())?;
+            let mut reader = SessionReader::open(folder, Pace::RealTime)?;
+            let rectifier = recorded_rectifier(&reader)?;
             settings.lines = Lines::of_recording(&reader)?;
             let neighbours = folder.parent();
-            calculate(|| Ok(reader), &file, neighbours, settings, control, report)
-        }
-        Source::Scanner => {
-            let_scanner_rest();
-            // The laser commands need this connection again, so it closes here.
-            let scanner = Scanner::connect()?;
-            let file = scanner.read_file(calibration)?;
-            settings.lines = Lines::new(laser.pattern, || {
-                Ok(scanner.read_file(ReadableFile::LaserCalibration)?)
-            })?;
-            drop(scanner);
-            let recordings = find_folder(Kind::Recording);
-            let start = || Ok(LiveScanner::start(laser)?);
+            let start = |_: &mut _| Ok(());
             calculate(
+                &mut reader,
                 start,
-                &file,
-                recordings.as_deref(),
+                &rectifier,
+                neighbours,
                 settings,
                 control,
                 report,
             )
+        }
+        Source::Scanner => {
+            let mut scanner = standby.take(model)?;
+            let rectifier = scanner.rectifier()?;
+            settings.lines = scanner.lines(laser.pattern)?;
+            let result = calculate(
+                &mut scanner,
+                |scanner| Ok(scanner.start(laser)?),
+                &rectifier,
+                find_folder(Kind::Recording).as_deref(),
+                settings,
+                control,
+                report,
+            );
+            // Also after a scan without a result, but not after a lost scanner.
+            standby.keep(scanner);
+            result
         }
     }
 }
 
 /// Starts the source last, so that the laser is not on while preparing.
 fn calculate<S: LiveSource>(
-    start: impl FnOnce() -> Result<S>,
-    calibration: &[u8],
+    source: &mut S,
+    start: impl FnOnce(&mut S) -> Result<()>,
+    rectifier: &Rectifier,
     recordings: Option<&Path>,
     mut settings: ScanSettings,
     control: &Control,
     report: Report,
 ) -> Result<Scanned> {
-    let rectifier = load_rectifier(calibration)?;
-    if let Some(images) = recordings.and_then(laser_images) {
-        settings.laser.sheet = Some(laser_sheet(&images, &rectifier)?);
+    let model = source.model();
+    if let Some(images) = recordings.and_then(|folder| laser_images(folder, model)) {
+        settings.laser.sheet = Some(laser_sheet(&images, model, rectifier)?);
     }
-    let mut source = start()?;
+    start(source)?;
     let Outcome {
         finished,
         interrupted,
-    } = run_live(&mut source, &rectifier, &settings, control, report)?;
+    } = run_live(source, rectifier, &settings, control, report)?;
     Ok(Scanned {
         cloud: Cloud {
             points: finished.object(&settings),

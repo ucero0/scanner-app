@@ -5,12 +5,12 @@ use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
-use device::{ColorFrame, DepthFrame, DepthSize, FullFieldBrightness, InfraredImage, RawFrame};
+use device::{DepthFrame, DepthSize, FullFieldBrightness, Model, Photo, RawFrame, connect};
 use fusion::write_colored_ply;
 use image::{ExtendedColorType, save_buffer};
-use scanning::DepthCalibration;
+use scanning::{DepthCalibration, full_field};
 
-use crate::shots::{ShotCamera, read_calibration_files};
+use crate::shots::{ShotCamera, read_calibration};
 use crate::video::{check_laser_allowed, watch_for_interrupt};
 
 pub fn save_frames(
@@ -27,8 +27,18 @@ pub fn save_frames(
     fs::create_dir(folder)
         .with_context(|| format!("could not create a new folder {}", folder.display()))?;
     let interrupted = watch_for_interrupt()?;
-    let calibration = with_color.then(read_calibration).transpose()?;
-    let mut camera = ShotCamera::open(size, brightness, with_color, interrupted)?;
+    // Closed again before the camera opens, which needs its own connection.
+    let (model, calibration) = {
+        let scanner = connect()?;
+        let calibration = with_color
+            .then(|| read_calibration(&*scanner))
+            .transpose()?;
+        (
+            scanner.model(),
+            calibration.map(|(calibration, _)| calibration),
+        )
+    };
+    let mut camera = ShotCamera::open(model, size, brightness, with_color, interrupted)?;
     let start = Instant::now();
     let mut frames = Vec::new();
     let result = (0..count).try_for_each(|_| {
@@ -49,31 +59,28 @@ pub fn save_frames(
     // Laser off before the slower work of saving.
     drop(camera);
     for raw in &frames {
-        save(folder, raw, size)?;
+        save(folder, model, raw, size)?;
     }
     println!("Saved {} frame(s) to {}", frames.len(), folder.display());
     result?;
     if let (Some(calibration), Some(photo), Some(raw)) = (&calibration, photo?, frames.last()) {
-        save_colored(folder, raw, &photo, calibration)?;
+        save_colored(folder, model, raw, &photo, calibration)?;
     }
     Ok(())
 }
 
-fn read_calibration() -> Result<DepthCalibration> {
-    Ok(DepthCalibration::from_files(&read_calibration_files()?)?)
-}
-
 fn save_colored(
     folder: &Path,
+    model: Model,
     raw: &RawFrame,
     photo: &RawFrame,
     calibration: &DepthCalibration,
 ) -> Result<()> {
-    let pixels = ColorFrame::new(photo)?.to_rgb();
+    let picture: Photo = full_field(model)?.photo(photo)?;
     let path = folder.join("photo.png");
-    let (width, height) = (ColorFrame::WIDTH as u32, ColorFrame::HEIGHT as u32);
+    let (width, height) = (picture.width as u32, picture.height() as u32);
     let color = ExtendedColorType::Rgb8;
-    save_buffer(&path, pixels.as_flattened(), width, height, color)
+    save_buffer(&path, picture.pixels.as_flattened(), width, height, color)
         .with_context(|| format!("could not write {}", path.display()))?;
 
     let colored = calibration.color_shot(raw, photo)?;
@@ -89,33 +96,26 @@ fn save_colored(
     Ok(())
 }
 
-fn save(folder: &Path, raw: &RawFrame, size: DepthSize) -> Result<()> {
+fn save(folder: &Path, model: Model, raw: &RawFrame, size: DepthSize) -> Result<()> {
     let name = format!("{:06}", raw.number);
     // First, and as it came: a frame with an unexpected layout is worth the most.
     fs::write(folder.join(format!("{name}.bin")), &raw.data)?;
-    let frame = DepthFrame::new(raw, size)?;
-    let depth = frame.depth();
+    let frame = full_field(model)?.depth_frame(size, raw)?;
 
-    let bytes: Vec<u8> = depth.iter().flat_map(|d| d.to_ne_bytes()).collect();
+    let bytes: Vec<u8> = frame.depth.iter().flat_map(|d| d.to_ne_bytes()).collect();
     let save_png = |label, pixels: &[u8], color| {
         let path = folder.join(format!("{name}-{label}.png"));
-        let (width, height) = (size.width() as u32, size.height() as u32);
+        let (width, height) = (frame.width as u32, frame.height() as u32);
         save_buffer(&path, pixels, width, height, color)
             .with_context(|| format!("could not write {}", path.display()))
     };
     save_png("depth", &bytes, ExtendedColorType::L16)?;
-    for image in InfraredImage::ALL {
-        let label = match image {
-            InfraredImage::Left => "left",
-            InfraredImage::Right => "right",
-            InfraredImage::OriginalLeft => "original-left",
-            InfraredImage::OriginalRight => "original-right",
-        };
-        save_png(label, frame.infrared(image), ExtendedColorType::L8)?;
+    for (label, pixels) in &frame.infrared {
+        save_png(label, pixels, ExtendedColorType::L8)?;
     }
 
-    let header: String = frame.header().iter().map(|b| format!("{b:02x}")).collect();
-    let report = report(&depth, size);
+    let header: String = frame.header.iter().map(|b| format!("{b:02x}")).collect();
+    let report = report(&frame);
     println!("Frame {name}:\n{report}");
     let time = raw.time.as_secs_f64();
     let text = format!("time {time:.4} s\n{report}\nheader {header}\n");
@@ -123,23 +123,23 @@ fn save(folder: &Path, raw: &RawFrame, size: DepthSize) -> Result<()> {
     Ok(())
 }
 
-fn report(depth: &[u16], size: DepthSize) -> String {
+fn report(frame: &DepthFrame) -> String {
+    let depth = &frame.depth;
     let mut known: Vec<_> = depth.iter().copied().filter(|&d| d > 0).collect();
     if known.is_empty() {
         return "no pixel has a depth".into();
     }
     known.sort_unstable();
     let share = 100.0 * known.len() as f64 / depth.len() as f64;
-    let at =
-        |percent: usize| f64::from(known[(known.len() - 1) * percent / 100]) * DepthFrame::STEP_MM;
+    let at = |percent: usize| f64::from(known[(known.len() - 1) * percent / 100]) * frame.step_mm;
     let repeated =
-        repeated_blocks(depth, size.width()).map_or("unknown".into(), |s| format!("{s:.1} %"));
+        repeated_blocks(depth, frame.width).map_or("unknown".into(), |s| format!("{s:.1} %"));
     format!(
         "pixels with a depth: {share:.1} %\n\
          depth, if one step is {} mm: middle {:.2} mm, 90 % between {:.2} and {:.2} mm\n\
          2x2 blocks with four equal depths: {repeated} (near 100 % means the image \
          was only enlarged)",
-        DepthFrame::STEP_MM,
+        frame.step_mm,
         at(50),
         at(5),
         at(95),
@@ -167,6 +167,8 @@ fn repeated_blocks(depth: &[u16], width: usize) -> Option<f64> {
 mod tests {
     use std::time::Duration;
 
+    use device::default_model;
+
     use super::*;
 
     fn raw(data: Vec<u8>) -> RawFrame {
@@ -187,7 +189,7 @@ mod tests {
                 data.extend(vec![value; pixels]);
             }
             let raw = raw(data);
-            save(folder.path(), &raw, size).unwrap();
+            save(folder.path(), default_model(), &raw, size).unwrap();
             let file = |end: &str| folder.path().join(format!("000007{end}"));
             let open = |label| image::open(file(&format!("-{label}.png"))).unwrap();
             let depth = open("depth").into_luma16();
@@ -206,15 +208,15 @@ mod tests {
     #[test]
     fn keeps_a_frame_with_an_unexpected_size() {
         let folder = tempfile::tempdir().unwrap();
-        assert!(save(folder.path(), &raw(vec![1; 10]), DepthSize::Full).is_err());
+        let raw = raw(vec![1; 10]);
+        assert!(save(folder.path(), default_model(), &raw, DepthSize::Full).is_err());
         let copy = fs::read(folder.path().join("000007.bin")).unwrap();
         assert_eq!(copy, [1; 10]);
     }
 
     #[test]
     fn tells_enlarged_depth_from_real_detail() {
-        for size in [DepthSize::Full, DepthSize::Small] {
-            let (width, height) = (size.width(), size.height());
+        for (width, height) in [(1600, 1200), (800, 600)] {
             let build = |value: fn(usize, usize) -> usize| -> Vec<u16> {
                 let pixels = 0..width * height;
                 pixels.map(|i| value(i % width, i / width) as u16).collect()
@@ -225,7 +227,15 @@ mod tests {
             assert_eq!(repeated_blocks(&detailed, width), Some(0.0));
             let empty = build(|_, _| 0);
             assert_eq!(repeated_blocks(&empty, width), None);
-            assert_eq!(report(&empty, size), "no pixel has a depth");
+            let frame = DepthFrame {
+                width,
+                depth: empty,
+                step_mm: 0.01,
+                marker_images: [&[], &[]],
+                infrared: Vec::new(),
+                header: &[],
+            };
+            assert_eq!(report(&frame), "no pixel has a depth");
         }
     }
 }

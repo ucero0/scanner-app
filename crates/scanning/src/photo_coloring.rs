@@ -1,7 +1,6 @@
 //! Colours a laser scan with the photos of a second turn (story H-03).
 
 use calibration::ColorCalibration;
-use device::ColorFrame;
 use fusion::{CloudPoint, ColoredPoint};
 use nalgebra::{Isometry3, Point3, Unit, Vector3};
 use rayon::prelude::*;
@@ -57,7 +56,7 @@ pub fn color_with_photos(
         .filter_map(|(stop, to_plate)| Some((stop, (from_plate * to_plate.as_ref()?).inverse())))
         .map(|(stop, from_scan)| {
             Ok(Photo {
-                pixels: ColorFrame::new(&stop.photo)?.to_rgb(),
+                pixels: calibration.photo(&stop.photo)?.pixels,
                 from_scan,
             })
         })

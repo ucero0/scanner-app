@@ -1,5 +1,5 @@
-//! Detects Revopoint programs. Windows lets two programs open the HID channel
-//! at once, so opening it does not tell us that the scanner is in use.
+//! Finds other programs that may be using the scanner. Windows lets two programs
+//! open the HID channel at once, so opening it does not tell us.
 
 #![allow(unsafe_code)]
 
@@ -8,16 +8,15 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 
-/// Name of a running Revopoint scanning program, if there is one.
-pub(crate) fn running_revopoint_app() -> windows::core::Result<Option<String>> {
-    Ok(process_names()?.into_iter().find(|n| is_revopoint(n)))
+/// Name of a running program that starts with one of `names`, if there is one.
+/// They must be in small letters.
+pub(crate) fn running_program(names: &[&str]) -> windows::core::Result<Option<String>> {
+    Ok(process_names()?.into_iter().find(|p| is_one_of(p, names)))
 }
 
-fn is_revopoint(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    ["revoscan", "revo scan", "revometro", "revo metro"]
-        .iter()
-        .any(|p| name.starts_with(p))
+fn is_one_of(program: &str, names: &[&str]) -> bool {
+    let program = program.to_ascii_lowercase();
+    names.iter().any(|name| program.starts_with(name))
 }
 
 fn process_names() -> windows::core::Result<Vec<String>> {
@@ -47,11 +46,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn recognises_revopoint_programs() {
-        assert!(is_revopoint("RevoScan6.exe"));
-        assert!(is_revopoint("Revo Metro.exe"));
-        assert!(!is_revopoint("explorer.exe"));
-        assert!(!is_revopoint("scanner.exe"));
+    fn recognises_programs_by_the_start_of_their_name() {
+        let names = ["revoscan", "revo metro"];
+        assert!(is_one_of("RevoScan6.exe", &names));
+        assert!(is_one_of("Revo Metro.exe", &names));
+        assert!(!is_one_of("explorer.exe", &names));
+        assert!(!is_one_of("scanner.exe", &names));
     }
 
     #[test]

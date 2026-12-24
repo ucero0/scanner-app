@@ -5,7 +5,7 @@ use eframe::egui::Ui;
 use scanning::DistanceRange;
 use solidcraft_ui_kit::{self as ui_kit, Slider};
 
-use crate::controller::{BRIGHTEST, Controller, Phase};
+use crate::controller::{Controller, Phase};
 use crate::forms;
 use crate::loading::Source;
 
@@ -38,7 +38,12 @@ fn laser(ui: &mut Ui, controller: &mut Controller) {
         ..Slider::default()
     };
     ui_kit::row(ui, "Brightness", |ui| {
-        ui_kit::slider(ui, &mut brightness, 1..=BRIGHTEST, whole)
+        ui_kit::slider(
+            ui,
+            &mut brightness,
+            1..=controller.model().brightest(),
+            whole,
+        )
     });
     if brightness != controller.brightness() {
         controller.set_brightness(brightness);

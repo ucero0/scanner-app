@@ -20,7 +20,7 @@ pub struct ProfileSettings {
 
 impl Default for ProfileSettings {
     fn default() -> Self {
-        // The scanner's own limits (register 0x707).
+        // Wider than the working distance of any supported scanner.
         Self {
             near: 200.0,
             far: 600.0,

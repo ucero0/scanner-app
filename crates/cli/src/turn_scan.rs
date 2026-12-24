@@ -9,20 +9,24 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use device::{DepthSize, FullFieldBrightness, RawFrame};
+use device::{DepthSize, FullFieldBrightness, RawFrame, connect, recorded_model};
 use fusion::write_colored_ply;
 use scanning::{DepthCalibration, Stop, join_shots};
 use tracking::MarkerSettings;
 use turntable::{BluetoothLink, TurnAngle, TurnSpeed, Turntable};
 
-use crate::shots::{ShotCamera, read_calibration_files};
-use crate::turntable_control::connect;
+use crate::calibration_folder::{self, read_file as read};
+use crate::shots::{ShotCamera, read_calibration};
+use crate::turntable_control;
 use crate::video::{check_laser_allowed, watch_for_interrupt};
 
 /// For the object to come to rest. Revo Scan waits 0.1 seconds.
 const REST: Duration = Duration::from_millis(300);
 const TABLE_INTERVAL: Duration = Duration::from_millis(50);
 const RESULT: &str = "scan.ply";
+/// Holds the id of the scanner's model. Folders from before 2026-12-24 don't have
+/// it.
+const MODEL_FILE: &str = "scanner.txt";
 
 #[derive(clap::Args)]
 pub struct TurnScanArgs {
@@ -53,18 +57,25 @@ pub fn scan(
         .with_context(|| format!("could not create a new folder {}", folder.display()))?;
 
     let interrupted = watch_for_interrupt()?;
-    for (file, data) in DepthCalibration::FILES
-        .iter()
-        .zip(read_calibration_files()?)
-    {
-        write(&folder.join(file.file_name()), &data)?;
-    }
+    let model = {
+        let scanner = connect()?;
+        let (_, files) = read_calibration(&*scanner)?;
+        calibration_folder::write(folder, &files)?;
+        scanner.model()
+    };
+    write(&folder.join(MODEL_FILE), model.id().as_bytes())?;
     // Before the camera, so that its light is not on while we look for the table.
-    let mut table = connect(&|| !interrupted.load(Ordering::Relaxed))?;
+    let mut table = turntable_control::connect(&|| !interrupted.load(Ordering::Relaxed))?;
     if table.is_turning() {
         bail!("the table is turning, started by another program; use `turntable stop` first");
     }
-    let mut camera = ShotCamera::open(DepthSize::Full, brightness, true, interrupted.clone())?;
+    let mut camera = ShotCamera::open(
+        model,
+        DepthSize::Full,
+        brightness,
+        true,
+        interrupted.clone(),
+    )?;
     let start = Instant::now();
     for stop in 0..stops {
         write(&shot_path(folder, stop), &camera.depth()?.data)?;
@@ -114,8 +125,12 @@ pub fn join(folder: &Path, above: f64) -> Result<()> {
 
 /// The shots and photos of an earlier turn-scan, with their calibration.
 pub fn read_shots(folder: &Path) -> Result<(DepthCalibration, Vec<Stop>)> {
-    let [a, b, c, d] = DepthCalibration::FILES.map(|file| read(&folder.join(file.file_name())));
-    let calibration = DepthCalibration::from_files(&[a?, b?, c?, d?])?;
+    let id = folder.join(MODEL_FILE);
+    let id = id.exists().then(|| fs::read_to_string(&id)).transpose()?;
+    let model =
+        recorded_model(id.as_deref()).context("these shots come from an unknown scanner")?;
+    let files = calibration_folder::read(folder, model, &DepthCalibration::PARTS)?;
+    let calibration = DepthCalibration::new(model, &files)?;
     let stops = (0..)
         .take_while(|&stop| shot_path(folder, stop).exists())
         // A scan that was interrupted can end with a shot without its photo.
@@ -169,10 +184,6 @@ fn read_stop(folder: &Path, stop: u32) -> Result<Stop> {
         shot: frame(&shot_path(folder, stop))?,
         photo: frame(&photo_path(folder, stop))?,
     })
-}
-
-fn read(path: &Path) -> Result<Vec<u8>> {
-    fs::read(path).with_context(|| format!("could not read {}", path.display()))
 }
 
 fn write(path: &Path, data: &[u8]) -> Result<()> {

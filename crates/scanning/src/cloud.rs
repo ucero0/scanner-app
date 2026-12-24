@@ -1,7 +1,7 @@
 //! Joins what single frames show into one cloud.
 
 use calibration::Rectifier;
-use device::RawFrame;
+use device::StereoFrame;
 use fusion::CloudPoint;
 use nalgebra::{Isometry3, Point3, Vector3};
 use recon::ProfileSettings;
@@ -61,11 +61,11 @@ pub struct View {
 
 impl View {
     pub fn new(
-        raw: &RawFrame,
+        frame: &StereoFrame,
         rectifier: &Rectifier,
         settings: &ScanSettings,
     ) -> Result<Self, ScanError> {
-        Ok(Detections::new(raw, &settings.lines.line_settings())?.view(rectifier, settings))
+        Ok(Detections::new(frame, &settings.lines.line_settings())?.view(rectifier, settings))
     }
 }
 

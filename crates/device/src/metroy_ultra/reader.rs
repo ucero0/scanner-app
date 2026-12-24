@@ -3,42 +3,17 @@
 
 use std::time::{Duration, Instant};
 
-use thiserror::Error;
-
-use crate::ReadableFile;
-use crate::protocol::{
+use super::files::ReadableFile;
+use super::protocol::{
     HEADER_SIZE, Kind, READ_FILE, READ_PROPERTY, REPORT_SIZE, Reply, parse_reply,
     parse_temperatures, read_request, temperature_request,
 };
-use crate::temperature::Temperatures;
+use crate::usb::Link;
+use crate::{ReadError, Temperatures};
 
 /// The SDK allows up to 1 MB for calibration files.
 const MAX_FILE_SIZE: usize = 1024 * 1024;
 const MAX_STALE_REPORTS: usize = 256;
-
-#[derive(Debug, Error)]
-pub enum ReadError {
-    #[error("the scanner does not have {0}")]
-    NotFound(&'static str),
-    #[error("the scanner refused to send {name} (status {status})")]
-    Refused { name: &'static str, status: u16 },
-    #[error("the scanner did not answer in time")]
-    NoAnswer,
-    #[error("the scanner stopped sending after {received} of {expected} bytes")]
-    Incomplete { received: usize, expected: usize },
-    #[error("the scanner reported an invalid file size ({0} bytes)")]
-    BadLength(usize),
-    #[error("the scanner sent temperatures that make no sense")]
-    BadTemperatures,
-    #[error("USB communication failed; is the scanner still connected? ({0})")]
-    Usb(String),
-}
-
-pub(crate) trait Link {
-    fn write(&self, data: &[u8]) -> Result<(), ReadError>;
-    /// Returns 0 when nothing arrives before the timeout.
-    fn read(&self, buffer: &mut [u8], timeout: Duration) -> Result<usize, ReadError>;
-}
 
 /// Asks for something and returns its length and the size of the first report.
 fn ask(
@@ -67,7 +42,7 @@ fn ask(
     }
 }
 
-pub(crate) fn read_temperatures(
+pub(super) fn read_temperatures(
     link: &impl Link,
     timeout: Duration,
 ) -> Result<Temperatures, ReadError> {
@@ -88,7 +63,7 @@ pub(crate) fn read_temperatures(
         .ok_or(ReadError::BadTemperatures)
 }
 
-pub(crate) fn read_file(
+pub(super) fn read_file(
     link: &impl Link,
     file: ReadableFile,
     timeout: Duration,
@@ -202,7 +177,7 @@ mod tests {
         let link = temperature_answer(0x13, &values, 4);
         let found = read_temperatures(&link, Duration::from_millis(20)).unwrap();
         assert!((found.processor - 51.875).abs() < 1e-9);
-        // Revo Scan stored 28.946 for this reading.
+        // Revo Scan stores this same average when it calibrates: 28.946 here.
         assert!((found.inside() - 28.946).abs() < 1e-3);
     }
 
