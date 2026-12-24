@@ -27,7 +27,7 @@ enum Following {
     Nothing,
     /// Keeps the growing cloud in view.
     Object,
-    /// Looks from where the scanner is (story U-12).
+    /// Looks from where the scanner is, or from beside it (story U-12).
     Scanner,
 }
 
@@ -47,6 +47,8 @@ pub struct ScanScene {
     following: Following,
     /// The last known place of the scanner in the running scan.
     scanner: Option<Isometry3<f32>>,
+    /// Where the user moved the view, seen from the scanner.
+    beside_scanner: Isometry3<f64>,
 }
 
 impl ScanScene {
@@ -62,6 +64,7 @@ impl ScanScene {
             camera: Camera::around(Point3::origin(), 50.0),
             following: Following::Scanner,
             scanner: None,
+            beside_scanner: Isometry3::identity(),
         }
     }
 
@@ -74,6 +77,7 @@ impl ScanScene {
         self.is_cloud_visible = true;
         self.is_folder_visible = true;
         self.scanner = None;
+        self.beside_scanner = Isometry3::identity();
         if self.following == Following::Nothing {
             self.following = Following::Object;
         }
@@ -84,31 +88,39 @@ impl ScanScene {
         self.following == Following::Scanner
     }
 
-    /// Switched off, the view stays where it is.
+    /// Switched off, the view stays where it is. Switched on, it is exactly the
+    /// scanner's.
     pub fn toggle_scanner_view(&mut self) {
         self.following = if self.follows_scanner() {
+            self.camera.stop_following();
             Following::Nothing
         } else {
+            self.beside_scanner = Isometry3::identity();
             Following::Scanner
         };
     }
 
-    /// The user moved the view. Between scans this leaves the choice to follow the
-    /// scanner for the next one.
-    pub fn let_go(&mut self) {
-        self.follow_instead(Following::Nothing);
-    }
-
-    /// A side was chosen. The growing cloud then stays in view from there.
-    pub fn leave_scanner_view(&mut self) {
-        if self.follows_scanner() {
-            self.follow_instead(Following::Object);
+    /// Call it after the user moved the view. Beside the scanner it goes on
+    /// following from there.
+    pub fn camera_moved(&mut self, before: &Camera) {
+        if self.camera == *before {
+            return;
+        }
+        if !self.follows_scanner() {
+            self.following = Following::Nothing;
+        } else if self.camera.is_following() {
+            self.beside_scanner *= self.camera.moved_since(before);
+        } else {
+            // A side was chosen.
+            self.leave_scanner_view();
         }
     }
 
-    fn follow_instead(&mut self, other: Following) {
-        if !self.follows_scanner() || self.scanner.is_some() {
-            self.following = other;
+    /// A side was chosen. The growing cloud then stays in view from there.
+    /// Between scans, the choice to follow the scanner is for the next one.
+    pub fn leave_scanner_view(&mut self) {
+        if self.follows_scanner() && self.scanner.is_some() {
+            self.following = Following::Object;
         }
     }
 
@@ -221,9 +233,17 @@ impl ScanScene {
         self.visible_clouds().next().is_none() && self.visible_markers().is_empty()
     }
 
-    /// What the user asks for. A growing cloud then stays in view.
+    /// What the user asks for. A growing cloud then stays in view, and a view beside
+    /// the scanner goes back to it.
     pub fn show_all(&mut self) {
-        self.follow_instead(Following::Object);
+        if self.follows_scanner() {
+            self.beside_scanner = Isometry3::identity();
+            if self.scanner.is_some() {
+                return;
+            }
+        } else {
+            self.following = Following::Object;
+        }
         self.fit();
     }
 
@@ -266,12 +286,11 @@ impl ScanScene {
             guides,
             mouse,
         };
-        let mut camera = self.camera;
+        let before = self.camera;
+        let mut camera = before;
         let response = scene.show(ui, area, &mut camera);
-        if self.camera != camera {
-            self.let_go();
-        }
         self.camera = camera;
+        self.camera_moved(&before);
         if wants_everything(&response) {
             self.show_all();
         }
@@ -285,7 +304,8 @@ impl ScanScene {
         let object = extent(self.visible_clouds()).map(|extent| extent.center);
         let seconds = ui.input(|i| i.stable_dt).min(LONGEST_PICTURE);
         let share = 1.0 - (-seconds / GLIDE_SECONDS).exp();
-        if !self.camera.approach(&scanner, object, share) {
+        let place = scanner.cast() * self.beside_scanner;
+        if !self.camera.approach(&place, object, share) {
             ui.ctx().request_repaint();
         }
     }
@@ -326,22 +346,79 @@ fn marker_dot(marker: &MapMarker, is_scanning: bool) -> MarkerDot {
 
 #[cfg(test)]
 mod tests {
+    use nalgebra::{UnitQuaternion, Vector2};
+
     use super::*;
 
+    /// Looks at the origin from this side, 300 mm away.
+    fn scanner_at(side: [f32; 3]) -> Isometry3<f32> {
+        let side = Vector3::from(side).normalize();
+        let turn = UnitQuaternion::face_towards(&-side, &-Vector3::z());
+        Isometry3::from_parts((side * 300.0).into(), turn)
+    }
+
+    fn arrive(scene: &mut ScanScene, scanner: Isometry3<f32>) {
+        scene.scanner = Some(scanner);
+        let place = scanner.cast() * scene.beside_scanner;
+        scene.camera.approach(&place, Some(Point3::origin()), 1.0);
+    }
+
     #[test]
-    fn moving_the_view_ends_following_only_during_a_scan() {
+    fn a_moved_view_goes_on_following_from_beside_the_scanner() {
         let mut scene = ScanScene::new();
-        scene.let_go();
+        arrive(&mut scene, scanner_at([1.0, 0.0, 0.5]));
+        let exact = scene.camera;
+        let before = scene.camera;
+        scene.camera.zoom(100.0);
+        scene.camera.turn(Vector2::new(30.0, 10.0));
+        scene.camera.shift(Vector2::new(20.0, 0.0), 600.0);
+        scene.camera_moved(&before);
+        assert!(scene.follows_scanner());
+        let moved = scene.camera.moved_since(&exact);
+        assert!(moved.translation.vector.norm() > 50.0);
+
+        // It stays there without the mouse, and moves along with the scanner.
+        for side in [[1.0, 0.0, 0.5], [0.3, -1.0, 0.8], [0.0, 1.0, 0.1]] {
+            let scanner = scanner_at(side);
+            arrive(&mut scene, scanner);
+            let mut own = exact;
+            own.approach(&scanner.cast(), Some(Point3::origin()), 1.0);
+            let difference = moved.inverse() * scene.camera.moved_since(&own);
+            assert!(difference.translation.vector.norm() < 0.01);
+            assert!(difference.rotation.angle() < 1e-3);
+        }
+        // Fit goes back to what the scanner itself sees.
+        scene.show_all();
+        assert!(scene.follows_scanner());
+        assert_eq!(scene.beside_scanner, Isometry3::identity());
+    }
+
+    #[test]
+    fn only_the_button_and_a_chosen_side_end_following() {
+        let mut scene = ScanScene::new();
+        let before = scene.camera;
+        scene.camera.zoom(10.0);
+        scene.camera_moved(&before);
         scene.show_all();
         assert!(scene.follows_scanner(), "it is for the next scan");
-        scene.scanner = Some(Isometry3::identity());
-        scene.let_go();
-        assert_eq!(scene.following, Following::Nothing);
-        scene.toggle_scanner_view();
-        assert!(scene.follows_scanner());
-        scene.show_all();
+        assert_eq!(scene.beside_scanner, Isometry3::identity());
+
+        arrive(&mut scene, scanner_at([1.0, 0.0, 0.5]));
+        let before = scene.camera;
+        scene.camera.look_along(Vector3::z());
+        scene.camera_moved(&before);
         assert_eq!(scene.following, Following::Object);
-        scene.let_go();
+        let before = scene.camera;
+        scene.camera.zoom(10.0);
+        scene.camera_moved(&before);
+        assert_eq!(scene.following, Following::Nothing);
+
+        scene.toggle_scanner_view();
+        arrive(&mut scene, scanner_at([1.0, 0.0, 0.5]));
+        let shown = scene.camera;
+        scene.toggle_scanner_view();
+        assert_eq!(scene.following, Following::Nothing);
+        assert_eq!(scene.camera.matrix(1.0), shown.matrix(1.0));
         scene.clear();
         assert_eq!(scene.following, Following::Object, "a new scan is in view");
         scene.toggle_scanner_view();

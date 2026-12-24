@@ -436,8 +436,11 @@ impl Viewer {
                 Phase::HdTurn | Phase::Finishing => {}
             },
             Reaction::Zoom(steps) => {
+                let before = *self.camera();
                 self.camera().zoom_step(steps);
-                self.scan.let_go();
+                if !self.is_part_shown() {
+                    self.scan.camera_moved(&before);
+                }
             }
             Reaction::Brightness(level) => {
                 self.send(ScanCommand::SetBrightness(level));
@@ -1018,8 +1021,8 @@ impl Viewer {
         navigation::show_compass(ui, view, &mut camera);
         *self.camera() = camera;
         let is_scan = !self.is_part_shown();
-        if is_scan && camera != before {
-            self.scan.let_go();
+        if is_scan {
+            self.scan.camera_moved(&before);
         }
         let follows_scanner = is_scan.then(|| self.scan.follows_scanner());
         let command = navigation::show_bar(ui, view, &mut self.tool, follows_scanner);
