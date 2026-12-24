@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Stroke, Ui};
 use engine::library::{self, Entry, Kind};
+use engine::{Desk, NewScan, News, Notice, Task};
 use nalgebra::{Isometry3, Point3, Vector2};
 use part::{Merge, Spacing};
 use rayon::prelude::*;
@@ -19,11 +20,10 @@ use crate::cloud_view::{Place, TooManyPoints, Uploader};
 use crate::commands::BodyId;
 use crate::forms;
 use crate::mouse::Mouse;
-use crate::notice::Notice;
-use crate::part_desk::{Desk, NewScan, News, Task};
 use crate::picking::{PLACES, Picks, Side, on_screen, point_at};
 use crate::preferences::Preferences;
-use crate::scene::{Guides, Scene, Shown, extent, wants_everything};
+use crate::preparing::{Preparing, wake};
+use crate::scene::{Drawing, Guides, Scene, Shown, extent, wants_everything};
 use crate::status_bar::with_spaces;
 use crate::timeline;
 
@@ -75,8 +75,34 @@ struct RolledBack {
     is_merged_visible: bool,
 }
 
+/// News from the desk, ready for the graphics card.
+enum Ready {
+    Scans(Vec<(String, Drawing)>),
+    Merged(Option<Drawing>),
+    ToClick(NewScan, Drawing),
+    Added,
+    Turned,
+}
+
+fn prepare(news: News) -> Ready {
+    match news {
+        News::Scans(scans) => {
+            let drawings = scans.into_par_iter();
+            let drawings = drawings.map(|(name, cloud)| (name, Drawing::new(&cloud, 0.0)));
+            Ready::Scans(drawings.collect())
+        }
+        News::Merged(body) => {
+            Ready::Merged(body.map(|body| Drawing::new(&body.cloud, body.spacing)))
+        }
+        News::ToClick(scan, cloud) => Ready::ToClick(scan, Drawing::new(&cloud, 0.0)),
+        News::Added => Ready::Added,
+        News::Turned => Ready::Turned,
+    }
+}
+
 pub struct PartPanel {
     desk: Desk,
+    preparing: Preparing<News, Ready>,
     new_part: String,
     scans: Vec<(String, Shown)>,
     merged: Option<Shown>,
@@ -104,7 +130,8 @@ pub struct PartPanel {
 impl PartPanel {
     pub fn new(context: egui::Context) -> Self {
         Self {
-            desk: Desk::new(context),
+            desk: Desk::new(wake(&context)),
+            preparing: Preparing::new(context, prepare),
             new_part: String::new(),
             scans: Vec::new(),
             merged: None,
@@ -128,9 +155,14 @@ impl PartPanel {
         self.desk.folder().is_some()
     }
 
+    /// Also until the newest clouds are ready to be shown.
+    fn is_working(&self) -> bool {
+        self.desk.is_working() || self.preparing.is_working()
+    }
+
     /// Whether the part can be changed now.
     pub fn is_free(&self) -> bool {
-        self.is_open() && !self.desk.is_working() && self.clicking.is_none()
+        self.is_open() && !self.is_working() && self.clicking.is_none()
     }
 
     pub fn is_clicking(&self) -> bool {
@@ -221,7 +253,7 @@ impl PartPanel {
 
     /// Once after every try to add a scan: whether it is in the part now.
     pub fn take_added(&mut self) -> Option<bool> {
-        if !self.is_adding || self.desk.is_working() {
+        if !self.is_adding || self.is_working() {
             return None;
         }
         self.is_adding = false;
@@ -326,6 +358,7 @@ impl PartPanel {
     }
 
     fn forget_view(&mut self) {
+        self.preparing.forget();
         self.scans.clear();
         self.merged = None;
         self.looks.clear();
@@ -341,22 +374,29 @@ impl PartPanel {
 
     pub fn receive(&mut self, uploader: &Uploader) {
         while let Some(news) = self.desk.next_news() {
-            if let Err(error) = self.show(news, uploader) {
-                self.desk.warn(error.to_string());
+            self.preparing.add(news);
+        }
+        while let Some(ready) = self.preparing.next() {
+            let problem = match ready {
+                Ok(ready) => self.show(ready, uploader).err().map(|e| e.to_string()),
+                Err(stopped) => Some(stopped.to_string()),
+            };
+            if let Some(problem) = problem {
+                self.desk.warn(problem);
             }
         }
     }
 
-    fn show(&mut self, news: News, uploader: &Uploader) -> Result<(), TooManyPoints> {
-        match news {
-            News::Turned => {
+    fn show(&mut self, ready: Ready, uploader: &Uploader) -> Result<(), TooManyPoints> {
+        match ready {
+            Ready::Turned => {
                 let shown = self.scans.iter_mut().map(|(_, shown)| shown);
                 let shown = shown.chain(&mut self.merged).map(|shown| &mut shown.look);
                 let looks = shown.chain(self.looks.values_mut());
                 looks.for_each(CloudLook::forget_places);
                 self.is_new_view = true;
             }
-            News::Scans(scans) => {
+            Ready::Scans(scans) => {
                 // The old ones are out of date, but not how they look.
                 for (name, shown) in self.scans.drain(..) {
                     self.looks.insert(BodyId::OfPart(name), shown.look);
@@ -372,14 +412,14 @@ impl PartPanel {
                 }
                 self.show_new_view();
             }
-            News::Merged(None) => {
+            Ready::Merged(None) => {
                 self.merged = None;
                 self.is_just_opened = false;
                 if self.is_merged_visible {
                     self.show_scans();
                 }
             }
-            News::Merged(Some(drawing)) => {
+            Ready::Merged(Some(drawing)) => {
                 let look = self.looks.remove(&BodyId::Merged);
                 let height = Coloring::Along(Axis::Z);
                 let look = look.unwrap_or_else(|| CloudLook {
@@ -392,7 +432,7 @@ impl PartPanel {
                 }
                 self.show_new_view();
             }
-            News::ToClick(scan, drawing) => {
+            Ready::ToClick(scan, drawing) => {
                 let extent = drawing.extent;
                 self.show_scans();
                 let look = CloudLook::single(NEW_SCAN_COLOR);
@@ -403,7 +443,7 @@ impl PartPanel {
                     picks: Picks::default(),
                 });
             }
-            News::Added => {
+            Ready::Added => {
                 self.clicking = None;
                 self.chosen = None;
                 self.name.clear();
@@ -545,7 +585,7 @@ impl PartPanel {
     pub fn new_part_rows(&mut self, ui: &mut Ui) -> bool {
         ui_kit::text_row(ui, "Name", &mut self.new_part, "Name of the part");
         let name = self.new_part.trim().to_owned();
-        let create = Button::Enabled(is_file_name(&name) && !self.desk.is_working());
+        let create = Button::Enabled(is_file_name(&name) && !self.is_working());
         let is_clicked = ui_kit::button(ui, "Create", create).clicked();
         forms::note(
             ui,
@@ -677,10 +717,10 @@ impl PartPanel {
     }
 
     fn click_bar(&mut self, ui: &mut Ui) {
+        let is_free = !self.is_working();
         let Some(clicking) = &mut self.clicking else {
             return;
         };
-        let is_free = !self.desk.is_working();
         let (mut is_over, mut matches) = (false, None);
         ui.horizontal_centered(|ui| {
             let button = |ui: &mut Ui, text: &str, is_enabled| {
@@ -755,7 +795,7 @@ impl PartPanel {
             self.show_all();
         }
         if is_empty {
-            let text = if self.desk.is_working() {
+            let text = if self.is_working() {
                 "Loading..."
             } else if self.scans.is_empty() {
                 "Add the first scan with Add Scan above"
@@ -771,11 +811,7 @@ impl PartPanel {
     /// For the status bar.
     pub fn status(&self) -> String {
         let count: usize = self.visible().map(|shown| shown.cloud.len()).sum();
-        let work = if self.desk.is_working() {
-            "Working... "
-        } else {
-            ""
-        };
+        let work = if self.is_working() { "Working... " } else { "" };
         let step = match &self.rolled_back {
             Some(rolled_back) => {
                 let (count, all) = (rolled_back.count, self.steps().len());

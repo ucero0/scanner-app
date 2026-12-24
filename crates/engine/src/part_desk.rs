@@ -1,19 +1,17 @@
 //! Works on a part on another thread, so that the window never freezes
-//! (story A-08). It draws nothing.
+//! (story A-08).
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::thread;
 
-use anyhow::{Context, Result};
-use eframe::egui;
 use fusion::{Cloud, CloudPoint, Extent};
 use nalgebra::Isometry3;
 use part::{Base, Evidence, Match, Merge, OwnAxes, Part, PartError, Placed, Scan};
-use rayon::prelude::*;
 
-use crate::notice::Notice;
-use crate::scene::Drawing;
+use crate::{EngineError, Notice, Wake};
+
+type Result<T> = std::result::Result<T, EngineError>;
 
 /// A scan to add.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,13 +34,20 @@ pub enum Task {
     ResetOrigin,
 }
 
+/// The merged body.
+pub struct Body {
+    pub cloud: Cloud,
+    /// About how far apart the points are, in millimetres.
+    pub spacing: f32,
+}
+
 pub enum News {
     /// Every scan by name, in its place.
-    Scans(Vec<(String, Drawing)>),
+    Scans(Vec<(String, Cloud)>),
     /// `None` when the scans are separate bodies.
-    Merged(Option<Drawing>),
+    Merged(Option<Body>),
     /// A scan that is not in the part yet, to click on.
-    ToClick(NewScan, Drawing),
+    ToClick(NewScan, Cloud),
     /// The scan is in the part now.
     Added,
     /// The part has other axes, so all clouds that follow are in new places.
@@ -56,7 +61,7 @@ enum Message {
 }
 
 pub struct Desk {
-    context: egui::Context,
+    wake: Wake,
     folder: Option<PathBuf>,
     /// Away while a thread works on it.
     part: Option<Part>,
@@ -69,9 +74,9 @@ pub struct Desk {
 }
 
 impl Desk {
-    pub fn new(context: egui::Context) -> Self {
+    pub fn new(wake: Wake) -> Self {
         Self {
-            context,
+            wake,
             folder: None,
             part: None,
             scans: Vec::new(),
@@ -185,12 +190,16 @@ impl Desk {
         }
         let part = self.part.take();
         self.run(move |report| {
-            let cloud = fusion::read_ply(&scan.file)
-                .with_context(|| format!("could not open {}", scan.file.display()));
-            let result = cloud.map(|cloud| {
-                report(News::ToClick(scan, Drawing::new(&cloud, 0.0)));
-                String::new()
-            });
+            let result = match fusion::read_ply(&scan.file) {
+                Ok(cloud) => {
+                    report(News::ToClick(scan, cloud));
+                    Ok(String::new())
+                }
+                Err(source) => Err(EngineError::Cloud {
+                    path: scan.file,
+                    source,
+                }),
+            };
             (part, result)
         });
     }
@@ -231,19 +240,19 @@ impl Desk {
         work: impl FnOnce(Report) -> (Option<Part>, Result<String>) + Send + 'static,
     ) {
         let (sender, messages): (Sender<Message>, _) = channel();
-        let context = self.context.clone();
+        let wake = self.wake.clone();
         thread::spawn(move || {
             // Nobody listens any more when the window has closed.
             let (part, result) = work(&|news| {
                 _ = sender.send(Message::News(news));
-                context.request_repaint();
+                wake();
             });
             if let Err(error) = &result {
-                tracing::warn!("part: {error:#}");
+                tracing::warn!("part: {}", error.whole_text());
             }
             _ = sender.send(Message::Done(part, result));
             drop(sender);
-            context.request_repaint();
+            wake();
         });
         self.work = Some(messages);
         self.notice = None;
@@ -295,7 +304,10 @@ fn perform(part: &mut Part, task: Task, report: Report) -> Result<String> {
     // The change is saved, so its text must not get lost with an error.
     show_scans(part, report)
         .and_then(|()| rebuild(part, report))
-        .with_context(|| format!("{done} But the view is not up to date"))?;
+        .map_err(|error| EngineError::NotShown {
+            done: done.clone(),
+            source: Box::new(error),
+        })?;
     Ok(done)
 }
 
@@ -349,7 +361,7 @@ fn show(part: &Part, report: Report) -> Result<()> {
     match part.merged_body() {
         Ok(Some(cloud)) => {
             let spacing = spacing_of(&cloud);
-            report(News::Merged(Some(Drawing::new(&cloud, spacing))));
+            report(News::Merged(Some(Body { cloud, spacing })));
         }
         // It can be made again at any time.
         Ok(None) | Err(_) => rebuild(part, report)?,
@@ -359,9 +371,8 @@ fn show(part: &Part, report: Report) -> Result<()> {
 
 fn show_scans(part: &Part, report: Report) -> Result<()> {
     let scans = part.placed_scans()?;
-    let drawings = scans.into_par_iter();
-    let drawings = drawings.map(|scan| (scan.name, Drawing::new(&scan.cloud, 0.0)));
-    report(News::Scans(drawings.collect()));
+    let scans = scans.into_iter().map(|scan| (scan.name, scan.cloud));
+    report(News::Scans(scans.collect()));
     Ok(())
 }
 
@@ -388,7 +399,7 @@ fn rebuild(part: &Part, report: Report) -> Result<()> {
         markers: Vec::new(),
     };
     let spacing = feature.spacing.millimetres();
-    report(News::Merged(Some(Drawing::new(&cloud, spacing))));
+    report(News::Merged(Some(Body { cloud, spacing })));
     Ok(())
 }
 
@@ -401,8 +412,8 @@ fn spacing_of(cloud: &Cloud) -> f32 {
 }
 
 /// An error with its causes, to be read by the user.
-fn sentence(error: &anyhow::Error) -> String {
-    let text = format!("{error:#}.");
+fn sentence(error: &EngineError) -> String {
+    let text = error.whole_text() + ".";
     let mut letters = text.chars();
     let first = letters.next().map(|l| l.to_uppercase().to_string());
     first.unwrap_or_default() + letters.as_str()
@@ -410,6 +421,7 @@ fn sentence(error: &anyhow::Error) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     use nalgebra::{Point3, Vector3};
@@ -504,7 +516,7 @@ mod tests {
             file: file(&format!("{name}.ply")),
             name: name.to_owned(),
         };
-        let mut desk = Desk::new(egui::Context::default());
+        let mut desk = Desk::new(Arc::new(|| {}));
         assert!(desk.open(file("part")));
         assert!(scan_names(&finish(&mut desk)).is_empty());
         assert!(!file("part").join("project.toml").exists());
@@ -533,7 +545,7 @@ mod tests {
         };
         desk.start(Task::Merge(merge));
         let news = finish(&mut desk);
-        assert!(matches!(&news[..], [News::Merged(Some(d))] if d.dots.len() > 1000));
+        assert!(matches!(&news[..], [News::Merged(Some(d))] if d.cloud.points.len() > 1000));
         assert_eq!(desk.merge(), Some(merge));
         let done = Notice::Done("Merged 2 scans into one body.".to_owned());
         assert_eq!(desk.notice(), Some(&done));

@@ -37,7 +37,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
         ],
     ),
     // Use cases
-    ("engine", &["device-api", "part"]),
+    ("engine", &["device-api", "fusion", "part"]),
     // Programs
     (
         "app",

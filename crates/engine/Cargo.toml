@@ -10,7 +10,11 @@ workspace = true
 
 [dependencies]
 device-api.workspace = true
+fusion.workspace = true
+nalgebra.workspace = true
 part.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 device-api = { workspace = true, features = ["other-scanner"] }

@@ -9,6 +9,7 @@ use anyhow::{Context, Result};
 use device::default_model;
 use device_api::{Button, LaserPattern, LaserSetup, Model, Scanners, Surface};
 use eframe::egui;
+use engine::Notice;
 use engine::library::free_name;
 use fusion::CloudPoint;
 use nalgebra::Point3;
@@ -16,7 +17,6 @@ use scanning::{CameraImages, DistanceRange, Light, Standby};
 
 use crate::buttons::{Dial, Remote};
 use crate::loading::{Job, Message, Source};
-use crate::notice::Notice;
 
 /// How much one press of + or - changes it.
 const BRIGHTNESS_STEP: i32 = 15;

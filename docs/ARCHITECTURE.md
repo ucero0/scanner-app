@@ -149,8 +149,8 @@ Checked in the code on 2026-12-24. This list may only get shorter: remove a line
 
 | Gap | Where |
 |---|---|
-| The engine has only the library. The other use cases are in the window's crate | `controller.rs`, `loading.rs`, `part_desk.rs`, `table_scan.rs` in `crates/app/src/` |
-| Three of them hold an `egui::Context` to wake the window | `controller.rs`, `loading.rs`, `part_desk.rs` |
+| The engine has only the library and the part. The scan and the turntable are in the window's crate | `controller.rs`, `loading.rs`, `table_scan.rs` in `crates/app/src/` |
+| Two of them hold an `egui::Context` to wake the window | `controller.rs`, `loading.rs` |
 | Following the turntable during a scan is part of a panel | `follow_scan` in `turntable_panel.rs` |
 | `Command` covers the ribbon only. Cards and panels call the controller, desk or turntable directly | `scan_card.rs`, `part_panel.rs`, `turntable_panel.rs`, `react_to_browser` in `viewer.rs` |
 | `cli` reads and writes the turn-scan folders itself | `turn_scan.rs`, `full_field.rs` in `crates/cli/src/` |

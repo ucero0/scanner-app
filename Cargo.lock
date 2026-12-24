@@ -1145,8 +1145,12 @@ name = "engine"
 version = "0.1.0"
 dependencies = [
  "device-api",
+ "fusion",
+ "nalgebra",
  "part",
  "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]

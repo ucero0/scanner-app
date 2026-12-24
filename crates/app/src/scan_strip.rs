@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use eframe::egui::{self, Align2, Id, Margin, Order, Rect, RichText, vec2};
+use engine::Notice;
 use scanning::Light;
 use solidcraft_theme::Tokens;
 use solidcraft_ui_kit::frame::Side;
@@ -11,7 +12,6 @@ use solidcraft_ui_kit::{self as ui_kit, Button, Container, SHELL_GAP, Surface, t
 
 use crate::commands::Command;
 use crate::controller::Phase;
-use crate::notice::Notice;
 
 /// The room that it takes from the top with one line.
 pub const ROOM: f32 = 52.0;
