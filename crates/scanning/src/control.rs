@@ -1,8 +1,9 @@
 //! Pauses and stops a running scan from another thread.
 
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+
+use device_api::LaserSetup;
 
 use crate::DistanceRange;
 
@@ -29,18 +30,18 @@ pub enum Light {
 pub struct Control {
     state: Mutex<State>,
     changed: Condvar,
-    brightness: AtomicU32,
+    laser: Mutex<LaserSetup>,
     range: Mutex<DistanceRange>,
     light: Mutex<Light>,
 }
 
 impl Control {
-    /// `brightness` is the laser's, from 1 to the model's brightest.
-    pub fn new(brightness: u32, range: DistanceRange) -> Self {
+    /// The source must start with this laser.
+    pub fn new(laser: LaserSetup, range: DistanceRange) -> Self {
         Self {
             state: Mutex::new(State::Running),
             changed: Condvar::new(),
-            brightness: AtomicU32::new(brightness),
+            laser: Mutex::new(laser),
             range: Mutex::new(range),
             light: Mutex::new(Light::On),
         }
@@ -66,8 +67,10 @@ impl Control {
         self.change(|_| Some(State::Cancelled));
     }
 
-    pub fn set_brightness(&self, level: u32) {
-        self.brightness.store(level, Ordering::Relaxed);
+    /// Also counts for the end of a pause. Changing more than the brightness
+    /// interrupts the frames for some seconds.
+    pub fn set_laser(&self, laser: LaserSetup) {
+        *self.laser.lock().unwrap_or_else(PoisonError::into_inner) = laser;
     }
 
     /// Counts for new frames only.
@@ -89,8 +92,8 @@ impl Control {
         *self.light.lock().unwrap_or_else(PoisonError::into_inner) = light;
     }
 
-    pub(crate) fn brightness(&self) -> u32 {
-        self.brightness.load(Ordering::Relaxed)
+    pub(crate) fn laser(&self) -> LaserSetup {
+        *self.laser.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn state(&self) -> State {

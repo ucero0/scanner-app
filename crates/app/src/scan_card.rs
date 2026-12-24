@@ -19,7 +19,7 @@ pub fn rows(ui: &mut Ui, controller: &Controller, commands: &mut Vec<Command>) {
 }
 
 fn laser(ui: &mut Ui, controller: &Controller, commands: &mut Vec<Command>) {
-    ui.add_enabled_ui(controller.phase() == Phase::Ready, |ui| {
+    ui.add_enabled_ui(controller.phase() != Phase::Finishing, |ui| {
         let current = controller.surface();
         let surface = forms::choice(ui, "Object", current, &Surface::ALL, surface_name);
         if let Some(surface) = surface {
@@ -31,6 +31,12 @@ fn laser(ui: &mut Ui, controller: &Controller, commands: &mut Vec<Command>) {
             commands.push(ScanCommand::SetPattern(pattern).into());
         }
     });
+    if matches!(controller.phase(), Phase::Scanning | Phase::Paused) {
+        forms::note(
+            ui,
+            "Another object or laser interrupts the scan for about 3 seconds. The scan stays one.",
+        );
+    }
     let mut brightness = controller.brightness();
     let whole = Slider {
         integer: true,

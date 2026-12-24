@@ -112,7 +112,7 @@ pub(crate) fn place_shots(
     let look = |stop: &Stop| {
         Ok(View {
             markers: calibration.markers(&stop.shot, markers)?,
-            laser: Vec::new(),
+            ..View::default()
         })
     };
     let views = stops.par_iter().map(look);

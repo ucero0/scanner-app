@@ -226,6 +226,7 @@ Other controls in its laser window:
 | Pause | `0xb04 0`. The app checks in the pictures that the laser is off, then sends `0xb01 0`. If it can't tell, it closes the camera |
 | Continue | `0xb01 1` → `0xb04 1` |
 | After a lost connection | Open the camera and send the whole start sequence again |
+| Change the pattern or object | Stop sequence, then the whole start sequence, with the camera open. Takes about 2.7 seconds. The same commands run between two scans ✅, but not yet tried in the middle of one ❓ |
 
 ### Stop sequence ✅
 
@@ -433,7 +434,7 @@ The turntable is a separate device: neither knows about the other, and our app c
 4. On a pause, stop the table. On Continue, do the rest of the turn.
 5. After the full turn, stop the scan.
 
-Scans of a turning table work ✅. The automatic workflow above is built and tested offline, but not yet tried with the real scanner and table together. The position comes from the **markers on the plate**, not from the table's angle.
+Scans of a turning table work ✅. The user tried the automatic workflow above in the window with the real scanner and table (2026-12-24). The position comes from the **markers on the plate**, not from the table's angle.
 
 ### Workflow with HD and colour
 

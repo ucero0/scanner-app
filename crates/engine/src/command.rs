@@ -46,8 +46,9 @@ pub enum ScanCommand {
         path: PathBuf,
         discards: bool,
     },
+    /// During a scan with the scanner, this interrupts it for some seconds.
     SetPattern(LaserPattern),
-    /// Also sets the brightness that suits it.
+    /// As [`Self::SetPattern`]. Also sets the brightness that suits it.
     SetSurface(Surface),
     /// Too much or too little becomes what the scanner can do.
     SetBrightness(u32),
@@ -180,6 +181,8 @@ pub enum Refusal {
     UnsavedScan,
     #[error("a scan is running; stop it first")]
     ScanRunning,
+    #[error("the laser of a recording can't be changed any more")]
+    Recorded,
     #[error("press New Scan or choose a recording first")]
     NothingChosen,
     #[error("no scan is running")]

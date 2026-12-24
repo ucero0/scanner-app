@@ -41,11 +41,6 @@ impl Default for ScanSettings {
 }
 
 impl ScanSettings {
-    /// Whether points that are very close together are removed.
-    pub(crate) fn thins(&self) -> bool {
-        self.lines != Lines::Single
-    }
-
     /// Whether to keep a point that was already moved to the plate.
     pub(crate) fn keeps(&self, plate: &Plate, point: &Point3<f64>) -> bool {
         self.keep_all || (plate.covers(point) && point.z >= self.above)
@@ -57,6 +52,9 @@ impl ScanSettings {
 pub struct View {
     pub markers: Vec<Point3<f64>>,
     pub laser: Vec<Point3<f64>>,
+    /// Then the next frames show the same places again, so points that are very
+    /// close together are removed.
+    pub has_many_lines: bool,
 }
 
 impl View {
@@ -65,7 +63,8 @@ impl View {
         rectifier: &Rectifier,
         settings: &ScanSettings,
     ) -> Result<Self, ScanError> {
-        Ok(Detections::new(frame, &settings.lines.line_settings())?.view(rectifier, settings))
+        let found = Detections::new(frame, &settings.lines.line_settings())?;
+        Ok(found.view(rectifier, settings, &settings.lines))
     }
 }
 
@@ -116,6 +115,7 @@ impl Scan {
             markers: self.markers().iter().map(|m| plate.from_map * m).collect(),
             tracked: placement.tracked(),
             plate: placement.plate,
+            has_many_lines: self.views.iter().any(|view| view.has_many_lines),
         })
     }
 
@@ -180,6 +180,8 @@ pub struct Finished {
     pub plate: Plate,
     /// How many frames have a known position.
     pub tracked: usize,
+    /// Whether any frame has.
+    has_many_lines: bool,
 }
 
 impl Finished {
@@ -189,7 +191,7 @@ impl Finished {
         let points = self.points.iter().map(|p| (p, &p.position));
         points
             .filter(|(_, p)| settings.keeps(&self.plate, p))
-            .filter(|(_, p)| !settings.thins() || thinner.is_new(p))
+            .filter(|(_, p)| !self.has_many_lines || thinner.is_new(p))
             .map(|(p, position)| CloudPoint {
                 position: position.cast(),
                 frame: p.frame,

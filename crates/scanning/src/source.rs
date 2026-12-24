@@ -62,9 +62,16 @@ pub trait LiveSource: FrameSource + Send {
     /// Called again and again during a pause. Returns `false` when the laser
     /// may be on, and then the source must be closed.
     fn is_still_off(&mut self) -> Result<bool, ScanError>;
-    /// **Turns the laser on.** After a close it starts everything again.
-    fn resume(&mut self) -> Result<(), ScanError>;
-    fn set_brightness(&mut self, level: u32) -> Result<(), ScanError>;
+    /// **Turns the laser on**, set up like this. After a close it starts
+    /// everything again.
+    fn resume(&mut self, laser: LaserSetup) -> Result<(), ScanError>;
+    /// Changes the laser while it is on. Returns whether that interrupted the
+    /// frames, which another pattern or surface does.
+    fn set_laser(&mut self, laser: LaserSetup) -> Result<bool, ScanError>;
+    /// The laser lines in the next frame. `None` when they never change.
+    fn current_lines(&self) -> Option<Lines> {
+        None
+    }
     /// Turns the laser off after the user ended the scan. The source may stay
     /// open for the next one.
     fn finish(&mut self) -> Result<Light, ScanError> {
@@ -89,13 +96,13 @@ impl LiveSource for SessionReader {
         Ok(true)
     }
 
-    fn resume(&mut self) -> Result<(), ScanError> {
+    fn resume(&mut self, _: LaserSetup) -> Result<(), ScanError> {
         Ok(())
     }
 
     /// The laser in a recording can't change any more.
-    fn set_brightness(&mut self, _: u32) -> Result<(), ScanError> {
-        Ok(())
+    fn set_laser(&mut self, _: LaserSetup) -> Result<bool, ScanError> {
+        Ok(false)
     }
 
     fn close(&mut self) {}
@@ -278,6 +285,8 @@ pub struct LiveScanner {
     camera: Option<ButtonCamera>,
     light: Light,
     setup: LaserSetup,
+    /// What the pattern of `setup` shows.
+    lines: Lines,
     on_press: OnPress,
     calibration: CalibrationFiles,
 }
@@ -299,6 +308,7 @@ impl LiveScanner {
             camera: None,
             light: Light::Off,
             setup: LaserSetup::new(model, LaserPattern::Single, Surface::Normal),
+            lines: Lines::Single,
             on_press,
             calibration,
         })
@@ -316,14 +326,19 @@ impl LiveScanner {
         self.camera.is_some()
     }
 
-    /// **Turns the laser on** for a new scan, and opens the camera if it is
-    /// closed.
+    /// **Turns the laser on** with this setup, and opens the camera if it is
+    /// closed. An open camera stays open, also in the middle of a scan.
     pub fn start(&mut self, setup: LaserSetup) -> Result<(), ScanError> {
+        // Before any change, because the calibration can be unusable.
+        self.lines = self.lines(setup.pattern)?;
         self.setup = setup;
-        let Some(camera) = &mut self.camera else {
-            return self.resume();
-        };
         self.light = Light::On;
+        let Some(camera) = &mut self.camera else {
+            let camera = LaserCamera::start(self.scanners.clone(), self.model, Some(setup))
+                .inspect_err(|_| self.light = Light::Off)?;
+            self.camera = Some(ButtonCamera::new(camera, self.on_press.clone()));
+            return Ok(());
+        };
         // The connection from before must close first. This also switches off.
         camera.camera.light = None;
         let scanner = self
@@ -355,6 +370,11 @@ impl LiveScanner {
             self.light = Light::On;
         }
         self.switch_off()
+    }
+
+    /// Whether only the brightness differs, which needs no new start.
+    fn is_same_mode(&self, laser: LaserSetup) -> bool {
+        (self.setup.pattern, self.setup.surface) == (laser.pattern, laser.surface)
     }
 
     /// Leaves the camera open, whatever the pictures show.
@@ -410,19 +430,20 @@ impl LiveSource for LiveScanner {
         camera.map_or(Ok(true), laser_check::is_still_off)
     }
 
-    fn resume(&mut self) -> Result<(), ScanError> {
-        if let Some(camera) = &mut self.camera {
-            camera.camera.set_lamp(true)?;
-            camera.switch(true)?;
-            // Frames that arrived until now can be dark.
-            skip_waiting(camera);
-            tracing::info!("the laser is on again");
-        } else {
-            let camera = LaserCamera::start(self.scanners.clone(), self.model, Some(self.setup))?;
-            self.camera = Some(ButtonCamera::new(camera, self.on_press.clone()));
+    fn resume(&mut self, laser: LaserSetup) -> Result<(), ScanError> {
+        let is_same_mode = self.is_same_mode(laser);
+        match &mut self.camera {
+            Some(camera) if is_same_mode => {
+                camera.camera.set_lamp(true)?;
+                camera.switch(true)?;
+                // Frames that arrived until now can be dark.
+                skip_waiting(camera);
+                tracing::info!("the laser is on again");
+                self.light = Light::On;
+                Ok(())
+            }
+            _ => self.start(laser),
         }
-        self.light = Light::On;
-        Ok(())
     }
 
     fn close(&mut self) {
@@ -430,16 +451,25 @@ impl LiveSource for LiveScanner {
         self.light = Light::Off;
     }
 
-    fn set_brightness(&mut self, level: u32) -> Result<(), ScanError> {
+    fn current_lines(&self) -> Option<Lines> {
+        Some(self.lines.clone())
+    }
+
+    fn set_laser(&mut self, laser: LaserSetup) -> Result<bool, ScanError> {
+        if !self.is_same_mode(laser) {
+            tracing::info!(?laser, "another laser mode during the scan");
+            return self.start(laser).map(|()| true);
+        }
+        let level = laser.brightness;
         if level == self.setup.brightness {
-            return Ok(());
+            return Ok(false);
         }
         if let Some(camera) = &mut self.camera {
             let change = |light: &mut (dyn ScannerLight + 'static)| light.set_brightness(level);
             camera.camera.change_light(change)?;
         }
         self.setup.brightness = level;
-        Ok(())
+        Ok(false)
     }
 }
 
@@ -493,11 +523,59 @@ mod tests {
         assert_eq!(scanner.pause().unwrap(), Light::Off);
         assert_eq!(fake.take_steps(), ["laser off", "lamp off"]);
         assert!(scanner.is_still_off().unwrap());
-        scanner.resume().unwrap();
+        scanner.resume(setup()).unwrap();
         assert_eq!(fake.take_steps(), ["lamp on", "laser on"]);
         assert!(!scanner.is_still_off().unwrap());
         assert_eq!(scanner.finish().unwrap(), Light::Off);
         assert!(scanner.is_open() && !fake.is_lit());
+    }
+
+    #[test]
+    fn another_laser_mode_keeps_the_camera_open() {
+        let fake = FakeScanners::default();
+        let mut scanner = connect(&fake);
+        scanner.start(setup()).unwrap();
+        fake.take_steps();
+        let restart = ["end light", "disconnect", "connect", "set up laser"];
+        let mut laser = LaserSetup::new(&OtherScanner, LaserPattern::Single, Surface::Dark);
+        assert!(scanner.set_laser(laser).unwrap());
+        assert_eq!(fake.take_steps(), restart);
+        assert!(fake.is_lit());
+        assert!(!scanner.set_laser(laser).unwrap());
+        assert!(fake.take_steps().is_empty(), "nothing changed");
+        laser.brightness = 7;
+        assert!(!scanner.set_laser(laser).unwrap());
+        assert_eq!(fake.take_steps(), ["brightness"]);
+
+        // Chosen during a pause, so the laser only comes on at its end.
+        scanner.pause().unwrap();
+        fake.take_steps();
+        scanner.resume(setup()).unwrap();
+        assert_eq!(fake.take_steps(), restart);
+        assert!(fake.is_lit());
+    }
+
+    #[test]
+    fn a_pattern_without_calibration_changes_nothing() {
+        let fake = FakeScanners::default();
+        let mut scanner = connect(&fake);
+        scanner.start(setup()).unwrap();
+        fake.take_steps();
+        let cross = LaserSetup::new(&OtherScanner, LaserPattern::Cross, Surface::Normal);
+        let result = scanner.set_laser(cross);
+        assert!(matches!(result, Err(ScanError::Calibration(_))));
+        assert!(fake.take_steps().is_empty());
+    }
+
+    #[test]
+    fn another_laser_mode_that_fails_closes_the_camera() {
+        let fake = FakeScanners::default();
+        let mut scanner = connect(&fake);
+        scanner.start(setup()).unwrap();
+        fake.refuse_start();
+        let dark = LaserSetup::new(&OtherScanner, LaserPattern::Single, Surface::Dark);
+        assert!(scanner.set_laser(dark).unwrap_err().is_scanner_loss());
+        assert!(!scanner.is_open() && !fake.is_lit());
     }
 
     #[test]
@@ -545,7 +623,7 @@ mod tests {
 
         // Going on opens it again, but not before the scanner had its rest.
         let closed = Instant::now();
-        scanner.resume().unwrap();
+        scanner.resume(setup()).unwrap();
         assert!(closed.elapsed() > REST - Duration::from_millis(500));
         assert_eq!(fake.take_steps(), ["camera on", "connect", "set up laser"]);
     }

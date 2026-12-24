@@ -124,6 +124,14 @@ impl Session {
                 lights_laser: is_scanner,
                 moves_table: self.table.is_scanning(),
             },
+            Command::Scan(ScanCommand::SetPattern(_) | ScanCommand::SetSurface(_))
+                if self.scan.phase() == Phase::Scanning =>
+            {
+                Effect {
+                    lights_laser: is_scanner,
+                    moves_table: self.table.is_scanning(),
+                }
+            }
             Command::Turntable(
                 TurntableCommand::Turn(_)
                 | TurntableCommand::TurnBack
@@ -158,7 +166,8 @@ impl Session {
             }
             Command::Scan(command) => {
                 let is_start = matches!(command, ScanCommand::Start { .. });
-                self.scan.execute(command);
+                self.table
+                    .execute_for_scan(&mut self.scan, command, self.tracked);
                 if is_start {
                     self.tracked = 0;
                     self.table.scan_started(self.scan.source());

@@ -18,7 +18,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 |---|---|---|
 | [0. Research](#epic-0-research) | R-01 to R-12 | ✅ Done |
 | [1. Project setup](#epic-1-project-setup) | S-01 to S-05 | S-01 to S-03 done |
-| [2. Scanner connection](#epic-2-scanner-connection-and-commands) | D-01 to D-08 | D-02 to D-04 done; D-01, D-05 to D-08 in progress |
+| [2. Scanner connection](#epic-2-scanner-connection-and-commands) | D-01 to D-10 | D-02 to D-04 done; D-01, D-05 to D-10 in progress |
 | [3. Video capture](#epic-3-video-capture) | V-01 to V-05 | V-01 done; V-02 to V-04 in progress |
 | [4. Recording and replay](#epic-4-recording-and-replay) | P-01 to P-03 | P-01, P-02 done |
 | [5. Calibration](#epic-5-calibration) | C-01 to C-04 | C-01 to C-03 done |
@@ -101,10 +101,10 @@ Each step is a change of its own. The app behaves the same after it, `check.ps1`
 - [x] 3. **Scanner passed in:** `scanning` gets the scanner and its video through the port `Scanners`, and no longer uses `device`. *Tests with a made-up scanner check the order of laser and camera at start, pause, standby, failure and end (2026-12-24). On the real scanner, 5 seconds with a single line sent the same commands as before and gave 88.6 frames per second with none lost. Pause, standby and the buttons work in the window, tried by the user.*
 - [x] 4. **Turntable port:** the Bluetooth part is in `turntable-bluetooth`, and `Remote` gets its `Link` passed in. *The simulated turntable passes all its tests (2026-12-24). The real one also turned 10 degrees and back, and ended 0.04 degrees from where it began by its own reading.*
 - [x] 5. **Engine:** the scan, the part, the library and the scan with the turntable are in `engine`, with their tests, typed errors and no `egui`. Clouds are still prepared for the graphics card on another thread, so the window doesn't freeze. *Tests run whole scans with a made-up scanner, one of them with the simulated turntable and a pause (2026-12-24). The scan code from before and after gave identical files for a single, a cross and a 3,935-frame bust recording.*
-- [x] 6. **Commands in the window:** ribbon, cards and Browser only send commands and read the session. Presses of the scanner's buttons arrive as events. The window asks the questions, such as the one about an unsaved scan. *The window can't do it any other way: everything that changes the scan, the part or the table is private to `engine` (2026-12-24). Three recordings gave the same files as before step 5. A recording and a part were opened in the real window; the scanner, its buttons and the turntable are still to be tried.*
+- [x] 6. **Commands in the window:** ribbon, cards and Browser only send commands and read the session. Presses of the scanner's buttons arrive as events. The window asks the questions, such as the one about an unsaved scan. *The window can't do it any other way: everything that changes the scan, the part or the table is private to `engine` (2026-12-24). Three recordings gave the same files as before step 5. A recording and a part were opened in the real window; the user tried it with the real scanner, its buttons and the turntable, and everything worked (2026-12-24).*
 - [ ] 7. **Commands in `cli`:** `part`, `turn-scan` and laser scans run through `engine`, and `recording` owns the turn-scan folders. `--allow-laser` follows from the command's effect.
 - [ ] Results are unchanged: files made before and after from the same recordings are identical.
-- [ ] Connecting, laser scan, pause, all four buttons, the turntable, HD and closing during a scan still work with the real devices.
+- [ ] Connecting, laser scan, pause, all four buttons, the turntable, HD and closing during a scan still work with the real devices. *After step 6 the user tried all of it in the window except HD, and it works (2026-12-24).*
 
 ## Epic 2: Scanner connection and commands
 
@@ -198,6 +198,15 @@ As a developer, I want to add a scanner without touching the rest of the app, so
 - [x] Results are unchanged. *On 2026-12-24 the program from before and after gave identical files for two full laser turns, one of them with photos, a turn-scan of 24 stops, tracking, markers and board images.*
 - [ ] The MetroY Ultra still works with it: connecting, laser scan, pause, buttons, HD and colour. *Tried on 2026-12-24: connecting, four single-line scans, pauses and all four buttons work. Not tried yet: cross and parallel lines, HD, colour and recording.*
 - [ ] A second real scanner is supported.
+
+### D-10 🔨 P1: Change the laser mode during a scan
+As a user, I want to change the object type and the laser lines in the middle of a scan, because one object can have different materials.
+- [x] "Object" and "Laser" can be changed while scanning and during a pause. Everything stays one scan. *Tested with made-up scanners (2026-12-24).*
+- [x] Every frame is calculated with the lines that were on when it was taken. Once a frame with many lines is in the scan, close points are thinned out in the whole scan.
+- [x] The camera stays open and nothing new is sent: it is the start sequence again, as for a new scan after another. The laser is off for a moment meanwhile, about 3 seconds in all.
+- [x] If the turntable is turning for the scan, it stops, goes back a little and then finishes the turn. *Tested with the simulated turntable (2026-12-24).*
+- [ ] It works with the real scanner, by hand and on the turntable, with all patterns and object types.
+- [ ] The frames right after a change already show the new pattern.
 
 ## Epic 3: Video capture
 

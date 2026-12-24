@@ -3,7 +3,7 @@
 use turntable::{Connect, Remote, State, Status, TurnAngle, TurnSpeed};
 
 use crate::table_scan::{Step, TableScan};
-use crate::{Controller, Phase, Refusal, Source, TurntableCommand, Wake};
+use crate::{Controller, Phase, Refusal, ScanCommand, Source, TurntableCommand, Wake};
 
 /// Dropping it stops every movement it started.
 pub struct Table {
@@ -128,6 +128,29 @@ impl Table {
         if is_wanted {
             self.connect_if_needed();
         }
+    }
+
+    /// Runs a command of the scan. Another laser mode turns the laser off for
+    /// some seconds. As after any pause, the table then goes back over what it
+    /// turned meanwhile.
+    pub(crate) fn execute_for_scan(
+        &mut self,
+        controller: &mut Controller,
+        command: ScanCommand,
+        tracked: usize,
+    ) {
+        let is_other_mode = matches!(
+            command,
+            ScanCommand::SetPattern(_) | ScanCommand::SetSurface(_)
+        );
+        if !is_other_mode || self.scan.is_none() || controller.phase() != Phase::Scanning {
+            controller.execute(command);
+            return;
+        }
+        controller.pause();
+        self.follow_scan(controller, tracked);
+        controller.execute(command);
+        controller.resume();
     }
 
     /// Keeps the table and the scan together. `tracked` counts the frames of

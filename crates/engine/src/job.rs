@@ -94,7 +94,7 @@ impl Job {
         standby: Arc<Standby>,
         wake: Wake,
     ) -> Self {
-        let control = Control::new(laser.brightness, range);
+        let control = Control::new(laser, range);
         Self::run_scan(control, wake, move |control, report| {
             tracing::info!(?source, ?laser, ?range, "scan started");
             scan(&source, model, laser, &*scanners, &standby, control, report)
@@ -106,10 +106,11 @@ impl Job {
     pub fn scan_with(
         mut source: impl LiveSource + 'static,
         rectifier: Rectifier,
+        laser: LaserSetup,
         range: DistanceRange,
         wake: Wake,
     ) -> Self {
-        Self::run_scan(Control::new(255, range), wake, move |control, report| {
+        Self::run_scan(Control::new(laser, range), wake, move |control, report| {
             let settings = ScanSettings::default();
             let start = |_: &mut _| Ok(());
             calculate(

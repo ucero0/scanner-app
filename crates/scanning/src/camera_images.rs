@@ -7,7 +7,7 @@ use tracking::locate_markers;
 
 use crate::cloud::{ScanSettings, View};
 use crate::images::{dots, laser_strokes, match_strokes};
-use crate::{Rectifier, ScanError};
+use crate::{Lines, Rectifier, ScanError};
 
 /// Shown images have half the width and height, which is enough for a window.
 const SHRINK: usize = 2;
@@ -52,10 +52,10 @@ impl Detections {
     }
 
     /// Matches both images to get places in 3D.
-    pub fn view(&self, rectifier: &Rectifier, settings: &ScanSettings) -> View {
+    pub fn view(&self, rectifier: &Rectifier, settings: &ScanSettings, lines: &Lines) -> View {
         let [left, right] = &self.dots;
         let markers = locate_markers(left, right, rectifier, &settings.markers);
-        let lines = settings.lines.in_frame(self.direction);
+        let lines = lines.in_frame(self.direction);
         let mut laser = match_strokes(&self.strokes, rectifier, lines, &settings.laser).points;
         if lines.is_some() {
             let step = laser.len().div_ceil(MOST_POINTS).max(1);
@@ -64,6 +64,7 @@ impl Detections {
         View {
             markers: markers.iter().map(|m| m.position).collect(),
             laser,
+            has_many_lines: lines.is_some(),
         }
     }
 }

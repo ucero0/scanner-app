@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use device_api::{Button, Model, Scanners};
+use device_api::{Button, LaserPattern, LaserSetup, Model, Scanners, Surface};
 
 use crate::ScanError;
 use crate::control::{Control, Light, State};
@@ -123,8 +123,13 @@ struct Waiting<S> {
 
 impl<S: LiveSource + 'static> Waiting<S> {
     fn start(open: impl FnOnce() -> Result<(S, Light), ScanError> + Send + 'static) -> Self {
-        // Nothing is scanned, so brightness and range don't matter.
-        let control = Arc::new(Control::new(1, DistanceRange::new(0.0, f64::MAX)));
+        // Nothing is scanned, so the laser and the range don't matter.
+        let laser = LaserSetup {
+            pattern: LaserPattern::Single,
+            surface: Surface::Normal,
+            brightness: 1,
+        };
+        let control = Arc::new(Control::new(laser, DistanceRange::new(0.0, f64::MAX)));
         control.pause();
         let problem = Arc::new(Mutex::new(None));
         let thread = thread::spawn({
@@ -241,12 +246,12 @@ mod tests {
             Ok(!self.relights.load(Ordering::SeqCst))
         }
 
-        fn resume(&mut self) -> Result<(), ScanError> {
+        fn resume(&mut self, _: LaserSetup) -> Result<(), ScanError> {
             Ok(())
         }
 
-        fn set_brightness(&mut self, _: u32) -> Result<(), ScanError> {
-            Ok(())
+        fn set_laser(&mut self, _: LaserSetup) -> Result<bool, ScanError> {
+            Ok(false)
         }
 
         fn close(&mut self) {

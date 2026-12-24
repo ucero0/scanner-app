@@ -103,8 +103,7 @@ impl Controller {
         self.surface
     }
 
-    /// The laser lines for the next scan with the scanner. A recording has its
-    /// own.
+    /// The laser lines for scans with the scanner. A recording has its own.
     pub fn pattern(&self) -> LaserPattern {
         self.pattern
     }
@@ -151,9 +150,9 @@ impl Controller {
             ScanCommand::Pause => require(self.phase == Phase::Scanning, Refusal::NotScanning),
             ScanCommand::Resume => require(self.phase == Phase::Paused, Refusal::NotPaused),
             ScanCommand::Save { .. } => require(self.can_save(), Refusal::NothingToSave),
-            // The camera has to start with them.
             ScanCommand::SetPattern(_) | ScanCommand::SetSurface(_) => {
-                require(is_ready, Refusal::ScanRunning)
+                let is_recorded = matches!(self.source, Some(Source::Recording(_)));
+                require(is_ready || !is_recorded, Refusal::Recorded)
             }
             ScanCommand::Stop | ScanCommand::SetBrightness(_) | ScanCommand::SetRange(_) => Ok(()),
         }
@@ -172,7 +171,10 @@ impl Controller {
             ScanCommand::Stop => self.stop(),
             ScanCommand::Save { .. } => {}
             ScanCommand::Open { path, .. } => self.open(path),
-            ScanCommand::SetPattern(pattern) => self.pattern = pattern,
+            ScanCommand::SetPattern(pattern) => {
+                self.pattern = pattern;
+                self.change_laser();
+            }
             ScanCommand::SetSurface(surface) => {
                 self.surface = surface;
                 self.set_brightness(self.model.brightness(surface));
@@ -250,15 +252,10 @@ impl Controller {
         if source == Source::Scanner {
             self.recognise_scanner();
         }
-        let laser = LaserSetup {
-            pattern: self.pattern,
-            surface: self.surface,
-            brightness: self.brightness,
-        };
         self.job = Some(Job::scan(
             source,
             self.model,
-            laser,
+            self.laser(),
             self.range,
             self.scanners.clone(),
             self.standby.clone(),
@@ -274,7 +271,7 @@ impl Controller {
         }
     }
 
-    fn resume(&mut self) {
+    pub(crate) fn resume(&mut self) {
         if let (Phase::Paused, Some(control)) = (self.phase, self.control()) {
             control.resume();
             self.phase = Phase::Scanning;
@@ -292,8 +289,22 @@ impl Controller {
 
     fn set_brightness(&mut self, level: u32) {
         self.brightness = level.clamp(1, self.model.brightest());
+        self.change_laser();
+    }
+
+    fn laser(&self) -> LaserSetup {
+        LaserSetup {
+            pattern: self.pattern,
+            surface: self.surface,
+            brightness: self.brightness,
+        }
+    }
+
+    /// Also in the middle of a scan, because one object can have several
+    /// materials (story D-10).
+    fn change_laser(&self) {
         if let Some(control) = self.control() {
-            control.set_brightness(self.brightness);
+            control.set_laser(self.laser());
         }
     }
 
@@ -536,7 +547,7 @@ mod tests {
     }
 
     #[test]
-    fn the_object_type_sets_the_brightness_between_scans_only() {
+    fn the_object_type_sets_the_brightness_but_not_of_a_recording() {
         let folder = tempfile::tempdir().unwrap();
         let mut controller = controller(Source::Recording(recording(folder.path())));
         controller.execute(ScanCommand::SetSurface(Surface::Dark));
@@ -546,7 +557,7 @@ mod tests {
             ScanCommand::SetSurface(Surface::Shiny),
             ScanCommand::SetPattern(LaserPattern::Cross),
         ] {
-            assert_eq!(controller.check(&command), Err(Refusal::ScanRunning));
+            assert_eq!(controller.check(&command), Err(Refusal::Recorded));
         }
         assert!(is_possible(&controller, ScanCommand::SetBrightness(9)));
         controller.stop();
@@ -587,6 +598,7 @@ mod tests {
         controller.job = Some(Job::scan_with(
             scanner,
             rectifier(),
+            controller.laser(),
             controller.range(),
             Arc::new(|| {}),
         ));
@@ -676,6 +688,37 @@ mod tests {
     }
 
     #[test]
+    fn the_laser_mode_changes_during_a_scan() {
+        let (mut controller, desk) = fake_scan();
+        read_until(&mut controller, |_, p| p.tracked >= 10);
+        for (command, pattern, brightness) in [
+            (
+                ScanCommand::SetSurface(Surface::Dark),
+                LaserPattern::Single,
+                200,
+            ),
+            (
+                ScanCommand::SetPattern(LaserPattern::Cross),
+                LaserPattern::Cross,
+                200,
+            ),
+        ] {
+            assert_eq!(controller.check(&command), Ok(()));
+            controller.execute(command);
+            let expected = LaserSetup {
+                pattern,
+                surface: Surface::Dark,
+                brightness,
+            };
+            read_until(&mut controller, |_, _| {
+                *desk.laser.lock().unwrap() == Some(expected)
+            });
+            assert_eq!(controller.phase(), Phase::Scanning);
+        }
+        assert!(save_and_check(controller) > 0, "all in one cloud");
+    }
+
+    #[test]
     fn a_scan_can_be_saved_after_a_loss_without_going_on() {
         for is_paused_first in [false, true] {
             let (mut controller, desk) = fake_scan();
@@ -737,6 +780,38 @@ mod tests {
             }
             table.follow_scan(controller, *tracked);
         }
+    }
+
+    #[test]
+    fn the_table_goes_back_when_the_laser_mode_changes() {
+        let (mut controller, desk) = fake_scan();
+        let (simulator, switches) = Simulator::new();
+        static LINK: std::sync::Mutex<Option<Simulator>> = std::sync::Mutex::new(None);
+        *LINK.lock().unwrap() = Some(simulator);
+        let mut table = Table::new(Arc::new(|| {}), |_| {
+            let link = LINK.lock().unwrap().take();
+            Ok(Box::new(link.ok_or(TurntableError::NotFound)?))
+        });
+        table.execute(TurntableCommand::SetTurnSpeed(
+            TurnSpeed::new(100.0).unwrap(),
+        ));
+        table.execute(TurntableCommand::Use(true));
+        table.scan_started(controller.source());
+        let mut tracked = 0;
+        follow_until(&mut controller, &mut table, &mut tracked, |_, t| {
+            t.is_moving()
+        });
+        let dark = ScanCommand::SetSurface(Surface::Dark);
+        table.execute_for_scan(&mut controller, dark, tracked);
+        assert_eq!(controller.phase(), Phase::Scanning, "goes on by itself");
+        follow_until(&mut controller, &mut table, &mut tracked, |c, _| {
+            c.phase() == Phase::Ready
+        });
+        assert_eq!(desk.laser.lock().unwrap().unwrap().surface, Surface::Dark);
+        let sent = switches.sent();
+        let turns: Vec<_> = sent.iter().filter(|m| m.contains("TURNANGLE=")).collect();
+        assert_eq!(turns.len(), 3, "on, back and the rest: {sent:?}");
+        assert!(turns[1].contains("TURNANGLE=-"), "{turns:?}");
     }
 
     #[test]

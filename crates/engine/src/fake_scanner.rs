@@ -1,12 +1,12 @@
 //! A stand-in for the scanner that can be unplugged, for tests (story D-06).
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use device_api::other_scanner::{OtherScanner, SIZE, join, not_connected};
-use device_api::{CalibrationFiles, Model, RawFrame, VideoError};
+use device_api::{CalibrationFiles, LaserSetup, Model, RawFrame, VideoError};
 use recording::{FrameSource, RecordingError};
 use scanning::{Light, LiveSource, Rectifier, ScanError, load_rectifier};
 
@@ -105,6 +105,7 @@ pub struct Desk {
     pub is_moved: AtomicBool,
     /// How often the laser was turned on after the start.
     pub restarts: AtomicUsize,
+    pub laser: Mutex<Option<LaserSetup>>,
 }
 
 pub struct FakeScanner {
@@ -206,7 +207,7 @@ impl LiveSource for FakeScanner {
         Ok(true)
     }
 
-    fn resume(&mut self) -> Result<(), ScanError> {
+    fn resume(&mut self, _: LaserSetup) -> Result<(), ScanError> {
         if self.check_cable().is_err() {
             return Err(not_connected().into());
         }
@@ -215,8 +216,9 @@ impl LiveSource for FakeScanner {
         Ok(())
     }
 
-    fn set_brightness(&mut self, _: u32) -> Result<(), ScanError> {
-        Ok(())
+    fn set_laser(&mut self, laser: LaserSetup) -> Result<bool, ScanError> {
+        *self.desk.laser.lock().unwrap() = Some(laser);
+        Ok(false)
     }
 
     fn close(&mut self) {
