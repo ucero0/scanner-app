@@ -2,15 +2,18 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
 
 use device_api::{Button, Scanners};
 use eframe::egui::{self, Align2, Id, Rect, Ui, vec2};
 use eframe::egui_wgpu::{RenderState, depth_format_from_bits};
 use engine::library::{self, Entry, Kind};
-use engine::{Controller, Message, Phase, Source, Table};
+use engine::{
+    Adding, EngineError, Event, Notice, PartCommand, Phase, Refusal, ScanCommand, Session, Source,
+    Table, TurntableCommand,
+};
 use fusion::Cloud;
 use nalgebra::Point3;
+use part::Merge;
 use scanning::Progress;
 use solidcraft_theme::Tokens;
 use solidcraft_ui_kit::{self as ui_kit, SHELL_GAP, window_chrome};
@@ -19,13 +22,13 @@ use turntable::{Connect, Status};
 use crate::browser_panel::{
     Action, BrowserPanel, Choice, Feature, Item, Line, Owner, bodies_line, origin_lines,
 };
-use crate::buttons::{Dial, Reaction, Remote, react};
+use crate::buttons::{Dial, Reaction, react};
 use crate::camera::{Camera, Side};
 use crate::camera_panel::CameraPanel;
 use crate::cloud_view::Uploader;
 use crate::commands::{BodyId, Card, Command};
 use crate::mouse::{Motion, Mouse, Preset};
-use crate::part_panel::{PartPanel, draw_message};
+use crate::part_panel::{self, PartPanel, draw_message};
 use crate::preferences::Preferences;
 use crate::preparing::{Preparing, wake};
 use crate::ribbon::{self, Group, Ribbon, Tab, Tool};
@@ -40,21 +43,25 @@ use crate::{
     tracking_warning,
 };
 
+const DISCARD_QUESTION: &str =
+    "The last scan is not saved. Save it, or do the same again to discard it.";
+
 pub struct Viewer {
     scans: Vec<Entry>,
     recordings: Vec<Entry>,
     parts: Vec<Entry>,
     /// The saved scan on screen.
     path: Option<PathBuf>,
-    controller: Controller,
+    session: Session,
+    /// A problem, a question or a confirmation for the user.
+    notice: Option<Notice>,
+    /// The user was asked whether the last scan may be lost. Doing the same
+    /// again says yes.
+    asks_to_discard: bool,
     /// The finished or opened scan, on its way to the graphics card.
     preparing: Preparing<Arc<Cloud>, (Drawing, Vec<Point3<f32>>)>,
-    table: Table,
     turntable: TurntablePanel,
     part: PartPanel,
-    /// For the simulated buttons. The controller has one for the real ones.
-    remote: Remote,
-    presses: Receiver<Button>,
     dial: Dial,
     scan: ScanScene,
     /// Only for new scans.
@@ -90,24 +97,19 @@ impl Viewer {
             depth_format_from_bits(DEPTH_BITS, 0).ok_or("the depth setting is not supported")?;
         let preferences = Preferences::load();
         look::install(&context.egui_ctx, preferences.is_dark);
-        let (remote, presses) = Remote::new(context.egui_ctx.clone());
         let mut viewer = Self {
             scans: Vec::new(),
             recordings: Vec::new(),
             parts: Vec::new(),
             path: None,
-            controller: Controller::new(wake(&context.egui_ctx), scanners, {
-                let remote = remote.clone();
-                move |button| remote.press(button)
-            }),
+            session: Session::new(wake(&context.egui_ctx), scanners, connect_turntable),
+            notice: None,
+            asks_to_discard: false,
             preparing: Preparing::new(context.egui_ctx.clone(), |cloud| {
                 (Drawing::new(&cloud, 0.0), cloud.markers.clone())
             }),
-            table: Table::new(wake(&context.egui_ctx), connect_turntable),
             turntable: TurntablePanel::new(),
             part: PartPanel::new(context.egui_ctx.clone()),
-            remote,
-            presses,
             dial: Dial::Zoom,
             scan: ScanScene::new(),
             progress: None,
@@ -125,7 +127,7 @@ impl Viewer {
         };
         viewer.refresh();
         if let Some(problem) = problem {
-            viewer.controller.warn(format!("{problem:#}"));
+            viewer.warn(format!("{problem:#}"));
         }
         if let Some(file) = file {
             viewer.open(file);
@@ -147,38 +149,94 @@ impl Viewer {
                 Err(error) => {
                     let folder = folder.display();
                     let problem = format!("Could not list {folder}: {error}");
-                    self.controller.warn(problem);
+                    self.notice = Some(Notice::Problem(problem));
                 }
             }
         }
+    }
+
+    fn warn(&mut self, problem: String) {
+        self.notice = Some(Notice::Problem(problem));
+    }
+
+    /// Whether the engine would take it now.
+    fn can(&self, command: impl Into<engine::Command>) -> bool {
+        self.session.check(&command.into()).is_ok()
+    }
+
+    /// Returns whether the engine took it. If not, the user reads why.
+    fn send(&mut self, command: impl Into<engine::Command>) -> bool {
+        let command = command.into();
+        let change = match &command {
+            engine::Command::Part(change) => Some(change.clone()),
+            _ => None,
+        };
+        match self.session.execute(command) {
+            Ok(()) => {
+                if let Some(change) = change {
+                    self.part.changed(&change);
+                }
+                true
+            }
+            Err(EngineError::Refused(Refusal::UnsavedScan)) => {
+                self.ask_to_discard();
+                false
+            }
+            Err(error) => {
+                self.warn(error.sentence());
+                false
+            }
+        }
+    }
+
+    /// Not while places are clicked or the newest clouds are not shown yet.
+    fn change_part(&mut self, command: PartCommand) {
+        if self.part.is_free(self.session.part()) {
+            self.send(command);
+        }
+    }
+
+    fn ask_to_discard(&mut self) {
+        self.asks_to_discard = true;
+        self.warn(DISCARD_QUESTION.to_owned());
+    }
+
+    fn forget_question(&mut self) {
+        self.asks_to_discard = false;
+        self.notice = None;
     }
 
     /// Opens a saved scan or a part, or starts scanning from a recording.
     fn open(&mut self, path: PathBuf) {
         match Kind::of(&path) {
             Some(Kind::Scan) => {
-                // Opening something else would end a running scan by accident.
-                if self.controller.phase() == Phase::Ready && self.controller.open(path.clone()) {
+                let command = ScanCommand::Open {
+                    path: path.clone(),
+                    discards: self.asks_to_discard,
+                };
+                if self.send(command) {
+                    self.forget_question();
                     self.clear();
                     self.shows_part = false;
                     self.path = Some(path);
                 }
             }
             Some(Kind::Recording) => {
-                if self.controller.phase() == Phase::Ready {
-                    self.choose(Source::Recording(path));
+                if self.choose(Source::Recording(path)) {
                     self.start();
                 }
             }
-            Some(Kind::Part) => {
-                self.part.open(path);
-                self.show_part();
-            }
+            Some(Kind::Part) => self.open_part(path),
             None => {
                 let problem = "That is neither a PLY file nor a recording or a part";
-                self.controller.warn(problem.to_owned());
+                self.warn(problem.to_owned());
             }
         }
+    }
+
+    fn open_part(&mut self, folder: PathBuf) {
+        self.send(PartCommand::Open(folder));
+        self.show_part();
     }
 
     fn show_part(&mut self) {
@@ -186,22 +244,42 @@ impl Viewer {
         self.ribbon.tab = Tab::Part;
     }
 
-    fn choose(&mut self, source: Source) {
-        if self.controller.choose(source) {
-            self.controller.stand_by();
+    /// Returns whether the next scan comes from there now.
+    fn choose(&mut self, source: Source) -> bool {
+        let discards = self.asks_to_discard;
+        let is_chosen = self.send(ScanCommand::New { source, discards });
+        if is_chosen {
+            self.forget_question();
+            self.make_room();
+        }
+        is_chosen
+    }
+
+    fn start(&mut self) {
+        let discards = self.asks_to_discard;
+        if self.send(ScanCommand::Start { discards }) {
+            self.forget_question();
             self.make_room();
         }
     }
 
-    fn start(&mut self) {
-        if self.controller.start() {
-            self.show_new_scan();
+    fn resume(&mut self) {
+        if self.send(ScanCommand::Resume) {
+            // It may still tell about a lost scanner.
+            self.forget_question();
         }
     }
 
-    fn show_new_scan(&mut self) {
-        self.make_room();
-        self.table.scan_started(self.controller.source());
+    /// A running scan stops first, and then waits to be saved.
+    fn may_close(&mut self) -> bool {
+        let scan = self.session.scan();
+        let is_live = scan.source() == Some(&Source::Scanner) && scan.phase() != Phase::Ready;
+        if self.asks_to_discard || !(is_live || scan.has_unique_scan()) {
+            return true;
+        }
+        self.send(ScanCommand::Stop);
+        self.ask_to_discard();
+        false
     }
 
     /// Whoever wants a new scan wants to see it, and not the part or what
@@ -216,25 +294,33 @@ impl Viewer {
     }
 
     fn save(&mut self) {
-        match self.controller.save(&library::home(Kind::Scan)) {
-            Ok(path) if self.part.add_saved(path.clone()) => {
-                self.refresh();
-                // It is in the part now, and the view is free for the next one.
-                self.clear();
-                self.shows_part = true;
-            }
-            Ok(path) => {
-                self.refresh();
-                let place = path.display();
-                self.controller.warn(format!(
-                    "Saved {place}, but the part is busy. Add it later with Add Scan."
-                ));
-                self.path = Some(path);
-            }
-            Err(error) => {
-                let problem = error.whole_text();
-                self.controller.warn(format!("Could not save: {problem}"));
-            }
+        let part = self.session.part();
+        // Places are being clicked, or the newest clouds are not shown yet.
+        let is_busy = part.folder().is_some() && !self.part.is_free(part);
+        let command = ScanCommand::Save {
+            folder: library::home(Kind::Scan),
+            parts: (!is_busy).then(|| library::home(Kind::Part)),
+        };
+        if let Err(error) = self.session.execute(command.into()) {
+            self.warn(format!("Could not save: {}", error.whole_text()));
+        }
+    }
+
+    fn show_saved(&mut self, path: PathBuf, adding: Adding) {
+        self.forget_question();
+        self.refresh();
+        let place = path.display().to_string();
+        self.part.saved(path.clone(), adding);
+        if adding == Adding::No {
+            self.warn(format!(
+                "Saved {place}, but the part is busy. Add it later with Add Scan."
+            ));
+            self.path = Some(path);
+        } else {
+            self.notice = Some(Notice::Done(format!("Saved {place}")));
+            // It is in the part now, and the view is free for the next one.
+            self.clear();
+            self.shows_part = true;
         }
     }
 
@@ -250,39 +336,53 @@ impl Viewer {
         }
     }
 
-    fn react_to_buttons(&mut self) {
-        while let Ok(button) = self.presses.try_recv() {
-            match react(button, &mut self.dial, &mut self.controller) {
-                Reaction::None => {}
-                Reaction::Started => self.show_new_scan(),
-                Reaction::Zoom(steps) => {
-                    self.camera().zoom_step(steps);
-                    self.scan.follows = false;
+    /// A button on the scanner, or its simulated one.
+    fn react_to(&mut self, button: Button) {
+        let scan = self.session.scan();
+        let phase = scan.phase();
+        match react(button, &mut self.dial, scan.brightness()) {
+            Reaction::Play => match phase {
+                Phase::Ready => self.start(),
+                Phase::Scanning => {
+                    self.send(ScanCommand::Pause);
                 }
+                Phase::Paused => self.resume(),
+                Phase::Finishing => {}
+            },
+            Reaction::Zoom(steps) => {
+                self.camera().zoom_step(steps);
+                self.scan.follows = false;
             }
+            Reaction::Brightness(level) => {
+                self.send(ScanCommand::SetBrightness(level));
+            }
+            Reaction::None => {}
         }
     }
 
     fn receive(&mut self, context: &egui::Context) {
-        // First, because the last message ends the job and its images.
-        if let Some(images) = self.controller.take_images() {
+        if let Some(images) = self.session.take_images() {
             self.camera_panel.show_images(context, images);
         }
-        while let Some(message) = self.controller.next_message() {
-            let result = match message {
-                Message::Growing(update) => {
+        while let Some(event) = self.session.next_event() {
+            match event {
+                Event::Pressed(button) => self.react_to(button),
+                Event::Warning(problem) => self.warn(problem),
+                Event::Growing(update) => {
                     self.progress = Some(update.progress);
-                    self.scan.grow(&self.uploader, *update)
+                    if let Err(error) = self.scan.grow(&self.uploader, *update) {
+                        self.send(ScanCommand::Stop);
+                        self.warn(error.to_string());
+                    }
                 }
-                Message::Complete { cloud, .. } => {
+                Event::Complete { cloud, problem } => {
+                    // A question about closing the window is still open.
+                    let question = self.asks_to_discard.then(|| DISCARD_QUESTION.to_owned());
+                    self.notice = problem.or(question).map(Notice::Problem);
                     self.preparing.add(cloud);
-                    Ok(())
                 }
-                Message::Lost(_) | Message::Failed(_) => Ok(()),
-            };
-            if let Err(error) = result {
-                self.controller.stop();
-                self.controller.warn(error.to_string());
+                Event::Saved { path, adding } => self.show_saved(path, adding),
+                Event::Part(news) => self.part.receive(news),
             }
         }
         while let Some(ready) = self.preparing.next() {
@@ -294,13 +394,13 @@ impl Viewer {
                 Err(stopped) => Some(stopped.to_string()),
             };
             if let Some(problem) = problem {
-                self.controller.warn(problem);
+                self.warn(problem);
             }
         }
     }
 
     fn is_part_shown(&self) -> bool {
-        self.shows_part && self.part.is_open()
+        self.shows_part && self.session.part().folder().is_some()
     }
 
     /// The camera of the 3D view that is shown.
@@ -322,36 +422,40 @@ impl Viewer {
 
     fn run(&mut self, command: Command, context: &egui::Context) {
         match command {
-            Command::NewScan => self.choose(Source::Scanner),
-            Command::Start if self.controller.phase() == Phase::Paused => self.controller.resume(),
+            Command::NewScan => {
+                self.choose(Source::Scanner);
+            }
+            Command::Start if self.session.scan().phase() == Phase::Paused => self.resume(),
             Command::Start => self.start(),
-            Command::Pause => self.controller.pause(),
-            Command::Stop => self.controller.stop(),
+            Command::Engine(command) => {
+                self.send(command);
+            }
             Command::Save => self.save(),
-            Command::Press(button) => self.remote.press(button),
-            Command::UseTurntable => self.table.use_or_not(),
-            Command::StopTurntable => self.table.stop(),
+            Command::Press(button) => self.react_to(button),
             Command::Toggle(card) => {
                 self.card = (self.card.as_ref() != Some(&card)).then_some(card);
             }
             Command::ClosePart => {
-                self.part.close();
+                self.change_part(PartCommand::Close);
                 self.card = None;
             }
             Command::MergeBodies => {
                 self.shows_part = true;
-                self.part.edit_merge();
-                let is_new = self.part.merge_if_separate();
+                self.part.edit_merge(self.session.part());
+                let is_new = self.session.part().merge().is_none();
+                if let (true, Some(merge)) = (is_new, self.part.merge_command()) {
+                    self.send(merge);
+                }
                 let is_open = self.card == Some(Card::Merge);
                 self.card = (is_new || !is_open).then_some(Card::Merge);
             }
             Command::AlignOrigin => {
                 self.shows_part = true;
-                self.part.align_origin();
+                self.change_part(PartCommand::AlignOrigin);
             }
             Command::ResetOrigin => {
                 self.shows_part = true;
-                self.part.reset_origin();
+                self.change_part(PartCommand::ResetOrigin);
             }
             Command::ShowPartScans => {
                 self.shows_part = true;
@@ -384,6 +488,10 @@ impl Viewer {
                     ..self.preferences
                 });
             }
+            Command::UseMouse(mouse) => self.prefer(Preferences {
+                mouse,
+                ..self.preferences
+            }),
             Command::ToggleTheme => {
                 let is_dark = !self.preferences.is_dark;
                 look::set_dark(context, is_dark);
@@ -399,7 +507,7 @@ impl Viewer {
         self.preferences = preferences;
         if let Err(error) = preferences.save() {
             let problem = format!("Could not save the preferences: {error:#}");
-            self.controller.warn(problem);
+            self.warn(problem);
         }
     }
 
@@ -418,15 +526,18 @@ impl Viewer {
     }
 
     fn scan_groups(&self) -> Vec<Group> {
-        let phase = self.controller.phase();
+        let scan = self.session.scan();
+        let phase = scan.phase();
         let is_ready = phase == Phase::Ready;
-        let source = self.controller.source();
+        let has_source = scan.source().is_some();
+        let is_table_used = self.session.table().is_used();
         let start = if phase == Phase::Paused {
             "Resume"
         } else {
             "Start"
         };
-        let can_start = phase == Phase::Paused || (is_ready && source.is_some());
+        let can_start =
+            self.can(ScanCommand::Resume) || self.can(ScanCommand::Start { discards: true });
         let is_active = matches!(phase, Phase::Scanning | Phase::Paused);
         let press = |button, label, icon| Tool::new(Command::Press(button), label, icon);
         vec![
@@ -435,24 +546,29 @@ impl Viewer {
                 tools: vec![
                     Tool::new(Command::NewScan, "New Scan", "new_scan").enabled(is_ready),
                     self.card_tool(Card::Scan, "Laser Settings", "settings")
-                        .enabled(source.is_some()),
+                        .enabled(has_source),
                 ],
             },
             Group {
                 name: "Scan",
                 tools: vec![
                     Tool::new(Command::Start, start, "play").enabled(can_start),
-                    Tool::new(Command::Pause, "Pause", "pause").enabled(phase == Phase::Scanning),
-                    Tool::new(Command::Stop, "Stop", "stop").enabled(is_active),
-                    Tool::new(Command::Save, "Save", "save").enabled(self.controller.can_save()),
+                    Tool::new(ScanCommand::Pause, "Pause", "pause")
+                        .enabled(self.can(ScanCommand::Pause)),
+                    Tool::new(ScanCommand::Stop, "Stop", "stop").enabled(is_active),
+                    Tool::new(Command::Save, "Save", "save").enabled(scan.can_save()),
                 ],
             },
             Group {
                 name: "Turntable",
                 tools: vec![
-                    Tool::new(Command::UseTurntable, "Use Turntable", "turntable")
-                        .enabled(is_ready)
-                        .on(self.table.is_used()),
+                    Tool::new(
+                        TurntableCommand::Use(!is_table_used),
+                        "Use Turntable",
+                        "turntable",
+                    )
+                    .enabled(is_ready)
+                    .on(is_table_used),
                     self.card_tool(Card::Turntable, "Move Table", "orbit"),
                 ],
             },
@@ -469,7 +585,8 @@ impl Viewer {
     }
 
     fn part_groups(&self) -> Vec<Group> {
-        let is_free = self.part.is_free();
+        let is_free = self.part.is_free(self.session.part());
+        let can_merge = self.can(PartCommand::Merge(Merge::default()));
         let has_merged = self.part.has_merged_body() && !self.part.is_clicking();
         let shows_merged = self.part.is_merged_visible();
         vec![
@@ -486,7 +603,7 @@ impl Viewer {
                     self.card_tool(Card::AddScan, "Add Scan", "add_scan")
                         .enabled(is_free),
                     Tool::new(Command::MergeBodies, "Merge Bodies", "merge")
-                        .enabled(is_free && self.part.has_scans())
+                        .enabled(is_free && can_merge)
                         .on(self.card == Some(Card::Merge)),
                 ],
             },
@@ -494,9 +611,9 @@ impl Viewer {
                 name: "Origin",
                 tools: vec![
                     Tool::new(Command::AlignOrigin, "Align Origin", "origin")
-                        .enabled(is_free && self.part.has_scans()),
+                        .enabled(is_free && self.can(PartCommand::AlignOrigin)),
                     Tool::new(Command::ResetOrigin, "Reset Origin", "origin_reset")
-                        .enabled(is_free && self.part.has_own_axes()),
+                        .enabled(is_free && self.can(PartCommand::ResetOrigin)),
                 ],
             },
             Group {
@@ -553,7 +670,7 @@ impl Viewer {
         if let Some(path) = &self.path {
             return Some(path.file_stem()?.to_string_lossy().into_owned());
         }
-        match self.controller.source()? {
+        match self.session.scan().source()? {
             Source::Scanner => Some("New Scan".to_owned()),
             Source::Recording(folder) => Some(folder.file_name()?.to_string_lossy().into_owned()),
         }
@@ -561,7 +678,7 @@ impl Viewer {
 
     fn document(&self) -> String {
         let name = if self.is_part_shown() {
-            self.part.name()
+            part_panel::name(self.session.part())
         } else {
             self.scan_name()
         };
@@ -597,10 +714,13 @@ impl Viewer {
                 });
             }
         }
-        lines.extend(self.part.lines(is_part_shown, &self.preferences));
+        lines.extend(
+            self.part
+                .lines(self.session.part(), is_part_shown, &self.preferences),
+        );
         let saved = |path: &PathBuf| Item::SavedScan(path.clone());
         let mut actions = vec![Action::Open];
-        if self.part.is_free() {
+        if self.part.is_free(self.session.part()) {
             actions.push(Action::AddToPart);
         }
         let folder = (Item::SavedScans, "Saved Scans", true);
@@ -641,7 +761,7 @@ impl Viewer {
             Choice::Eye(Item::Markers, is_visible) => self.scan.are_markers_visible = is_visible,
             Choice::Eye(item, is_visible) => self.part.set_visible(&item, is_visible),
             Choice::Show(item) => self.shows_part = item == Item::Part,
-            Choice::RollTo(count) => self.part.roll_to(count),
+            Choice::RollTo(count) => self.part.roll_to(self.session.part(), count),
             Choice::Menu(item, action) => match (action, item) {
                 (Action::Open | Action::EditBody | Action::EditFeature, item) => {
                     self.open_item(item);
@@ -649,8 +769,8 @@ impl Viewer {
                 (Action::DeleteFeature, Item::Feature(feature)) => {
                     self.shows_part = true;
                     match feature {
-                        Feature::AlignOrigin => self.part.reset_origin(),
-                        Feature::Merge => self.part.delete_merge(),
+                        Feature::AlignOrigin => self.change_part(PartCommand::ResetOrigin),
+                        Feature::Merge => self.change_part(PartCommand::DeleteMerge),
                     }
                 }
                 (Action::ShowOnly, Item::Body(id)) => {
@@ -662,8 +782,10 @@ impl Viewer {
                     self.show_part();
                     self.card = Some(Card::AddScan);
                 }
-                (Action::TakeOut, Item::Body(BodyId::OfPart(name))) => self.part.take_out(name),
-                (Action::ClosePart, _) => self.part.close(),
+                (Action::TakeOut, Item::Body(BodyId::OfPart(name))) => {
+                    self.change_part(PartCommand::RemoveScan(name));
+                }
+                (Action::ClosePart, _) => self.change_part(PartCommand::Close),
                 (Action::Refresh, _) => self.refresh(),
                 (
                     Action::ShowOnly | Action::AddToPart | Action::TakeOut | Action::DeleteFeature,
@@ -680,7 +802,7 @@ impl Viewer {
                 self.open(path)
             }
             Item::Feature(Feature::Merge) => {
-                self.part.edit_merge();
+                self.part.edit_merge(self.session.part());
                 self.card = Some(Card::Merge);
             }
             Item::Scan
@@ -714,22 +836,26 @@ impl Viewer {
         // Another id for another width, so that it stays at the edge of the view.
         let id = Id::unique(("card", title, view.right() as i32));
         let window = ui_kit::Window::new(id, icon, title).placed(Align2::RIGHT_TOP, corner);
-        let mut is_done = false;
+        let (mut is_done, mut new_part) = (false, None);
+        let mut commands = Vec::new();
+        let (scan, table, part) = (
+            self.session.scan(),
+            self.session.table(),
+            self.session.part(),
+        );
         let is_closed = window.show_body(context, |ui| match &card {
-            Card::Scan => scan_card::rows(ui, &mut self.controller),
-            Card::Turntable => self.turntable.rows(ui, &mut self.table),
+            Card::Scan => scan_card::rows(ui, scan, &mut commands),
+            Card::Turntable => self.turntable.rows(ui, table, &mut commands),
             Card::NewPart => {
-                if self.part.new_part_rows(ui) {
-                    self.show_part();
-                    is_done = true;
-                }
+                new_part = self.part.new_part_rows(ui, part);
+                is_done = new_part.is_some();
             }
             Card::AddScan => {
-                self.part.add_rows(ui, &self.scans);
+                self.part.add_rows(ui, part, &self.scans, &mut commands);
                 // The places are clicked where the card is.
                 is_done = self.part.is_clicking();
             }
-            Card::Merge => self.part.merge_rows(ui),
+            Card::Merge => self.part.merge_rows(ui, part, &mut commands),
             Card::Body(id) => {
                 let shown = match id {
                     BodyId::Scan => self.scan.shown.as_mut(),
@@ -740,52 +866,19 @@ impl Viewer {
                     None => forms::note(ui, "This cloud is being read or is gone."),
                 }
             }
-            Card::Preferences => self.preference_rows(ui),
+            Card::Preferences => {
+                commands.extend(preference_rows(ui, &self.preferences, &self.graphics_card));
+            }
         });
+        for command in commands {
+            self.run(command, context);
+        }
+        if let Some(folder) = new_part {
+            self.open_part(folder);
+        }
         if is_closed || is_done {
             self.card = None;
         }
-    }
-
-    fn preference_rows(&mut self, ui: &mut Ui) {
-        let current = self.preferences.mouse;
-        let mouse = forms::choice(ui, "Mouse", current, &Preset::ALL, Preset::name);
-        if let Some(mouse) = mouse {
-            self.prefer(Preferences {
-                mouse,
-                ..self.preferences
-            });
-        }
-        forms::note(
-            ui,
-            "The wheel zooms at the pointer. Ctrl and the left button always orbit. A double \
-             click shows everything.",
-        );
-        for (key, label, is_on, command) in [
-            (
-                "theme",
-                "Dark Theme",
-                self.preferences.is_dark,
-                Command::ToggleTheme,
-            ),
-            (
-                "grid",
-                "Grid",
-                self.preferences.shows_grid,
-                Command::ToggleGrid,
-            ),
-            (
-                "origin",
-                "Origin",
-                self.preferences.shows_origin,
-                Command::ToggleOrigin,
-            ),
-        ] {
-            if ui_kit::checkbox_row(ui, key, label, is_on) {
-                self.run(command, ui.ctx());
-            }
-        }
-        ui_kit::value_row(ui, "Graphics", &self.graphics_card);
     }
 
     fn view(&mut self, ui: &mut Ui, view: Rect) {
@@ -795,12 +888,15 @@ impl Viewer {
         };
         let guides = self.preferences.guides();
         if self.is_part_shown() {
-            self.part.view(ui, view, mouse, guides);
+            let command = self.part.view(ui, self.session.part(), view, mouse, guides);
+            if let Some(command) = command {
+                self.send(command);
+            }
             if self.part.is_clicking() {
                 return;
             }
         } else {
-            let is_scanning = self.controller.phase() == Phase::Scanning;
+            let is_scanning = self.session.scan().phase() == Phase::Scanning;
             self.scan.view(ui, view, mouse, guides, is_scanning);
             if self.scan.is_empty() {
                 draw_message(ui, view, self.empty_text());
@@ -810,8 +906,9 @@ impl Viewer {
                     view.min + vec2(0.0, scan_strip::ROOM),
                     view.max - vec2(0.0, navigation::bar_room()),
                 );
-                let range = self.controller.range();
-                let working = self.controller.model().working_distance();
+                let scan = self.session.scan();
+                let range = scan.range();
+                let working = scan.model().working_distance();
                 distance_gauge::draw(ui.painter(), free, progress, &range, &working);
                 tracking_warning::draw(ui.painter(), free, progress);
             }
@@ -829,15 +926,14 @@ impl Viewer {
 
     fn empty_text(&self) -> &'static str {
         let is_hidden = self.scan.len().is_some_and(|count| count > 0);
-        match (self.controller.phase(), self.controller.source()) {
+        let scan = self.session.scan();
+        match (scan.phase(), scan.source()) {
             _ if is_hidden => "Everything is hidden",
             (Phase::Scanning, _) => "Waiting for the first points...",
             (Phase::Paused, _) => "Paused before the first points",
             (Phase::Finishing, _) => "Finishing...",
-            (Phase::Ready, _) if self.controller.is_loading() || self.preparing.is_working() => {
-                "Loading..."
-            }
-            (Phase::Ready, Some(_)) if self.controller.is_on_standby() => {
+            (Phase::Ready, _) if scan.is_loading() || self.preparing.is_working() => "Loading...",
+            (Phase::Ready, Some(_)) if scan.is_on_standby() => {
                 "Press Start here, or Play on the scanner"
             }
             (Phase::Ready, Some(_)) => "Press Start to scan",
@@ -847,21 +943,22 @@ impl Viewer {
     }
 
     fn strip(&self) -> Strip<'_> {
-        let notices = self.controller.notice().into_iter();
+        let scan = self.session.scan();
+        let notices = self.notice.iter();
         Strip {
-            phase: self.controller.phase(),
-            laser: self.controller.laser_light(),
-            is_table_moving: self.table.is_moving(),
+            phase: scan.phase(),
+            laser: scan.laser_light(),
+            is_table_moving: self.session.table().is_moving(),
             notices: notices.chain(self.part.notice()).collect(),
         }
     }
 
     fn status(&self) -> Vec<status_bar::Part> {
         use status_bar::Kind::{Plain, Warning};
-        let phase = self.controller.phase();
+        let phase = self.session.scan().phase();
         let mut parts = Vec::new();
         if self.is_part_shown() {
-            parts.push((self.part.status(), Plain));
+            parts.push((self.part.status(self.session.part()), Plain));
         } else {
             if let Some(count) = self.scan.len() {
                 parts.push((format!("{} points", with_spaces(count)), Plain));
@@ -871,7 +968,7 @@ impl Viewer {
                 parts.extend(status_bar::scan_parts(progress, found, phase));
             }
         }
-        if let Some((text, is_good)) = table_connection(&self.table) {
+        if let Some((text, is_good)) = table_connection(self.session.table()) {
             let kind = if is_good { Plain } else { Warning };
             parts.push((text.to_owned(), kind));
         }
@@ -881,6 +978,35 @@ impl Viewer {
         }
         parts
     }
+}
+
+fn preference_rows(ui: &mut Ui, preferences: &Preferences, graphics_card: &str) -> Option<Command> {
+    let mut command = None;
+    let mouse = forms::choice(ui, "Mouse", preferences.mouse, &Preset::ALL, Preset::name);
+    if let Some(mouse) = mouse {
+        command = Some(Command::UseMouse(mouse));
+    }
+    forms::note(
+        ui,
+        "The wheel zooms at the pointer. Ctrl and the left button always orbit. A double click \
+         shows everything.",
+    );
+    let (is_dark, grid, origin) = (
+        preferences.is_dark,
+        preferences.shows_grid,
+        preferences.shows_origin,
+    );
+    for (key, label, is_on, toggle) in [
+        ("theme", "Dark Theme", is_dark, Command::ToggleTheme),
+        ("grid", "Grid", grid, Command::ToggleGrid),
+        ("origin", "Origin", origin, Command::ToggleOrigin),
+    ] {
+        if ui_kit::checkbox_row(ui, key, label, is_on) {
+            command = Some(toggle);
+        }
+    }
+    ui_kit::value_row(ui, "Graphics", graphics_card);
+    command
 }
 
 /// For the status bar, while a scan would use the table.
@@ -927,16 +1053,13 @@ impl eframe::App for Viewer {
     /// Also runs while the window is hidden, so that the laser goes off when
     /// the turntable is done.
     fn logic(&mut self, _: &egui::Context, _: &mut eframe::Frame) {
-        let tracked = self.progress.as_ref().map_or(0, |p| p.tracked);
-        self.table.follow_scan(&mut self.controller, tracked);
+        self.session.follow_table();
     }
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
-        self.react_to_buttons();
         self.receive(ui.ctx());
-        self.controller.check_standby();
-        self.part.receive(&self.uploader);
-        match self.part.take_added() {
+        self.part.show_ready(&self.uploader);
+        match self.part.take_added(self.session.part()) {
             // The part can be a new one.
             Some(true) => self.refresh(),
             // The form has the scan, and three points can place it.
@@ -947,7 +1070,7 @@ impl eframe::App for Viewer {
             None => {}
         }
         let is_closing = ui.input(|i| i.viewport().close_requested());
-        if is_closing && !self.controller.may_close() {
+        if is_closing && !self.may_close() {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
@@ -964,7 +1087,7 @@ impl eframe::App for Viewer {
         let mut commands = Vec::new();
         bar("title", title_bar::HEIGHT).show(ui, |ui| {
             let area = ui.max_rect();
-            let can_save = self.controller.can_save();
+            let can_save = self.session.scan().can_save();
             commands.extend(title_bar::show(ui, area, &self.document(), can_save));
         });
         bar("ribbon", ribbon::HEIGHT).show(ui, |ui| {
@@ -981,8 +1104,9 @@ impl eframe::App for Viewer {
             )
             .show(ui, |ui| status_bar::show(ui, self.status()));
         if self.is_part_shown() {
-            let steps = self.part.steps();
-            let done = self.part.steps_done();
+            let part = self.session.part();
+            let steps = part_panel::steps(part);
+            let done = self.part.steps_done(part);
             let choice = egui::Panel::bottom("timeline")
                 .exact_size(timeline::HEIGHT)
                 .frame(
@@ -996,7 +1120,7 @@ impl eframe::App for Viewer {
             }
         }
         if self.shows_cameras && !self.camera_panel.is_empty() && !self.is_part_shown() {
-            let is_live = self.controller.phase() == Phase::Scanning;
+            let is_live = self.session.scan().phase() == Phase::Scanning;
             egui::Panel::bottom("cameras")
                 .resizable(true)
                 .default_size(260.0)

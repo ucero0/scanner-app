@@ -86,15 +86,15 @@ A port is a trait that belongs to **our** side and says what we need. An adapter
 A command is one thing that a user can do. The ribbon, the cards, the Browser and the command line all send the same ones. A press on the scanner's own buttons reaches the window as an event, and the window sends the command, because + and − may also zoom the view, and Play may need a question first:
 
 ```rust
-session.execute(Command::Scan(ScanCommand::Start))?;
-session.execute(Command::Part(PartCommand::Merge { spacing }))?;
+session.execute(ScanCommand::Start { discards: false }.into())?;
+session.execute(PartCommand::Merge(Merge { spacing }).into())?;
 ```
 
 | Area | Commands |
 |---|---|
-| `scan.` | `new`, `start`, `pause`, `resume`, `stop`, `save`, `open`, `hd_turn`, `set_pattern`, `set_surface`, `set_brightness`, `set_range` |
-| `turntable.` | `use`, `turn`, `turn_back`, `tilt`, `level`, `stop` |
-| `part.` | `open`, `close`, `add_scan`, `add_by_points`, `remove_scan`, `merge`, `delete_merge`, `align_origin`, `reset_origin` |
+| `scan.` | `new`, `start`, `pause`, `resume`, `stop`, `save`, `open`, `hd_turn` 🆕, `set_pattern`, `set_surface`, `set_brightness`, `set_range` |
+| `turntable.` | `connect`, `cancel_connecting`, `disconnect`, `use`, `set_turn_speed`, `turn`, `turn_back`, `tilt`, `level`, `stop` |
+| `part.` | `open`, `close`, `add_scan`, `read_to_click`, `add_by_points`, `remove_scan`, `merge`, `delete_merge`, `align_origin`, `reset_origin` |
 
 Rules:
 
@@ -149,7 +149,7 @@ Checked in the code on 2026-12-24. This list may only get shorter: remove a line
 
 | Gap | Where |
 |---|---|
-| The engine has the use cases, but no session with typed commands yet. `Command` in the window covers the ribbon only. Cards and panels call the controller, desk or turntable directly | `Controller`, `Desk` and `Table` in `engine`; `scan_card.rs`, `part_panel.rs`, `turntable_panel.rs`, `react_to_browser` in `viewer.rs` |
+| A greyed-out button doesn't say why. The reason is only shown when a command is refused | `ribbon.rs` in `crates/app/src/` |
 | `cli` reads and writes the turn-scan folders itself | `turn_scan.rs`, `full_field.rs` in `crates/cli/src/` |
 | `cli` runs its scans and part commands separately from the window | `turn_scan.rs`, `scan.rs`, `part.rs` in `crates/cli/src/` |
 | Modules other than `main.rs` name an adapter | Most of `cli` |

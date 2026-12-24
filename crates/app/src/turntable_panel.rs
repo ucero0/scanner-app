@@ -1,10 +1,11 @@
 //! Controls for the turntable (story T-10).
 
 use eframe::egui::{self, Ui};
-use engine::{FULL_TURN, Table};
+use engine::{FULL_TURN, Table, TurntableCommand};
 use solidcraft_ui_kit::{self as ui_kit, Button, Slider};
 use turntable::{OutOfRange, State, Status, TiltAngle, TiltSpeed, TurnAngle, TurnSpeed};
 
+use crate::commands::Command;
 use crate::forms;
 
 pub struct TurntablePanel {
@@ -25,24 +26,24 @@ impl TurntablePanel {
     }
 
     /// The rows of the card.
-    pub fn rows(&mut self, ui: &mut Ui, table: &mut Table) {
+    pub fn rows(&mut self, ui: &mut Ui, table: &Table, commands: &mut Vec<Command>) {
         match table.status() {
-            None => connect_button(ui, table),
+            None => connect_button(ui, commands),
             Some(Status::Connecting) => {
                 forms::note(ui, "Looking for the turntable...");
                 if ui_kit::button(ui, "Cancel", Button::Normal).clicked() {
-                    table.cancel_connecting();
+                    commands.push(TurntableCommand::CancelConnecting.into());
                 }
             }
             Some(Status::Ended(problem)) => {
                 forms::warning(ui, &problem);
-                connect_button(ui, table);
+                connect_button(ui, commands);
             }
-            Some(Status::Connected(state)) => self.controls(ui, table, &state),
+            Some(Status::Connected(state)) => self.controls(ui, table, &state, commands),
         }
     }
 
-    fn controls(&mut self, ui: &mut Ui, table: &mut Table, state: &State) {
+    fn controls(&mut self, ui: &mut Ui, table: &Table, state: &State, commands: &mut Vec<Command>) {
         let turn = if state.is_turning {
             "turning".to_owned()
         } else {
@@ -55,26 +56,32 @@ impl TurntablePanel {
         }
         // During such a scan, only Stop makes sense.
         ui.add_enabled_ui(!table.is_scanning(), |ui| {
-            ui.add_enabled_ui(!state.is_turning, |ui| self.turn_rows(ui, table));
-            ui.add_enabled_ui(!state.is_tilting, |ui| self.tilt_rows(ui, table));
+            ui.add_enabled_ui(!state.is_turning, |ui| self.turn_rows(ui, table, commands));
+            ui.add_enabled_ui(!state.is_tilting, |ui| self.tilt_rows(ui, commands));
         });
         if ui_kit::button(ui, "Disconnect", Button::Normal).clicked() {
-            table.disconnect();
+            commands.push(TurntableCommand::Disconnect.into());
         }
     }
 
-    fn turn_rows(&mut self, ui: &mut Ui, table: &mut Table) {
+    fn turn_rows(&mut self, ui: &mut Ui, table: &Table, commands: &mut Vec<Command>) {
         ui_kit::section_heading(ui, "Turn");
         let seconds = Slider {
             format: |seconds| format!("{seconds:.0} s"),
             logarithmic: true,
             ..Slider::default()
         };
-        let mut turn_seconds = table.turn_seconds();
+        let mut turn_seconds = table.turn_speed().seconds_per_turn();
         ui_kit::row(ui, "Time per Turn", |ui| {
             ui_kit::slider(ui, &mut turn_seconds, TurnSpeed::LIMITS, seconds)
         });
-        table.set_turn_seconds(turn_seconds);
+        match TurnSpeed::new(turn_seconds) {
+            Ok(speed) if speed != table.turn_speed() => {
+                commands.push(TurntableCommand::SetTurnSpeed(speed).into());
+            }
+            Ok(_) => {}
+            Err(error) => forms::warning(ui, &error.to_string()),
+        }
         ui_kit::row(ui, "Angle", |ui| {
             let limits = 0.1..=*TurnAngle::LIMITS.end();
             let field = egui::DragValue::new(&mut self.angle);
@@ -101,14 +108,13 @@ impl TurntablePanel {
             goes_back = button.on_hover_text(help).clicked();
         });
         let result = match turn {
-            Some(degrees) => table.turn(degrees),
-            None if goes_back => table.turn_back(),
-            None => Ok(()),
+            Some(degrees) => TurnAngle::new(degrees).map(|a| Some(TurntableCommand::Turn(a))),
+            None => Ok(goes_back.then_some(TurntableCommand::TurnBack)),
         };
-        show_problem(ui, result);
+        push(ui, result, commands);
     }
 
-    fn tilt_rows(&mut self, ui: &mut Ui, table: &Table) {
+    fn tilt_rows(&mut self, ui: &mut Ui, commands: &mut Vec<Command>) {
         ui_kit::section_heading(ui, "Tilt");
         forms::note(ui, "Objects can slide off a tilted plate.");
         let angle = Slider {
@@ -128,21 +134,23 @@ impl TurntablePanel {
         ui.horizontal(|ui| {
             let tilt = ui_kit::button(ui, "Tilt to This", Button::Normal).clicked();
             let level = ui_kit::button(ui, "Level", Button::Normal).clicked();
+            let speed = TiltSpeed::new(self.tilt_seconds);
             let result = if tilt {
-                table.tilt(self.tilt, self.tilt_seconds)
+                let angle = TiltAngle::new(self.tilt);
+                angle.and_then(|angle| Ok(Some(TurntableCommand::Tilt(angle, speed?))))
             } else if level {
-                table.level(self.tilt_seconds)
+                speed.map(|speed| Some(TurntableCommand::Level(speed)))
             } else {
-                Ok(())
+                Ok(None)
             };
-            show_problem(ui, result);
+            push(ui, result, commands);
         });
     }
 }
 
-fn connect_button(ui: &mut Ui, table: &mut Table) {
+fn connect_button(ui: &mut Ui, commands: &mut Vec<Command>) {
     if ui_kit::button(ui, "Connect", Button::Primary).clicked() {
-        table.connect_if_needed();
+        commands.push(TurntableCommand::Connect.into());
     }
     forms::note(
         ui,
@@ -151,10 +159,15 @@ fn connect_button(ui: &mut Ui, table: &mut Table) {
     );
 }
 
-/// The sliders only offer valid values, so it should never have to.
-fn show_problem(ui: &mut Ui, result: Result<(), OutOfRange>) {
-    if let Err(error) = result {
-        forms::warning(ui, &error.to_string());
+/// The sliders only offer valid values, so it should never have to warn.
+fn push(
+    ui: &mut Ui,
+    command: Result<Option<TurntableCommand>, OutOfRange>,
+    commands: &mut Vec<Command>,
+) {
+    match command {
+        Ok(command) => commands.extend(command.map(Command::from)),
+        Err(error) => forms::warning(ui, &error.to_string()),
     }
 }
 

@@ -3,20 +3,19 @@
 use device_api::Button;
 
 use crate::camera::Side;
+use crate::mouse::Preset;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Command {
+    /// Goes to the engine as it is.
+    Engine(engine::Command),
     /// Empties the view for the next scan with the scanner.
     NewScan,
     /// Also continues a paused scan.
     Start,
-    Pause,
-    Stop,
     /// Saves the scan and adds it to the part, or to a new one.
     Save,
     Press(Button),
-    UseTurntable,
-    StopTurntable,
     /// Opens a card, or closes it when it is open.
     Toggle(Card),
     ClosePart,
@@ -35,6 +34,13 @@ pub enum Command {
     ToggleGrid,
     ToggleOrigin,
     ToggleTheme,
+    UseMouse(Preset),
+}
+
+impl<T: Into<engine::Command>> From<T> for Command {
+    fn from(command: T) -> Self {
+        Self::Engine(command.into())
+    }
 }
 
 /// A form over the 3D view. Only one is open at a time.

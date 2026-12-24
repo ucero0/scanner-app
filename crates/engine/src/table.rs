@@ -1,14 +1,9 @@
 //! The turntable, and its part in a scan (story T-10).
 
-use turntable::{
-    Connect, OutOfRange, Remote, State, Status, TiltAngle, TiltSpeed, TurnAngle, TurnSpeed,
-};
+use turntable::{Connect, Remote, State, Status, TurnAngle, TurnSpeed};
 
 use crate::table_scan::{Step, TableScan};
-use crate::{Controller, Phase, Source, Wake};
-
-/// Slow enough for many laser lines per degree, and in Revo Scan's range.
-const TURN_SECONDS: f64 = 60.0;
+use crate::{Controller, Phase, Refusal, Source, TurntableCommand, Wake};
 
 /// Dropping it stops every movement it started.
 pub struct Table {
@@ -18,18 +13,18 @@ pub struct Table {
     scan: Option<TableScan>,
     /// Start, Pause, Resume and Stop of a scan count for the table too.
     is_used: bool,
-    turn_seconds: f64,
+    turn_speed: TurnSpeed,
 }
 
 impl Table {
-    pub fn new(wake: Wake, connect: Connect) -> Self {
+    pub(crate) fn new(wake: Wake, connect: Connect) -> Self {
         Self {
             wake,
             connect,
             remote: None,
             scan: None,
             is_used: false,
-            turn_seconds: TURN_SECONDS,
+            turn_speed: TurnSpeed::default(),
         }
     }
 
@@ -39,7 +34,7 @@ impl Table {
     }
 
     /// Takes a few seconds in the background, and moves nothing.
-    pub fn connect_if_needed(&mut self) {
+    fn connect_if_needed(&mut self) {
         if matches!(self.status(), None | Some(Status::Ended(_))) {
             // The old connection must be gone first.
             self.remote = None;
@@ -48,26 +43,8 @@ impl Table {
         }
     }
 
-    /// A running scan can still use the table when it is connected later.
-    pub fn cancel_connecting(&mut self) {
-        self.remote = None;
-    }
-
-    pub fn disconnect(&mut self) {
-        self.remote = None;
-        // A new connection knows nothing about the old turn.
-        self.scan = None;
-    }
-
     pub fn is_used(&self) -> bool {
         self.is_used
-    }
-
-    pub fn use_or_not(&mut self) {
-        self.is_used = !self.is_used;
-        if self.is_used {
-            self.connect_if_needed();
-        }
     }
 
     /// Whether it turns for a scan now, or will.
@@ -87,62 +64,67 @@ impl Table {
         }
     }
 
-    pub fn turn_seconds(&self) -> f64 {
-        self.turn_seconds
+    /// By hand and in scans.
+    pub fn turn_speed(&self) -> TurnSpeed {
+        self.turn_speed
     }
 
-    /// For a full turn, by hand and in scans.
-    pub fn set_turn_seconds(&mut self, seconds: f64) {
-        self.turn_seconds = seconds;
-    }
-
-    /// Clockwise seen from above, or back when negative. **It moves.**
-    pub fn turn(&mut self, degrees: f64) -> Result<(), OutOfRange> {
-        let (angle, speed) = turn_values(degrees, self.turn_seconds)?;
-        if let Some(remote) = &mut self.remote {
-            remote.turn(angle, speed);
+    pub(crate) fn check(&self, command: &TurntableCommand) -> Result<(), Refusal> {
+        match command {
+            TurntableCommand::Connect
+            | TurntableCommand::CancelConnecting
+            | TurntableCommand::Disconnect
+            | TurntableCommand::Use(_)
+            | TurntableCommand::Stop => return Ok(()),
+            // During such a scan, only stopping makes sense.
+            _ if self.scan.is_some() => return Err(Refusal::TableScanning),
+            TurntableCommand::SetTurnSpeed(_) => return Ok(()),
+            TurntableCommand::Turn(_)
+            | TurntableCommand::TurnBack
+            | TurntableCommand::Tilt(..)
+            | TurntableCommand::Level(_) => {}
+        }
+        let state = self.state().ok_or(Refusal::TableNotConnected)?;
+        let is_turn = matches!(
+            command,
+            TurntableCommand::Turn(_) | TurntableCommand::TurnBack
+        );
+        if (is_turn && state.is_turning) || (!is_turn && state.is_tilting) {
+            return Err(Refusal::TableMoving);
         }
         Ok(())
     }
 
-    /// The shorter way to where it was when switched on. **It moves.**
-    pub fn turn_back(&mut self) -> Result<(), OutOfRange> {
-        let speed = TurnSpeed::new(self.turn_seconds)?;
-        if let Some(remote) = &mut self.remote {
-            remote.turn_back(speed);
-        }
-        Ok(())
-    }
-
-    /// **It moves,** and objects can slide.
-    pub fn tilt(&self, degrees: f64, seconds: f64) -> Result<(), OutOfRange> {
-        let (angle, speed) = (TiltAngle::new(degrees)?, TiltSpeed::new(seconds)?);
-        if let Some(remote) = &self.remote {
-            remote.tilt(angle, speed);
-        }
-        Ok(())
-    }
-
-    /// **It moves.**
-    pub fn level(&self, seconds: f64) -> Result<(), OutOfRange> {
-        let speed = TiltSpeed::new(seconds)?;
-        if let Some(remote) = &self.remote {
-            remote.level(speed);
-        }
-        Ok(())
-    }
-
-    /// Stops all movement.
-    pub fn stop(&self) {
-        if let Some(remote) = &self.remote {
-            remote.stop();
+    /// Only after [`Self::check`].
+    pub(crate) fn execute(&mut self, command: TurntableCommand) {
+        match command {
+            TurntableCommand::Connect => self.connect_if_needed(),
+            // A running scan can still use the table when it is connected later.
+            TurntableCommand::CancelConnecting => self.remote = None,
+            TurntableCommand::Disconnect => {
+                self.remote = None;
+                // A new connection knows nothing about the old turn.
+                self.scan = None;
+            }
+            TurntableCommand::Use(is_used) => {
+                self.is_used = is_used;
+                if is_used {
+                    self.connect_if_needed();
+                }
+            }
+            TurntableCommand::SetTurnSpeed(speed) => self.turn_speed = speed,
+            command => {
+                if let Some(remote) = &mut self.remote {
+                    move_by_hand(remote, &command, self.turn_speed);
+                }
+            }
         }
     }
 
     /// Call it for every new scan. Playing a recording needs no turntable.
-    pub fn scan_started(&mut self, source: Option<&Source>) {
+    pub(crate) fn scan_started(&mut self, source: Option<&Source>) {
         let is_wanted = self.is_used && source == Some(&Source::Scanner);
-        self.scan = is_wanted.then(|| TableScan::new(self.turn_seconds));
+        self.scan = is_wanted.then(|| TableScan::new(self.turn_speed.seconds_per_turn()));
         if is_wanted {
             self.connect_if_needed();
         }
@@ -150,7 +132,7 @@ impl Table {
 
     /// Keeps the table and the scan together. `tracked` counts the frames of
     /// this scan with a known position.
-    pub fn follow_scan(&mut self, controller: &mut Controller, tracked: usize) {
+    pub(crate) fn follow_scan(&mut self, controller: &mut Controller, tracked: usize) {
         let (Some(scan), Some(remote)) = (&mut self.scan, &mut self.remote) else {
             return;
         };
@@ -177,8 +159,8 @@ impl Table {
         };
         match scan.step(phase, tracked, state.last_turn) {
             Step::None => {}
-            Step::Turn(degrees) => match turn_values(degrees, self.turn_seconds) {
-                Ok((angle, speed)) => scan.turn_started(remote.turn(angle, speed)),
+            Step::Turn(degrees) => match TurnAngle::new(degrees) {
+                Ok(angle) => scan.turn_started(remote.turn(angle, self.turn_speed)),
                 Err(error) => {
                     self.scan = None;
                     controller.warn(error.to_string());
@@ -205,6 +187,19 @@ impl Table {
     }
 }
 
-fn turn_values(degrees: f64, seconds: f64) -> Result<(TurnAngle, TurnSpeed), OutOfRange> {
-    Ok((TurnAngle::new(degrees)?, TurnSpeed::new(seconds)?))
+fn move_by_hand(remote: &mut Remote, command: &TurntableCommand, turn_speed: TurnSpeed) {
+    match *command {
+        TurntableCommand::Turn(angle) => {
+            remote.turn(angle, turn_speed);
+        }
+        TurntableCommand::TurnBack => remote.turn_back(turn_speed),
+        TurntableCommand::Tilt(angle, speed) => remote.tilt(angle, speed),
+        TurntableCommand::Level(speed) => remote.level(speed),
+        TurntableCommand::Stop => remote.stop(),
+        TurntableCommand::Connect
+        | TurntableCommand::CancelConnecting
+        | TurntableCommand::Disconnect
+        | TurntableCommand::Use(_)
+        | TurntableCommand::SetTurnSpeed(_) => {}
+    }
 }

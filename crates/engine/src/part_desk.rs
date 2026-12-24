@@ -9,9 +9,9 @@ use fusion::{Cloud, CloudPoint, Extent};
 use nalgebra::Isometry3;
 use part::{Base, Evidence, Match, Merge, OwnAxes, Part, PartError, Placed, Scan};
 
-use crate::{EngineError, Notice, Wake};
+use crate::{EngineError, Notice, PartCommand, Refusal, Wake};
 
-type Result<T> = std::result::Result<T, EngineError>;
+type Result<T, E = EngineError> = std::result::Result<T, E>;
 
 /// A scan to add.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,17 +20,15 @@ pub struct NewScan {
     pub name: String,
 }
 
+/// A change to the part.
 #[derive(Debug)]
-pub enum Task {
+enum Task {
     Add(NewScan),
     AddByPoints(NewScan, [Match; 3]),
     Remove(String),
-    /// Joins all scans into one body, or changes how.
     Merge(Merge),
     DeleteMerge,
-    /// Puts the part on zero along its own axes (story A-10).
     AlignOrigin,
-    /// Back to the axes of the first scan.
     ResetOrigin,
 }
 
@@ -52,6 +50,8 @@ pub enum News {
     Added,
     /// The part has other axes, so all clouds that follow are in new places.
     Turned,
+    /// The last news of a command, with what was done or why not.
+    Done(Option<Notice>),
 }
 
 enum Message {
@@ -70,11 +70,10 @@ pub struct Desk {
     own_axes: Option<Isometry3<f64>>,
     merge: Option<Merge>,
     work: Option<Receiver<Message>>,
-    notice: Option<Notice>,
 }
 
 impl Desk {
-    pub fn new(wake: Wake) -> Self {
+    pub(crate) fn new(wake: Wake) -> Self {
         Self {
             wake,
             folder: None,
@@ -83,7 +82,6 @@ impl Desk {
             own_axes: None,
             merge: None,
             work: None,
-            notice: None,
         }
     }
 
@@ -109,41 +107,62 @@ impl Desk {
         self.merge
     }
 
-    pub fn notice(&self) -> Option<&Notice> {
-        self.notice.as_ref()
+    pub(crate) fn check(&self, command: &PartCommand) -> Result<(), Refusal> {
+        if self.is_working() {
+            return Err(Refusal::PartBusy);
+        }
+        if !matches!(command, PartCommand::Open(_)) && self.folder.is_none() {
+            return Err(Refusal::NoPart);
+        }
+        let is_missing = match command {
+            PartCommand::Merge(_) | PartCommand::AlignOrigin | PartCommand::AddByPoints(..) => {
+                self.scans.is_empty().then_some(Refusal::NoScans)
+            }
+            PartCommand::DeleteMerge => self.merge.is_none().then_some(Refusal::NotMerged),
+            PartCommand::ResetOrigin => self.own_axes.is_none().then_some(Refusal::NoOwnAxes),
+            PartCommand::Open(_)
+            | PartCommand::Close
+            | PartCommand::AddScan(_)
+            | PartCommand::ReadToClick(_)
+            | PartCommand::RemoveScan(_) => None,
+        };
+        is_missing.map_or(Ok(()), Err)
     }
 
-    pub fn forget_notice(&mut self) {
-        self.notice = None;
+    /// Only after [`Self::check`].
+    pub(crate) fn execute(&mut self, command: PartCommand) {
+        match command {
+            PartCommand::Open(folder) => self.open(folder),
+            PartCommand::Close => self.close(),
+            PartCommand::ReadToClick(scan) => self.read_to_click(scan),
+            PartCommand::AddScan(scan) => self.start(Task::Add(scan)),
+            PartCommand::AddByPoints(scan, matches) => self.start(Task::AddByPoints(scan, matches)),
+            PartCommand::RemoveScan(name) => self.start(Task::Remove(name)),
+            PartCommand::Merge(merge) => self.start(Task::Merge(merge)),
+            PartCommand::DeleteMerge => self.start(Task::DeleteMerge),
+            PartCommand::AlignOrigin => self.start(Task::AlignOrigin),
+            PartCommand::ResetOrigin => self.start(Task::ResetOrigin),
+        }
     }
 
-    pub fn warn(&mut self, problem: String) {
-        self.notice = Some(Notice::Problem(problem));
-    }
-
-    /// Opens a part, or starts an empty one that is written with its first
-    /// scan. Returns whether it began.
-    pub fn open(&mut self, folder: PathBuf) -> bool {
+    fn open(&mut self, folder: PathBuf) {
         self.open_and(folder, |part, report| {
             show(part, report).map(|()| String::new())
-        })
+        });
     }
 
-    /// Starts a new part with its first scan. Returns whether it began.
-    pub fn create(&mut self, folder: PathBuf, scan: NewScan) -> bool {
+    /// Starts a new part with its first scan. Not while it is working.
+    pub(crate) fn create(&mut self, folder: PathBuf, scan: NewScan) {
         self.open_and(folder, |part, report| {
             perform(part, Task::Add(scan), report)
-        })
+        });
     }
 
     fn open_and(
         &mut self,
         folder: PathBuf,
         work: impl FnOnce(&mut Part, Report) -> Result<String> + Send + 'static,
-    ) -> bool {
-        if self.is_working() {
-            return false;
-        }
+    ) {
         self.part = None;
         self.scans.clear();
         self.own_axes = None;
@@ -158,22 +177,17 @@ impl Desk {
             let result = work(&mut part, report);
             (Some(part), result)
         });
-        true
     }
 
-    pub fn close(&mut self) {
-        if !self.is_working() {
-            self.part = None;
-            self.scans.clear();
-            self.folder = None;
-            self.notice = None;
-        }
+    fn close(&mut self) {
+        self.part = None;
+        self.scans.clear();
+        self.own_axes = None;
+        self.merge = None;
+        self.folder = None;
     }
 
-    pub fn start(&mut self, task: Task) {
-        if self.is_working() {
-            return;
-        }
+    fn start(&mut self, task: Task) {
         let Some(mut part) = self.part.take() else {
             return;
         };
@@ -183,11 +197,7 @@ impl Desk {
         });
     }
 
-    /// Reads a scan to click on. The part stays as it is.
-    pub fn prepare_clicks(&mut self, scan: NewScan) {
-        if self.is_working() {
-            return;
-        }
+    fn read_to_click(&mut self, scan: NewScan) {
         let part = self.part.take();
         self.run(move |report| {
             let result = match fusion::read_ply(&scan.file) {
@@ -205,8 +215,8 @@ impl Desk {
     }
 
     /// The next news from the running work.
-    pub fn next_news(&mut self) -> Option<News> {
-        match self.work.as_ref()?.try_recv() {
+    pub(crate) fn next_news(&mut self) -> Option<News> {
+        let notice = match self.work.as_ref()?.try_recv() {
             Ok(Message::News(news)) => return Some(news),
             Ok(Message::Done(part, result)) => {
                 let scans = part.as_ref().map(|p| p.scans().to_vec());
@@ -218,21 +228,22 @@ impl Desk {
                     self.folder = None;
                 }
                 self.part = part;
-                self.notice = match result {
+                match result {
                     Ok(text) => (!text.is_empty()).then_some(Notice::Done(text)),
-                    Err(error) => Some(Notice::Problem(sentence(&error))),
-                };
+                    Err(error) => Some(Notice::Problem(error.sentence())),
+                }
             }
             Err(TryRecvError::Empty) => return None,
             Err(TryRecvError::Disconnected) => {
                 self.part = None;
                 self.scans.clear();
                 self.folder = None;
-                self.warn("The calculations stopped early. Open the part again.".to_owned());
+                let problem = "The calculations stopped early. Open the part again.";
+                Some(Notice::Problem(problem.to_owned()))
             }
-        }
+        };
         self.work = None;
-        None
+        Some(News::Done(notice))
     }
 
     fn run(
@@ -255,7 +266,6 @@ impl Desk {
             wake();
         });
         self.work = Some(messages);
-        self.notice = None;
     }
 }
 
@@ -411,14 +421,6 @@ fn spacing_of(cloud: &Cloud) -> f32 {
     (area / cloud.points.len().max(1) as f32).sqrt()
 }
 
-/// An error with its causes, to be read by the user.
-fn sentence(error: &EngineError) -> String {
-    let text = error.whole_text() + ".";
-    let mut letters = text.chars();
-    let first = letters.next().map(|l| l.to_uppercase().to_string());
-    first.unwrap_or_default() + letters.as_str()
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -453,11 +455,14 @@ mod tests {
     }
 
     /// All news until the work is done.
-    fn finish(desk: &mut Desk) -> Vec<News> {
+    fn finish(desk: &mut Desk, notice: &mut Option<Notice>) -> Vec<News> {
         let start = Instant::now();
         let mut all = Vec::new();
         while desk.is_working() {
-            all.extend(desk.next_news());
+            match desk.next_news() {
+                Some(News::Done(said)) => *notice = said,
+                news => all.extend(news),
+            }
             assert!(start.elapsed() < Duration::from_secs(60), "takes too long");
             thread::sleep(Duration::from_millis(2));
         }
@@ -517,25 +522,27 @@ mod tests {
             name: name.to_owned(),
         };
         let mut desk = Desk::new(Arc::new(|| {}));
-        assert!(desk.open(file("part")));
-        assert!(scan_names(&finish(&mut desk)).is_empty());
+        let mut notice = None;
+        desk.open(file("part"));
+        assert!(scan_names(&finish(&mut desk, &mut notice)).is_empty());
         assert!(!file("part").join("project.toml").exists());
         desk.start(Task::AlignOrigin);
-        assert!(finish(&mut desk).is_empty());
+        assert!(finish(&mut desk, &mut notice).is_empty());
         let problem = Notice::Problem("The part has no scans yet.".to_owned());
-        assert_eq!(desk.notice(), Some(&problem));
+        assert_eq!(notice.as_ref(), Some(&problem));
 
         desk.start(Task::Add(new("a")));
-        assert!(!desk.open(file("other")), "busy");
-        assert_eq!(scan_names(&finish(&mut desk)), ["a"]);
+        let other = PartCommand::Open(file("other"));
+        assert_eq!(desk.check(&other), Err(Refusal::PartBusy));
+        assert_eq!(scan_names(&finish(&mut desk, &mut notice)), ["a"]);
         desk.start(Task::Add(new("b")));
         assert_eq!(desk.scans().len(), 1, "still shown while it works");
-        let news = finish(&mut desk);
+        let news = finish(&mut desk, &mut notice);
         assert_eq!(scan_names(&news), ["a", "b"]);
         assert!(matches!(news.first(), Some(News::Added)));
         assert!(matches!(news.last(), Some(News::Merged(None))), "separate");
         assert!(matches!(
-            desk.notice(),
+            notice.as_ref(),
             Some(Notice::Done(text)) if text.starts_with("Added b, placed by its shape")
         ));
         assert_eq!(desk.scans().len(), 2);
@@ -544,56 +551,62 @@ mod tests {
             spacing: Spacing::new(0.5).unwrap(),
         };
         desk.start(Task::Merge(merge));
-        let news = finish(&mut desk);
+        let news = finish(&mut desk, &mut notice);
         assert!(matches!(&news[..], [News::Merged(Some(d))] if d.cloud.points.len() > 1000));
         assert_eq!(desk.merge(), Some(merge));
         let done = Notice::Done("Merged 2 scans into one body.".to_owned());
-        assert_eq!(desk.notice(), Some(&done));
+        assert_eq!(notice.as_ref(), Some(&done));
 
         // A failure changes nothing and says why.
         desk.start(Task::Add(new("b")));
-        assert!(finish(&mut desk).is_empty());
+        assert!(finish(&mut desk, &mut notice).is_empty());
         let problem = Notice::Problem("There is already a scan called b.".to_owned());
-        assert_eq!(desk.notice(), Some(&problem));
+        assert_eq!(notice.as_ref(), Some(&problem));
         assert_eq!(desk.scans().len(), 2);
 
         for (task, has_own_axes) in [(Task::AlignOrigin, true), (Task::ResetOrigin, false)] {
             desk.start(task);
-            let news = finish(&mut desk);
+            let news = finish(&mut desk, &mut notice);
             assert!(matches!(
                 news[..],
                 [News::Turned, News::Scans(_), News::Merged(Some(_))]
             ));
             assert_eq!(desk.own_axes().is_some(), has_own_axes);
-            assert!(matches!(desk.notice(), Some(Notice::Done(_))));
+            assert!(matches!(notice.as_ref(), Some(Notice::Done(_))));
         }
 
-        desk.prepare_clicks(new("b"));
-        assert!(matches!(finish(&mut desk)[..], [News::ToClick(..)]));
+        desk.read_to_click(new("b"));
+        assert!(matches!(
+            finish(&mut desk, &mut notice)[..],
+            [News::ToClick(..)]
+        ));
         desk.start(Task::Remove("a".to_owned()));
-        assert_eq!(scan_names(&finish(&mut desk)), ["b"]);
+        assert_eq!(scan_names(&finish(&mut desk, &mut notice)), ["b"]);
         desk.close();
         assert!(desk.folder().is_none());
-        assert!(desk.open(file("part")));
-        assert_eq!(scan_names(&finish(&mut desk)), ["b"]);
-        assert_eq!(desk.notice(), None);
+        desk.open(file("part"));
+        assert_eq!(scan_names(&finish(&mut desk, &mut notice)), ["b"]);
+        assert_eq!(notice.as_ref(), None);
         assert_eq!(desk.merge(), Some(merge), "keeps its spacing");
         desk.start(Task::DeleteMerge);
-        assert!(matches!(finish(&mut desk)[..], [News::Merged(None)]));
+        assert!(matches!(
+            finish(&mut desk, &mut notice)[..],
+            [News::Merged(None)]
+        ));
         assert_eq!(desk.merge(), None);
 
         desk.close();
-        assert!(desk.create(file("made"), new("a")));
-        let news = finish(&mut desk);
+        desk.create(file("made"), new("a"));
+        let news = finish(&mut desk, &mut notice);
         assert!(matches!(news.first(), Some(News::Added)));
         assert_eq!(scan_names(&news), ["a"]);
         assert!(file("made").join("project.toml").exists());
 
         desk.close();
         std::fs::write(file("part").join("project.toml"), "damaged").unwrap();
-        assert!(desk.open(file("part")));
-        finish(&mut desk);
+        desk.open(file("part"));
+        finish(&mut desk, &mut notice);
         assert!(desk.folder().is_none(), "another one can be chosen");
-        assert!(matches!(desk.notice(), Some(Notice::Problem(_))));
+        assert!(matches!(notice.as_ref(), Some(Notice::Problem(_))));
     }
 }

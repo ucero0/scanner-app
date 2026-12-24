@@ -38,9 +38,9 @@ pub struct Tool {
 }
 
 impl Tool {
-    pub fn new(command: Command, label: &'static str, icon: &'static str) -> Self {
+    pub fn new(command: impl Into<Command>, label: &'static str, icon: &'static str) -> Self {
         Self {
-            command,
+            command: command.into(),
             label,
             icon,
             is_enabled: true,

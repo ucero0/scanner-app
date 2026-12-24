@@ -1,0 +1,207 @@
+//! Everything a user can do, as data. The window and the command line send the
+//! same commands to the [`Session`](crate::Session).
+
+use std::path::PathBuf;
+
+use device_api::{LaserPattern, Surface};
+use part::{Match, Merge};
+use scanning::DistanceRange;
+use thiserror::Error;
+use turntable::{TiltAngle, TiltSpeed, TurnAngle, TurnSpeed};
+
+use crate::{NewScan, Source};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    Scan(ScanCommand),
+    Turntable(TurntableCommand),
+    Part(PartCommand),
+}
+
+/// `discards` answers whether the last scan may be lost when it is not saved.
+/// Without it, such a command is refused with [`Refusal::UnsavedScan`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum ScanCommand {
+    /// Chooses where the next scan comes from. **The scanner's laser lights up**
+    /// for a moment, because its camera opens for the button on it.
+    New {
+        source: Source,
+        discards: bool,
+    },
+    Start {
+        discards: bool,
+    },
+    Pause,
+    Resume,
+    /// Ends the scan and keeps what it has so far. Always works.
+    Stop,
+    /// Writes the scan to a new file in `folder`.
+    Save {
+        folder: PathBuf,
+        /// Also adds it to the open part, or to a new one in this folder.
+        parts: Option<PathBuf>,
+    },
+    /// Shows a saved scan.
+    Open {
+        path: PathBuf,
+        discards: bool,
+    },
+    SetPattern(LaserPattern),
+    /// Also sets the brightness that suits it.
+    SetSurface(Surface),
+    /// Too much or too little becomes what the scanner can do.
+    SetBrightness(u32),
+    SetRange(DistanceRange),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TurntableCommand {
+    /// Takes a few seconds in the background, and moves nothing.
+    Connect,
+    CancelConnecting,
+    Disconnect,
+    /// Whether scans turn the table.
+    Use(bool),
+    /// By hand and in scans.
+    SetTurnSpeed(TurnSpeed),
+    Turn(TurnAngle),
+    /// The shorter way to where the table was when switched on.
+    TurnBack,
+    Tilt(TiltAngle, TiltSpeed),
+    Level(TiltSpeed),
+    /// Stops all movement. Always works.
+    Stop,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PartCommand {
+    /// Opens a part, or starts an empty one that is written with its first scan.
+    Open(PathBuf),
+    Close,
+    /// Finds the place of the scan by its markers and its shape.
+    AddScan(NewScan),
+    /// Reads a scan to click on. The part stays as it is.
+    ReadToClick(NewScan),
+    AddByPoints(NewScan, [Match; 3]),
+    RemoveScan(String),
+    /// Joins all scans into one body, or changes how.
+    Merge(Merge),
+    DeleteMerge,
+    /// Puts the part on zero along its own axes (story A-10).
+    AlignOrigin,
+    /// Back to the axes of the first scan.
+    ResetOrigin,
+}
+
+impl From<ScanCommand> for Command {
+    fn from(command: ScanCommand) -> Self {
+        Self::Scan(command)
+    }
+}
+
+impl From<TurntableCommand> for Command {
+    fn from(command: TurntableCommand) -> Self {
+        Self::Turntable(command)
+    }
+}
+
+impl From<PartCommand> for Command {
+    fn from(command: PartCommand) -> Self {
+        Self::Part(command)
+    }
+}
+
+impl Command {
+    /// Stays the same, for the log.
+    pub fn id(&self) -> &'static str {
+        match self {
+            Self::Scan(command) => match command {
+                ScanCommand::New { .. } => "scan.new",
+                ScanCommand::Start { .. } => "scan.start",
+                ScanCommand::Pause => "scan.pause",
+                ScanCommand::Resume => "scan.resume",
+                ScanCommand::Stop => "scan.stop",
+                ScanCommand::Save { .. } => "scan.save",
+                ScanCommand::Open { .. } => "scan.open",
+                ScanCommand::SetPattern(_) => "scan.set_pattern",
+                ScanCommand::SetSurface(_) => "scan.set_surface",
+                ScanCommand::SetBrightness(_) => "scan.set_brightness",
+                ScanCommand::SetRange(_) => "scan.set_range",
+            },
+            Self::Turntable(command) => match command {
+                TurntableCommand::Connect => "turntable.connect",
+                TurntableCommand::CancelConnecting => "turntable.cancel_connecting",
+                TurntableCommand::Disconnect => "turntable.disconnect",
+                TurntableCommand::Use(_) => "turntable.use",
+                TurntableCommand::SetTurnSpeed(_) => "turntable.set_turn_speed",
+                TurntableCommand::Turn(_) => "turntable.turn",
+                TurntableCommand::TurnBack => "turntable.turn_back",
+                TurntableCommand::Tilt(..) => "turntable.tilt",
+                TurntableCommand::Level(_) => "turntable.level",
+                TurntableCommand::Stop => "turntable.stop",
+            },
+            Self::Part(command) => match command {
+                PartCommand::Open(_) => "part.open",
+                PartCommand::Close => "part.close",
+                PartCommand::AddScan(_) => "part.add_scan",
+                PartCommand::ReadToClick(_) => "part.read_to_click",
+                PartCommand::AddByPoints(..) => "part.add_by_points",
+                PartCommand::RemoveScan(_) => "part.remove_scan",
+                PartCommand::Merge(_) => "part.merge",
+                PartCommand::DeleteMerge => "part.delete_merge",
+                PartCommand::AlignOrigin => "part.align_origin",
+                PartCommand::ResetOrigin => "part.reset_origin",
+            },
+        }
+    }
+
+    /// A slider sends many of these, so they would fill the log.
+    pub(crate) fn is_adjustment(&self) -> bool {
+        matches!(
+            self,
+            Self::Scan(ScanCommand::SetBrightness(_) | ScanCommand::SetRange(_))
+                | Self::Turntable(TurntableCommand::SetTurnSpeed(_))
+        )
+    }
+}
+
+/// What a command does outside the computer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Effect {
+    pub lights_laser: bool,
+    pub moves_table: bool,
+}
+
+/// Why a command is not possible now. Nothing has changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum Refusal {
+    /// Send it again with `discards` to lose the scan.
+    #[error("the last scan is not saved")]
+    UnsavedScan,
+    #[error("a scan is running; stop it first")]
+    ScanRunning,
+    #[error("press New Scan or choose a recording first")]
+    NothingChosen,
+    #[error("no scan is running")]
+    NotScanning,
+    #[error("the scan is not paused")]
+    NotPaused,
+    #[error("there is nothing to save")]
+    NothingToSave,
+    #[error("the turntable is not connected")]
+    TableNotConnected,
+    #[error("the turntable is moving; stop it or wait")]
+    TableMoving,
+    #[error("the turntable turns for a scan; stop the scan first")]
+    TableScanning,
+    #[error("no part is open")]
+    NoPart,
+    #[error("the part is still being worked on; wait a moment")]
+    PartBusy,
+    #[error("the part has no scans yet")]
+    NoScans,
+    #[error("the scans of the part are not merged")]
+    NotMerged,
+    #[error("the part already has the origin of its first scan")]
+    NoOwnAxes,
+}

@@ -2,32 +2,33 @@
 
 use device_api::{LaserPattern, Surface};
 use eframe::egui::Ui;
-use engine::{Controller, Phase, Source};
+use engine::{Controller, Phase, ScanCommand, Source};
 use scanning::DistanceRange;
 use solidcraft_ui_kit::{self as ui_kit, Slider};
 
+use crate::commands::Command;
 use crate::forms;
 
-pub fn rows(ui: &mut Ui, controller: &mut Controller) {
+pub fn rows(ui: &mut Ui, controller: &Controller, commands: &mut Vec<Command>) {
     if let Some(Source::Recording(_)) = controller.source() {
         forms::note(ui, "The object and the laser are as recorded.");
     } else {
-        laser(ui, controller);
+        laser(ui, controller, commands);
     }
-    distances(ui, controller);
+    distances(ui, controller, commands);
 }
 
-fn laser(ui: &mut Ui, controller: &mut Controller) {
+fn laser(ui: &mut Ui, controller: &Controller, commands: &mut Vec<Command>) {
     ui.add_enabled_ui(controller.phase() == Phase::Ready, |ui| {
         let current = controller.surface();
         let surface = forms::choice(ui, "Object", current, &Surface::ALL, surface_name);
         if let Some(surface) = surface {
-            controller.set_surface(surface);
+            commands.push(ScanCommand::SetSurface(surface).into());
         }
         let current = controller.pattern();
         let pattern = forms::choice(ui, "Laser", current, &LaserPattern::ALL, pattern_name);
         if let Some(pattern) = pattern {
-            controller.set_pattern(pattern);
+            commands.push(ScanCommand::SetPattern(pattern).into());
         }
     });
     let mut brightness = controller.brightness();
@@ -45,12 +46,12 @@ fn laser(ui: &mut Ui, controller: &mut Controller) {
         )
     });
     if brightness != controller.brightness() {
-        controller.set_brightness(brightness);
+        commands.push(ScanCommand::SetBrightness(brightness).into());
     }
 }
 
 /// The distance filter.
-fn distances(ui: &mut Ui, controller: &mut Controller) {
+fn distances(ui: &mut Ui, controller: &Controller, commands: &mut Vec<Command>) {
     ui_kit::section_heading(ui, "Distance Filter");
     let current = controller.range();
     let (mut near, mut far) = (current.near(), current.far());
@@ -71,7 +72,7 @@ fn distances(ui: &mut Ui, controller: &mut Controller) {
     );
     let chosen = DistanceRange::new(near, far);
     if chosen != current {
-        controller.set_range(chosen);
+        commands.push(ScanCommand::SetRange(chosen).into());
     }
 }
 

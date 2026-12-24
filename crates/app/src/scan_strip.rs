@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use eframe::egui::{self, Align2, Id, Margin, Order, Rect, RichText, vec2};
-use engine::{Notice, Phase};
+use engine::{Notice, Phase, ScanCommand, TurntableCommand};
 use scanning::Light;
 use solidcraft_theme::Tokens;
 use solidcraft_ui_kit::frame::Side;
@@ -95,17 +95,17 @@ impl Strip<'_> {
         }
         match self.phase {
             Phase::Scanning => {
-                button(ui, "Pause", Button::Normal, Command::Pause);
-                button(ui, "Stop", Button::Primary, Command::Stop);
+                button(ui, "Pause", Button::Normal, ScanCommand::Pause.into());
+                button(ui, "Stop", Button::Primary, ScanCommand::Stop.into());
             }
             Phase::Paused => {
                 button(ui, "Resume", Button::Normal, Command::Start);
-                button(ui, "Stop", Button::Primary, Command::Stop);
+                button(ui, "Stop", Button::Primary, ScanCommand::Stop.into());
             }
             Phase::Ready | Phase::Finishing => {}
         }
         if self.is_table_moving {
-            let stop = Command::StopTurntable;
+            let stop = TurntableCommand::Stop.into();
             button(ui, "Stop Turntable", Button::DangerOutlined, stop);
         }
         clicked

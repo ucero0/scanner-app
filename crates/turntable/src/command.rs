@@ -46,6 +46,13 @@ impl TurnSpeed {
     }
 }
 
+impl Default for TurnSpeed {
+    /// Slow enough for many laser lines per degree, and in Revo Scan's range.
+    fn default() -> Self {
+        Self(60.0)
+    }
+}
+
 /// Seconds for 360 degrees of tilting, as for [`TurnSpeed`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TiltSpeed(f64);

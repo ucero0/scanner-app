@@ -7,6 +7,8 @@ use recording::RecordingError;
 use scanning::ScanError;
 use thiserror::Error;
 
+use crate::Refusal;
+
 #[derive(Debug, Error)]
 pub enum EngineError {
     #[error(transparent)]
@@ -15,8 +17,8 @@ pub enum EngineError {
     Recording(#[from] RecordingError),
     #[error(transparent)]
     Scan(#[from] ScanError),
-    #[error("there is nothing to save")]
-    NothingToSave,
+    #[error(transparent)]
+    Refused(#[from] Refusal),
     #[error(transparent)]
     Save(PlyError),
     #[error("could not open {}", path.display())]
@@ -30,7 +32,15 @@ pub enum EngineError {
 }
 
 impl EngineError {
-    /// With all causes, for the user.
+    /// With all causes, as a sentence for the user.
+    pub fn sentence(&self) -> String {
+        let text = self.whole_text() + ".";
+        let mut letters = text.chars();
+        let first = letters.next().map(|l| l.to_uppercase().to_string());
+        first.unwrap_or_default() + letters.as_str()
+    }
+
+    /// With all causes, to put into another text.
     pub fn whole_text(&self) -> String {
         let mut text = self.to_string();
         let mut cause = self.source();

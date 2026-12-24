@@ -2,6 +2,7 @@
 //! and the command line only show it. This crate must never depend on an
 //! interface library or on real hardware: both come in from the main program.
 
+mod command;
 mod controller;
 mod errors;
 #[cfg(test)]
@@ -10,16 +11,19 @@ mod job;
 pub mod library;
 mod notice;
 mod part_desk;
+mod session;
 mod table;
 mod table_scan;
 
 use std::sync::Arc;
 
+pub use command::{Command, Effect, PartCommand, Refusal, ScanCommand, TurntableCommand};
 pub use controller::{Controller, Phase};
 pub use errors::EngineError;
-pub use job::{Message, Source};
+pub use job::Source;
 pub use notice::Notice;
-pub use part_desk::{Body, Desk, NewScan, News, Task};
+pub use part_desk::{Body, Desk, NewScan, News};
+pub use session::{Adding, Event, Session};
 pub use table::Table;
 pub use table_scan::FULL_TURN;
 
