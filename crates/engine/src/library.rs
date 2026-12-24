@@ -99,8 +99,8 @@ pub fn free_part(folder: &Path) -> PathBuf {
     }
 }
 
-/// The board images among the recordings that show where the single line shines. Their folder names contain the date,
-/// so the last one is the newest.
+/// The board images among the recordings that show where the single line shines.
+/// Their folder names contain the date, so the last one is the newest.
 pub fn laser_images(recordings: &Path, model: Model) -> Option<PathBuf> {
     let neighbours = fs::read_dir(recordings).ok()?.flatten();
     let images = neighbours.map(|entry| entry.path().join(model.single_line_images()));
@@ -110,6 +110,8 @@ pub fn laser_images(recordings: &Path, model: Model) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
+
+    use device_api::other_scanner::OtherScanner;
 
     use super::*;
 
@@ -144,14 +146,14 @@ mod tests {
     fn recordings_and_their_laser_images_are_found() {
         let folder = tempfile::tempdir().unwrap();
         let place = |name: &str| folder.path().join(name);
-        for name in ["first", "calibration-1/laserPlane/imgD3", "empty"] {
+        for name in ["first", "calibration-1/board", "empty"] {
             fs::create_dir_all(place(name)).unwrap();
         }
         fs::write(place("first/session.toml"), "").unwrap();
         let found = list(folder.path(), Kind::Recording).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].path, place("first"));
-        let images = laser_images(folder.path(), device::default_model()).unwrap();
+        let images = laser_images(folder.path(), &OtherScanner).unwrap();
         assert!(images.starts_with(place("calibration-1")));
     }
 }

@@ -5,9 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::{Context, Result};
+use engine::library::{self, Kind};
 use tracing_subscriber::EnvFilter;
-
-use crate::library::{self, Kind};
 
 pub const FOLDER: &str = "logs";
 const NAME: &str = "scanner.log";

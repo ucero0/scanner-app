@@ -10,6 +10,7 @@ use anyhow::Result;
 use device::recorded_model;
 use device_api::{LaserSetup, Model};
 use eframe::egui;
+use engine::library::{Kind, find_folder, laser_images};
 use fusion::{Cloud, CloudPoint};
 use nalgebra::Point3;
 use recording::{Pace, SessionReader};
@@ -18,7 +19,6 @@ use scanning::{
     ScanSettings, Standby, Update, laser_sheet, recorded_rectifier, run_live,
 };
 
-use crate::library::{Kind, find_folder, laser_images};
 use crate::scene::Drawing;
 
 /// Where a new scan comes from.

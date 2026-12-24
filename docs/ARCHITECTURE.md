@@ -19,7 +19,7 @@ It is a **layered modular monolith**: one program, made of crates with clear bor
 |---|---|---|---|
 | **L5** Programs | `app` | Window and 3D view | `engine`, and data types from below |
 | | `cli` | Command line and diagnostics | As `app`; diagnostics may also call L0 to L3 directly |
-| **L4** Use cases | `engine` 🆕 | The session: its state, the commands, and the order in which things happen | L0 to L3, but no adapter |
+| **L4** Use cases | `engine` 🔨 | The session: its state, the commands, and the order in which things happen | L0 to L3, but no adapter |
 | **L3** Scan process | `scanning` | Frames to one cloud, live or afterwards | `recording`, `tracking`, `recon`, `fusion`, `device-api`, `calibration` |
 | **L2** Data on disk | `part` | The scans of one part, and what was done to them | `alignment`, `tracking`, `fusion` |
 | | `recording` | Record and replay raw frames | `device-api` |
@@ -33,7 +33,7 @@ It is a **layered modular monolith**: one program, made of crates with clear bor
 | | `calibration` | Camera geometry | – |
 | | `fusion` | Clouds, merging, later meshes, and their files | – |
 
-🆕 = does not exist yet. The numbers match SolidCraft's by role: its document is L2, its engine L4 and its window L5.
+🆕 = does not exist yet, 🔨 = has only a part of its job so far. The numbers match SolidCraft's by role: its document is L2, its engine L4 and its window L5.
 
 Rules:
 
@@ -149,7 +149,7 @@ Checked in the code on 2026-12-24. This list may only get shorter: remove a line
 
 | Gap | Where |
 |---|---|
-| There is no engine. The use cases are in the window's crate | `controller.rs`, `loading.rs`, `part_desk.rs`, `table_scan.rs`, `library.rs` in `crates/app/src/` |
+| The engine has only the library. The other use cases are in the window's crate | `controller.rs`, `loading.rs`, `part_desk.rs`, `table_scan.rs` in `crates/app/src/` |
 | Three of them hold an `egui::Context` to wake the window | `controller.rs`, `loading.rs`, `part_desk.rs` |
 | Following the turntable during a scan is part of a panel | `follow_scan` in `turntable_panel.rs` |
 | `Command` covers the ribbon only. Cards and panels call the controller, desk or turntable directly | `scan_card.rs`, `part_panel.rs`, `turntable_panel.rs`, `react_to_browser` in `viewer.rs` |

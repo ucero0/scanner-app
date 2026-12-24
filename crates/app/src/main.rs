@@ -13,7 +13,6 @@ mod distance_gauge;
 #[cfg(test)]
 mod fake_scanner;
 mod forms;
-mod library;
 mod loading;
 mod log_file;
 mod look;

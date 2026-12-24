@@ -1,0 +1,17 @@
+[package]
+name = "engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+device-api.workspace = true
+part.workspace = true
+
+[dev-dependencies]
+device-api = { workspace = true, features = ["other-scanner"] }
+tempfile.workspace = true

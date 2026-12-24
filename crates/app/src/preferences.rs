@@ -5,9 +5,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
+use engine::library::{self, Kind};
 use serde::{Deserialize, Serialize};
 
-use crate::library::{self, Kind};
 use crate::log_file;
 use crate::mouse::Preset;
 use crate::origin::OriginEyes;

@@ -36,6 +36,7 @@ alignment = { path = "crates/alignment" }
 calibration = { path = "crates/calibration" }
 device = { path = "crates/device" }
 device-api = { path = "crates/device-api" }
+engine = { path = "crates/engine" }
 fusion = { path = "crates/fusion" }
 part = { path = "crates/part" }
 recon = { path = "crates/recon" }

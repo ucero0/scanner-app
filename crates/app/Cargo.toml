@@ -12,6 +12,7 @@ ctrlc.workspace = true
 device.workspace = true
 device-api.workspace = true
 eframe.workspace = true
+engine.workspace = true
 fusion.workspace = true
 nalgebra.workspace = true
 part.workspace = true

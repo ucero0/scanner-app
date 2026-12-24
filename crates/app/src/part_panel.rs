@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Stroke, Ui};
+use engine::library::{self, Entry, Kind};
 use nalgebra::{Isometry3, Point3, Vector2};
 use part::{Merge, Spacing};
 use rayon::prelude::*;
@@ -17,7 +18,6 @@ use crate::cloud_look::{Axis, CloudLook, Coloring};
 use crate::cloud_view::{Place, TooManyPoints, Uploader};
 use crate::commands::BodyId;
 use crate::forms;
-use crate::library::{self, Entry, Kind};
 use crate::mouse::Mouse;
 use crate::notice::Notice;
 use crate::part_desk::{Desk, NewScan, News, Task};
