@@ -12,6 +12,8 @@ A 3D scanning app in Rust. It talks directly to the scanner over USB, without th
 | [docs/ADDING_A_SCANNER.md](docs/ADDING_A_SCANNER.md) | How to support another scanner |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Layers, ports and commands, and where new code goes |
 | [docs/TECH_STACK.md](docs/TECH_STACK.md) | Technologies, project layout and technical rules |
+| [docs/RELEASING.md](docs/RELEASING.md) | How a release is built and published |
+| [docs/UPDATES.md](docs/UPDATES.md) | Proposal for updates in the app |
 | [docs/ALGORITHMS.md](docs/ALGORITHMS.md) | Optics, tracking and surface methods we write ourselves |
 | `research/` | Notes and evidence about the scanner and its SDK. On this PC only, not in Git |
 | [AGENTS.md](AGENTS.md) | Instructions for AI agents, including scanner safety |

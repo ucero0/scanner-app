@@ -1,0 +1,111 @@
+# Builds the app for Windows and publishes it as a GitHub release (story Q-04).
+#
+# A tag such as v0.1.0 starts it. The tag must match the version in Cargo.toml.
+# Started by hand, it does the same without publishing: a rehearsal.
+#
+# How to make a release: docs/RELEASING.md
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # Versions as in docs/TECH_STACK.md.
+  RUSTUP_TOOLCHAIN: 1.100.1
+  CARGO_ABOUT_VERSION: 0.9.3
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  version:
+    name: Tag matches the version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+        run: ./packaging/version.ps1 -Tag $env:TAG
+
+  check:
+    name: Format, lint and tests
+    needs: version
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Windows Server lacks the video functions that our programs load at the start.
+      - name: Install Media Foundation
+        run: |
+          $result = Install-WindowsFeature Server-Media-Foundation
+          $result | Format-List Success, RestartNeeded, ExitCode
+          if (-not (Test-Path "$env:SystemRoot/System32/mfplat.dll")) { throw 'Media Foundation is missing.' }
+      - run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component rustfmt,clippy
+      - run: ./check.ps1
+
+  package:
+    name: Build and pack
+    needs: version
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+      - run: cargo install --locked cargo-about@$env:CARGO_ABOUT_VERSION --features cli
+      - run: ./packaging/package.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: target/release-files/
+          if-no-files-found: error
+          retention-days: 7
+
+  # The only job that may write, and it runs none of our code or that of libraries.
+  publish:
+    name: Publish the release
+    if: github.event_name == 'push'
+    needs: [check, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: release-files
+      - name: Publish
+        working-directory: release-files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          sha256sum --check SHA256SUMS.txt
+          options=()
+          # A version such as 0.2.0-rc.1 is never offered as the latest one.
+          if [[ "$TAG" == *-* ]]; then options+=(--prerelease); fi
+          # An existing release is never changed: this fails if there is one.
+          gh release create "$TAG" --verify-tag --title "Scanner $TAG" --generate-notes "${options[@]}" -- *

@@ -1,0 +1,17 @@
+Libraries in Scanner
+
+The program contains the libraries below, each under the licence shown with it.
+The folder "licences" holds further notices for the interface kit and the fonts.
+
+{{#each licenses}}
+================================================================================
+{{{name}}}
+
+Used by:
+{{#each used_by}}
+  {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}}  {{{crate.repository}}}{{/if}}
+{{/each}}
+
+{{{text}}}
+
+{{/each}}
