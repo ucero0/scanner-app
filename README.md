@@ -10,6 +10,7 @@ A 3D scanning app in Rust. It talks directly to the scanner over USB, without th
 | [docs/devices/METROY_ULTRA.md](docs/devices/METROY_ULTRA.md) | Everything about the MetroY Ultra: connections, commands, scan modes, data, calibration and measured results |
 | [docs/devices/TURNTABLE.md](docs/devices/TURNTABLE.md) | The turntable's commands and answers |
 | [docs/ADDING_A_SCANNER.md](docs/ADDING_A_SCANNER.md) | How to support another scanner |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Layers, ports and commands, and where new code goes |
 | [docs/TECH_STACK.md](docs/TECH_STACK.md) | Technologies, project layout and technical rules |
 | [docs/ALGORITHMS.md](docs/ALGORITHMS.md) | Optics, tracking and surface methods we write ourselves |
 | `research/` | Notes and evidence about the scanner and its SDK. On this PC only, not in Git |

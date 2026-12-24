@@ -17,7 +17,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | Epic | Stories | Status |
 |---|---|---|
 | [0. Research](#epic-0-research) | R-01 to R-12 | ✅ Done |
-| [1. Project setup](#epic-1-project-setup) | S-01 to S-04 | S-01 to S-03 done |
+| [1. Project setup](#epic-1-project-setup) | S-01 to S-05 | S-01 to S-03 done |
 | [2. Scanner connection](#epic-2-scanner-connection-and-commands) | D-01 to D-08 | D-02 to D-04 done; D-01, D-05 to D-08 in progress |
 | [3. Video capture](#epic-3-video-capture) | V-01 to V-05 | V-01 done; V-02 to V-04 in progress |
 | [4. Recording and replay](#epic-4-recording-and-replay) | P-01 to P-03 | P-01, P-02 done |
@@ -91,6 +91,20 @@ As a user, I want the code that can change my scanner to be proven correct, so t
 - [ ] Proven: no setting can produce a register or value outside the approved table.
 - [ ] Proven: reading USB replies and frame headers never crashes, for any bytes up to a stated length.
 - [ ] One command runs all proofs, and the guide says when to run it.
+
+### S-05 ⬜ P2: SolidCraft's architecture
+As a developer, I want the app built like SolidCraft, so that every part has one place, the window and the command line do the same, and both apps can be joined one day. *The target, its rules and today's gaps are in [ARCHITECTURE.md](ARCHITECTURE.md), decided 2026-12-24.*
+
+Each step is a change of its own. The app behaves the same after it, `check.ps1` passes, and the fixed gaps are removed from the document.
+- [ ] 1. **Check:** `check.ps1` fails on a dependency that the layers don't allow. Today's gaps are listed as exceptions, and that list may only get shorter.
+- [ ] 2. **Scanner port:** the traits and general types are in `device-api`, without `hidapi` and `windows`, also in their errors. `recording` no longer uses `device`. [ADDING_A_SCANNER.md](ADDING_A_SCANNER.md) is updated.
+- [ ] 3. **Scanner passed in:** `scanning` gets the scanner and its video through the port `Scanners`, and no longer uses `device`.
+- [ ] 4. **Turntable port:** the Bluetooth part is in `turntable-bluetooth`, and `Remote` gets its `Link` passed in.
+- [ ] 5. **Engine:** the scan, the part, the library and the scan with the turntable are in `engine`, with their tests, typed errors and no `egui`. Clouds are still prepared for the graphics card on another thread, so the window doesn't freeze.
+- [ ] 6. **Commands in the window:** ribbon, cards and Browser only send commands and read the session. Presses of the scanner's buttons arrive as events. The window asks the questions, such as the one about an unsaved scan.
+- [ ] 7. **Commands in `cli`:** `part`, `turn-scan` and laser scans run through `engine`, and `recording` owns the turn-scan folders. `--allow-laser` follows from the command's effect.
+- [ ] Results are unchanged: files made before and after from the same recordings are identical.
+- [ ] Connecting, laser scan, pause, all four buttons, the turntable, HD and closing during a scan still work with the real devices.
 
 ## Epic 2: Scanner connection and commands
 

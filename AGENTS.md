@@ -15,6 +15,7 @@ The `research/` folder is **not in Git**, because it holds decompiled code and t
 | You need | Read |
 |---|---|
 | What to build, order, status, open questions | [docs/USER_STORIES.md](docs/USER_STORIES.md) |
+| Layers, ports, commands, where new code goes | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | Libraries, versions, project layout, technical rules | [docs/TECH_STACK.md](docs/TECH_STACK.md) |
 | Everything about the MetroY Ultra: commands, scan modes, data, calibration, results | [docs/devices/METROY_ULTRA.md](docs/devices/METROY_ULTRA.md) |
 | How to support another scanner | [docs/ADDING_A_SCANNER.md](docs/ADDING_A_SCANNER.md) |
@@ -27,6 +28,22 @@ The `research/` folder is **not in Git**, because it holds decompiled code and t
 | Raw evidence: decompiled code, extracted tables | `research/re-work/` (over 7,000 files: search it, don't read it whole) |
 
 Which sections of the SDK reference are useful, and where Revo Scan keeps its data on this PC, is in [METROY_ULTRA.md](docs/devices/METROY_ULTRA.md), sections 14 and 16. **Treat Revo Scan's data as read-only.**
+
+## Architecture
+
+The app follows SolidCraft's architecture: a layered modular monolith with ports and adapters, where everything a user can do is a command. **Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before you add a crate, a dependency between crates, a trait or a command.** In short:
+
+- **Depend only downwards:** `app` and `cli` → `engine` → `scanning` → `part`, `recording` → `recon`, `tracking`, `alignment`, `turntable` → `device-api`, `calibration`, `fusion`. The document lists exactly what each crate may use.
+- **Hardware stays behind our traits.** Only adapters use `hidapi` or `windows`, and only `main.rs` chooses an adapter.
+- **No interface code below `app`:** no `egui`, `wgpu` or SolidCraft kit, not even an `egui::Context` as a parameter.
+- **What a user can do is a typed command in `engine`,** never logic in a panel, a button or `cli`. Commands don't ask questions or open windows, and they state whether they light the laser or move the table.
+- **The engine is not a safety check.** Limits stay where commands are sent to the device, see below.
+
+**The code is on its way there** (story S-05): `engine`, `device-api` and `turntable-bluetooth` don't exist yet.
+
+- Don't add to the gaps listed in the document. Put new logic where it can move easily: in a module without `egui` and without direct hardware calls.
+- Move existing code only as a step of S-05, not along with other work. A step changes no behaviour.
+- When a step is done, remove its gaps from the document and update the layout in `docs/TECH_STACK.md`.
 
 ## Scanner safety
 
@@ -60,11 +77,11 @@ The turntable moves real objects:
 
 - **Names say what things are.** Use full words and include units where they matter (`baseline_mm`).
 - **One job per function and module.** Split a function when its parts need separate explanations.
-- **Keep it simple.** Build what the current story needs. No unused options, layers or "for later" code.
+- **Keep it simple.** Build what the current story needs. No unused options, "for later" code, or layers beyond those in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - **Don't repeat knowledge.** A limit, layout or constant lives in one place. Two similar lines are fine.
 - **Make wrong states impossible.** Prefer enums and checked types, like `RegisterWrite`, over loose numbers, text and flags.
 - **Handle every error.** Return a typed error that tells the user what to do. No `unwrap` outside tests; never ignore an error silently.
-- **Separate logic from hardware.** Keep USB, files and time at the edges, so the logic can be tested without a scanner.
+- **Separate logic from hardware.** Keep USB, files and time at the edges, as [Architecture](#architecture) says, so the logic can be tested without a scanner.
 - **Comments explain why**, not what. Link the story or reference section for scanner facts.
 - **Leave no dead code**, commented-out code or debug prints. Match the style around you.
 - **Keep `unsafe` in as few files as possible**, each use with a `SAFETY` comment saying why it is sound.

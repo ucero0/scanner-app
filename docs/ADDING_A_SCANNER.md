@@ -2,6 +2,8 @@
 
 The app knows scanners only through a few general traits. Everything about one model is in its own folder in the `device` crate, and one line registers it. The window, the command line, recordings and all calculations then work with it unchanged.
 
+> This describes the code today. Story [S-05](USER_STORIES.md#s-05--p2-solidcrafts-architecture) moves the traits and general types to `device-api`, and only `main.rs` will use the list of models. The folder and the one line for a new scanner stay in `device`. See [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ```mermaid
 flowchart LR
     A["app, cli, scanning, recording"] -->|"general traits"| M["model.rs"]
