@@ -27,8 +27,10 @@ It is a **layered modular monolith**: one program, made of crates with clear bor
 | | `tracking` | Scanner position and marker map | `recon`, `calibration` |
 | | `alignment` | Fits scans of a moved object together | `recon` |
 | | `turntable` | Approved turntable commands, their logic, and the port `Link` | – |
+| | `update` | Finds, checks and installs a new version of the app, and the port `Web` | – |
 | **L1** Adapters | `device` | Scanners over USB and video, one folder per model | `device-api`, `calibration` |
 | | `turntable-bluetooth` | `Link` over Bluetooth | `turntable` |
+| | `update-web` | `Web` over HTTPS | `update` |
 | **L0** Basics | `device-api` | The scanner's ports, and general frames, settings and errors | `calibration` |
 | | `calibration` | Camera geometry | – |
 | | `fusion` | Clouds, merging, later meshes, and their files | – |
@@ -41,7 +43,7 @@ Rules:
 2. **Nothing below L5 knows the interface.** No `egui`, `eframe`, `wgpu`, `winit` or SolidCraft kit, not even as a parameter. If calculations move to the graphics card, they get a crate `gpu` in L5, as in SolidCraft. The measuring crate keeps the tested CPU version and a port, and `main.rs` passes the GPU version in, so that it can share data with the 3D view.
 3. **Only adapters touch hardware.** `hidapi` and the `windows` crate appear nowhere else.
 4. **Only `main.rs` of `app` and `cli` names an adapter.** It creates it and passes it down as a port. Hardware diagnostics in `cli` get it from there too.
-5. **Each file format has one owner:** clouds and later meshes (PLY, STL, OBJ) `fusion`, parts `part`, recordings and turn-scan folders `recording`, window settings `app`. No other crate reads or writes that format.
+5. **Each file format has one owner:** clouds and later meshes (PLY, STL, OBJ) `fusion`, parts `part`, recordings and turn-scan folders `recording`, window settings `app`, releases `update`. No other crate reads or writes that format.
 6. **Crates hide their insides.** Modules are private, and `lib.rs` lists what others may use.
 
 `check.ps1` enforces rules 1 to 3 with [layers.rs](../crates/layers/tests/layers.rs), which has the same table and a list of today's gaps. A new crate needs a row in both. Rules 4 to 6 are inside crates, so a reviewer has to check them.
@@ -74,6 +76,7 @@ A port is a trait that belongs to **our** side and says what we need. An adapter
 | `Scanners`, `Video` | Finds and connects a scanner, and starts its video. It also knows which model a recording is from | `UsbScanners` in `device`, made-up ones in tests |
 | `FrameSource`, `LiveSource` | Frames, live or recorded | The scanner, `SessionReader`, a fake in tests |
 | `Link` | Messages to the turntable | `turntable-bluetooth`, `Simulator` |
+| `Web` | Reads the releases on GitHub | `Https` in `update-web`, `FakeWeb` in tests |
 | `Wake`, a callback | Tells the program that something changed | `request_repaint` in `app`, a channel in `cli` |
 
 - **A port uses our words**, such as `set_brightness`. No port contains the register numbers or file names of one scanner; `file_names` only asks the model for them.
@@ -95,6 +98,7 @@ session.execute(PartCommand::Merge(Merge { spacing }).into())?;
 | `scan.` | `new`, `start`, `pause`, `resume`, `stop`, `save`, `open`, `hd_turn`, `join_shots`, `join_recording`, `set_method`, `set_surface`, `set_brightness`, `set_range`, `restore` |
 | `turntable.` | `connect`, `cancel_connecting`, `disconnect`, `use`, `set_turn_speed`, `turn`, `turn_back`, `tilt`, `level`, `stop` |
 | `part.` | `open`, `close`, `add_scan`, `read_to_click`, `add_by_points`, `remove_scan`, `merge`, `delete_merge`, `align_origin`, `reset_origin` |
+| `update.` | `check`, `download`, `cancel`, `install`. Except for `cancel`, refused beside a scan, the scanner or a moving table, see [UPDATES.md](UPDATES.md) |
 
 Rules:
 
@@ -127,6 +131,7 @@ sequenceDiagram
 - Video queues have a fixed size, and capture never waits: when calculations are slow, frames are dropped and counted.
 - Events carry data, such as points and markers. `app` prepares them for the graphics card, on a thread of its own when that takes long.
 - A scan has parts: one laser scan, which can be paused, and any number of turns in HD. After each turn of the table it is paused (`TurnEnded`), and `scan.resume` or `scan.hd_turn` adds the next part. `scan.stop` joins them all by their markers into one cloud (`Complete`).
+- `update.install` only hands the new version over. `main.rs` puts it in place after `Session` is dropped.
 - Dropping `Session` ends the scan, turns the laser off and stops the table, in that order.
 
 ## Where does new code go?
@@ -134,7 +139,7 @@ sequenceDiagram
 | It… | Goes in |
 |---|---|
 | is true for one scanner only | `device/src/<model>/` |
-| talks to USB, video or Bluetooth | an adapter |
+| talks to USB, video, Bluetooth or the internet | an adapter |
 | calculates from images, points or positions | `recon`, `tracking`, `alignment` or `fusion` |
 | turns a stream of frames into a cloud | `scanning` |
 | changes what a part contains | `part` |

@@ -79,11 +79,59 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The only job that sees the signing key. It runs none of our code or that of libraries.
+  sign:
+    name: Sign
+    if: github.event_name == 'push'
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: release-files
+      - name: Sign the list of files
+        env:
+          SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          public_key=$(grep -oE 'RW[A-Za-z0-9+/]{54}' crates/update/src/key.rs || true)
+          if [[ -z "$SIGNING_KEY" ]]; then
+            if [[ -n "$public_key" ]]; then
+              echo "::error::The app expects signed releases, but the secret UPDATE_SIGNING_KEY is missing."
+              exit 1
+            fi
+            echo "::warning::There is no signing key yet, so this release is not signed."
+            exit 0
+          fi
+          sudo apt-get update --quiet
+          sudo apt-get install --yes --quiet minisign
+          sums=release-files/SHA256SUMS.txt
+          umask 077
+          printf '%s\n' "$SIGNING_KEY" > "$RUNNER_TEMP/key"
+          # The comment is signed too. The app accepts it only for the version that it names.
+          minisign -S -s "$RUNNER_TEMP/key" -m "$sums" -t "Scanner $TAG" < /dev/null
+          rm "$RUNNER_TEMP/key"
+          if [[ -n "$public_key" ]]; then minisign -V -P "$public_key" -m "$sums"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-signature
+          path: release-files/SHA256SUMS.txt.minisig
+          if-no-files-found: ignore
+          retention-days: 7
+
   # The only job that may write, and it runs none of our code or that of libraries.
   publish:
     name: Publish the release
     if: github.event_name == 'push'
-    needs: [check, package]
+    needs: [check, package, sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -94,7 +142,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-files
+          pattern: release-*
+          merge-multiple: true
           path: release-files
       - name: Publish
         working-directory: release-files

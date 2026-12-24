@@ -37,6 +37,16 @@ pub enum Command {
     ToggleOrigin,
     ToggleTheme,
     UseMouse(Preset),
+    /// Asks GitHub for a newer version and shows the answer.
+    LookForUpdate,
+    /// Whether the app asks by itself.
+    ToggleUpdateChecks,
+    /// The button in the title bar goes away until the next version.
+    SkipUpdate,
+    /// It goes away for some days.
+    PostponeUpdate,
+    /// Closes the app and starts the new version.
+    InstallUpdate,
 }
 
 impl<T: Into<engine::Command>> From<T> for Command {
@@ -55,6 +65,7 @@ pub enum Card {
     Merge,
     Body(BodyId),
     Preferences,
+    Update,
 }
 
 /// A body: a point cloud on screen.

@@ -1,9 +1,9 @@
 //! The bar at the top of the window. It replaces the one of Windows.
 
-use eframe::egui::{Align2, FontId, Rect, Sense, Ui, pos2, vec2};
+use eframe::egui::{Align2, FontId, Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 use solidcraft_theme::Tokens;
 use solidcraft_ui_kit::window_chrome::TitleBar;
-use solidcraft_ui_kit::{icons, type_face};
+use solidcraft_ui_kit::{app_bar, icons, type_face};
 
 use crate::commands::{Card, Command};
 
@@ -13,8 +13,14 @@ const ICON: f32 = 18.0;
 const BUTTON: f32 = 26.0;
 const GAP: f32 = 8.0;
 
-/// `document` is what is open.
-pub fn show(ui: &mut Ui, bar: Rect, document: &str, can_save: bool) -> Option<Command> {
+/// `document` is what is open, and `update` the text of the button for a new version.
+pub fn show(
+    ui: &mut Ui,
+    bar: Rect,
+    document: &str,
+    can_save: bool,
+    update: Option<&str>,
+) -> Option<Command> {
     let tokens = Tokens::get();
     ui.painter().rect_filled(bar, 0.0, tokens.app_bar);
     let window = TitleBar {
@@ -56,7 +62,19 @@ pub fn show(ui: &mut Ui, bar: Rect, document: &str, can_save: bool) -> Option<Co
         if button(ui, settings, "settings", "Preferences") {
             command = Some(Command::Toggle(Card::Preferences));
         }
-        let room = Rect::from_min_max(pos2(x, area.top()), pos2(settings.left(), area.bottom()));
+        let mut end = settings.left();
+        if let Some(label) = update {
+            let size = vec2(
+                app_bar::chip_width(ui.ctx(), Some(label)),
+                app_bar::PILL_HEIGHT,
+            );
+            let place = Rect::from_min_size(pos2(end - GAP - size.x, middle - size.y / 2.0), size);
+            if update_button(ui, place, label) {
+                command = Some(Command::Toggle(Card::Update));
+            }
+            end = place.left() - GAP;
+        }
+        let room = Rect::from_min_max(pos2(x, area.top()), pos2(end, area.bottom()));
         document_tab(ui, room, document, &tokens);
     });
     if let Some(action) = action {
@@ -79,6 +97,18 @@ fn button(ui: &mut Ui, area: Rect, icon: &str, label: &str) -> bool {
     let place = Rect::from_center_size(area.center(), vec2(ICON, ICON));
     icons::paint_ink(ui.painter(), place, icon, ink);
     response.on_hover_text(label).clicked()
+}
+
+fn update_button(ui: &mut Ui, area: Rect, label: &str) -> bool {
+    let tokens = Tokens::get();
+    let response = ui.interact(area, ui.scope_id().with("update"), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+    let lift = if response.hovered() { 1.0 } else { 0.0 };
+    let (fill, ink) = (tokens.accent, tokens.on_accent);
+    app_bar::paint_chip_with_ink(ui, area, fill, ink, "update", Some(label), lift, 0.0);
+    response
+        .on_hover_text("A new version of this app")
+        .clicked()
 }
 
 fn document_tab(ui: &Ui, room: Rect, document: &str, tokens: &Tokens) {

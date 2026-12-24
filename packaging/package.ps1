@@ -35,6 +35,8 @@ if ($LASTEXITCODE -ne 0) { throw 'A licence is missing or not in packaging/about
 Write-Host "== build $version"
 # With the C runtime inside, the program needs no Visual C++ package on other PCs.
 $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-static'
+# Only a release looks for newer versions (crates/app/src/updating.rs).
+$env:SCANNER_RELEASE = '1'
 cargo build --release --locked -p app --target $target
 if ($LASTEXITCODE -ne 0) { throw 'The build failed.' }
 $program = Join-Path $folder 'scanner-app.exe'

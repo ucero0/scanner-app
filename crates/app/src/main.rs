@@ -32,10 +32,13 @@ mod timeline;
 mod title_bar;
 mod tracking_warning;
 mod turntable_panel;
+mod update_card;
+mod updating;
 mod viewer;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::mpsc::channel;
 
 use anyhow::{Result, anyhow};
 use device::UsbScanners;
@@ -43,6 +46,7 @@ use eframe::egui;
 
 use turntable::{Link, TurntableError};
 use turntable_bluetooth::BluetoothLink;
+use update_web::Https;
 use viewer::Viewer;
 
 /// Bits per pixel for sorting points by distance.
@@ -55,6 +59,9 @@ fn connect_turntable(is_wanted: &dyn Fn() -> bool) -> Result<Box<dyn Link>, Turn
 fn main() -> Result<()> {
     // The app is still useful without a log.
     let log_problem = log_file::start().err();
+    let (installer, installs) = channel();
+    let updates = updating::updates(Arc::new(Https::new()));
+    let problem = updating::problem_before().or(log_problem);
     let file = std::env::args_os().nth(1).map(PathBuf::from);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -73,14 +80,13 @@ fn main() -> Result<()> {
             let scanners = Arc::new(UsbScanners);
             let window = context.egui_ctx.clone();
             ctrlc::set_handler(move || window.send_viewport_cmd(egui::ViewportCommand::Close))?;
-            Ok(Box::new(Viewer::new(
-                context,
-                scanners,
-                connect_turntable,
-                file,
-                log_problem,
-            )?))
+            let mut viewer = Viewer::new(context, scanners, connect_turntable, file, problem)?;
+            if let Some(updates) = updates {
+                viewer.offer_updates(updates, installer);
+            }
+            Ok(Box::new(viewer))
         }),
     )
-    .map_err(|e| anyhow!("could not open the window: {e}"))
+    .map_err(|e| anyhow!("could not open the window: {e}"))?;
+    updating::finish(&installs)
 }

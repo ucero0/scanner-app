@@ -19,6 +19,8 @@ pub struct Preferences {
     pub shows_grid: bool,
     pub shows_origin: bool,
     pub origin_eyes: OriginEyes,
+    /// Asks GitHub at the start and once a day whether there is a newer version.
+    pub looks_for_updates: bool,
 }
 
 impl Default for Preferences {
@@ -29,6 +31,7 @@ impl Default for Preferences {
             shows_grid: true,
             shows_origin: true,
             origin_eyes: OriginEyes::default(),
+            looks_for_updates: true,
         }
     }
 }
@@ -64,6 +67,7 @@ mod tests {
             shows_grid: false,
             shows_origin: false,
             origin_eyes: OriginEyes::default().with(OriginItem::XY, true),
+            looks_for_updates: false,
         };
         let text = toml::to_string(&chosen).unwrap();
         assert_eq!(toml::from_str::<Preferences>(&text).unwrap(), chosen);

@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::Sender;
 
 use device_api::{Button, LaserPattern, Scanners};
 use eframe::egui::{self, Align2, Id, Rect, Ui, vec2};
@@ -9,7 +10,7 @@ use eframe::egui_wgpu::{RenderState, depth_format_from_bits};
 use engine::library::{self, Entry, Kind};
 use engine::{
     Adding, EngineError, Event, JoinNews, Method, Notice, PartCommand, Phase, Refusal, ScanCommand,
-    Session, Source, Table, TurntableCommand,
+    Session, Source, Table, TurntableCommand, UpdateCommand,
 };
 use fusion::Cloud;
 use nalgebra::Point3;
@@ -19,6 +20,7 @@ use scanning::{Progress, ShotUpdate};
 use solidcraft_theme::Tokens;
 use solidcraft_ui_kit::{self as ui_kit, SHELL_GAP, window_chrome};
 use turntable::{Connect, Status};
+use update::{Staged, Updates};
 
 use crate::browser_panel::{
     self, Action, BrowserPanel, Choice, Feature, Item, Line, Owner, bodies_line, origin_lines,
@@ -42,6 +44,7 @@ use crate::settings_file;
 use crate::status_bar::{self, with_spaces};
 use crate::timeline::{self, Timeline};
 use crate::turntable_panel::TurntablePanel;
+use crate::update_card::{self, UpdatePanel};
 use crate::{
     DEPTH_BITS, cloud_card, distance_gauge, forms, look, navigation, scan_card, title_bar,
     tracking_warning,
@@ -92,6 +95,7 @@ pub struct Viewer {
     tool: Option<Motion>,
     uploader: Uploader,
     graphics_card: String,
+    update: UpdatePanel,
 }
 
 impl Viewer {
@@ -142,6 +146,7 @@ impl Viewer {
             tool: None,
             uploader: Uploader::new(render, depth_format),
             graphics_card: render.adapter.get_info().name,
+            update: UpdatePanel::new(),
         };
         viewer.refresh();
         if let Some(problem) = problem {
@@ -152,6 +157,34 @@ impl Viewer {
             viewer.open(file);
         }
         Ok(viewer)
+    }
+
+    /// See [`Session::offer_updates`].
+    pub fn offer_updates(&mut self, updates: Updates, installer: Sender<Staged>) {
+        self.session.offer_updates(updates, installer);
+    }
+
+    fn look_for_due_update(&mut self, context: &egui::Context) {
+        if self.preferences.looks_for_updates
+            && let Some(check) = self.update.due(context, &self.session)
+        {
+            self.send(check);
+        }
+    }
+
+    /// The window closes as always, and `main.rs` installs the new version after that.
+    fn install_update(&mut self, context: &egui::Context) {
+        let discards = self.asks_to_discard;
+        if self.send(UpdateCommand::Install { discards }) {
+            context.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    fn hide_update(&mut self, is_forever: bool) {
+        self.card = None;
+        if let Err(error) = self.update.hide(self.session.updater(), is_forever) {
+            self.warn(format!("Could not save that choice: {error:#}"));
+        }
     }
 
     /// **Connects the turntable if it was in use.** Nothing moves.
@@ -645,6 +678,21 @@ impl Viewer {
                 mouse,
                 ..self.preferences
             }),
+            Command::LookForUpdate => {
+                if self.send(UpdateCommand::Check) {
+                    self.card = Some(Card::Update);
+                }
+            }
+            Command::ToggleUpdateChecks => {
+                let looks_for_updates = !self.preferences.looks_for_updates;
+                self.prefer(Preferences {
+                    looks_for_updates,
+                    ..self.preferences
+                });
+            }
+            Command::SkipUpdate => self.hide_update(true),
+            Command::PostponeUpdate => self.hide_update(false),
+            Command::InstallUpdate => self.install_update(context),
             Command::ToggleTheme => {
                 let is_dark = !self.preferences.is_dark;
                 look::set_dark(context, is_dark);
@@ -990,6 +1038,7 @@ impl Viewer {
             Card::Merge => ("merge", "Merge Bodies"),
             Card::Body(_) => ("point", "Edit Point Cloud"),
             Card::Preferences => ("settings", "Preferences"),
+            Card::Update => ("update", "Update"),
         };
         let corner = view.right_top() + vec2(-SHELL_GAP, navigation::COMPASS_ROOM);
         // Another id for another width, so that it stays at the edge of the view.
@@ -1023,7 +1072,11 @@ impl Viewer {
             }
             Card::Preferences => {
                 commands.extend(preference_rows(ui, &self.preferences, &self.graphics_card));
+                if self.session.updater().is_possible() {
+                    commands.extend(update_rows(ui, &self.preferences));
+                }
             }
+            Card::Update => update_card::rows(ui, &self.session, &mut commands),
         });
         for command in commands {
             self.run(command, context);
@@ -1186,6 +1239,23 @@ fn preference_rows(ui: &mut Ui, preferences: &Preferences, graphics_card: &str) 
     command
 }
 
+fn update_rows(ui: &mut Ui, preferences: &Preferences) -> Option<Command> {
+    ui_kit::value_row(ui, "Version", env!("CARGO_PKG_VERSION"));
+    let mut command = None;
+    let is_on = preferences.looks_for_updates;
+    if ui_kit::checkbox_row(ui, "updates", "Look for Updates", is_on) {
+        command = Some(Command::ToggleUpdateChecks);
+    }
+    forms::note(
+        ui,
+        "Asks GitHub at the start and once a day. Nothing is loaded by itself.",
+    );
+    if ui_kit::button(ui, "Check for Updates", ui_kit::Button::Normal).clicked() {
+        command = Some(Command::LookForUpdate);
+    }
+    command
+}
+
 /// For the status bar, while a scan would use the table.
 fn table_connection(table: &Table) -> Option<(&'static str, bool)> {
     table.is_used().then(|| match table.status() {
@@ -1236,6 +1306,7 @@ impl eframe::App for Viewer {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.receive(ui.ctx());
         self.choose_awaited_hd_turn();
+        self.look_for_due_update(ui.ctx());
         self.part.show_ready(&self.uploader);
         match self.part.take_added(self.session.part()) {
             // The part can be a new one.
@@ -1266,7 +1337,9 @@ impl eframe::App for Viewer {
         bar("title", title_bar::HEIGHT).show(ui, |ui| {
             let area = ui.max_rect();
             let can_save = self.session.scan().can_save();
-            commands.extend(title_bar::show(ui, area, &self.document(), can_save));
+            let update = self.update.offer(self.session.updater());
+            let (document, update) = (self.document(), update.as_deref());
+            commands.extend(title_bar::show(ui, area, &document, can_save, update));
         });
         bar("ribbon", ribbon::HEIGHT).show(ui, |ui| {
             let area = ui.max_rect();

@@ -29,6 +29,8 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 turntable.workspace = true
 turntable-bluetooth.workspace = true
+update.workspace = true
+update-web.workspace = true
 
 [dev-dependencies]
 device-api = { workspace = true, features = ["other-scanner"] }

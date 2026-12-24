@@ -17,21 +17,26 @@ clap = { version = "4.6.10", features = ["derive"] }
 bytemuck = { version = "1.25.2", features = ["derive"] }
 crossbeam-channel = "0.5.17"
 ctrlc = "3"
-eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "wgpu"] }
+eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "links", "wgpu"] }
 fs4 = "1.1.1"
 hidapi = { version = "2.6.7", default-features = false, features = ["windows-native"] }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 nalgebra = "0.35.0"
 rayon = "1.12.0"
+minisign-verify = "0.3.2"
+semver = "1.0.28"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sha2 = "0.11.3"
 tempfile = "3"
 thiserror = "2.0.21"
 toml = "1.2.3"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+ureq = { version = "3.6.0", default-features = false, features = ["native-tls-no-default", "win-system-proxy"] }
 windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Diagnostics_ToolHelp"] }
 windows-core = "0.101.0"
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 alignment = { path = "crates/alignment" }
 calibration = { path = "crates/calibration" }
@@ -46,6 +51,8 @@ scanning = { path = "crates/scanning" }
 tracking = { path = "crates/tracking" }
 turntable = { path = "crates/turntable" }
 turntable-bluetooth = { path = "crates/turntable-bluetooth" }
+update = { path = "crates/update" }
+update-web = { path = "crates/update-web" }
 
 # SolidCraft's interface kit (vendor/README.md).
 solidcraft-theme = { path = "vendor/solidcraft/crates/theme" }
