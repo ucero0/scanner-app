@@ -664,7 +664,7 @@ As a developer, I want a version tag to build and publish the app, so that every
 - [ ] The zip starts on a PC without developer tools.
 
 ### Q-05 ⬜ P2: Updates in the app
-As a user, I want the app to offer me a new version, so that I don't have to look for it. *The proposal is in [UPDATES.md](UPDATES.md). It is not agreed yet, and needs a public place for the releases.*
+As a user, I want the app to offer me a new version, so that I don't have to look for it. *The proposal is in [UPDATES.md](UPDATES.md). It is not agreed yet.*
 - [ ] A newer release shows a button in the title bar, with its notes, and can be skipped or put off.
 - [ ] Nothing is downloaded or replaced without a click.
 - [ ] Nothing starts or goes on during a scan, with the camera open or while the table moves.

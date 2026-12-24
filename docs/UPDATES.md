@@ -55,15 +55,9 @@ This program controls a laser and a motor, so the signature is worth it from the
 
 New libraries, by their newest version on 2026-12-24: `ureq` 3.6.0 (HTTPS), `sha2` 0.11.3, `minisign-verify` 0.3.2, `zip` 9.10.1. `semver` 1.0.28 and `serde_json` are already used. All but `serde_json` are in SolidCraft's updater too.
 
-## The repository must be public
+## The repository is public
 
-It was private on 2026-12-24. GitHub answers "not found" to anybody without a login for a private repository, so the app could not see its releases. **A token in the app is no way out:** anybody with the program could take it out and read the repository.
-
-| Choice | Result |
-|---|---|
-| **Make this repository public** | Simplest, and SolidCraft's way. The whole history becomes visible, also later mistakes |
-| A second, public repository only for releases | The code stays private. The workflow then needs a secret that may write there |
-| Stay private | No updates in the app; download by hand with a GitHub login |
+It was made public on 2026-12-24, so the app can read the releases without a login. If it ever becomes private again, GitHub answers "not found" and the updates stop. **Never put a token in the app to get around that:** anybody with the program could take it out. A second, public repository only for releases would be the way.
 
 ## Work folder of an installed copy
 
