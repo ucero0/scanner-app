@@ -316,11 +316,11 @@ Stop: `0xb04 0` → `0xb01 0` → `0xb05 0`, as in the laser modes.
 
 Then the app sends `0x484 1` for each frame, and one frame comes back about 0.7 seconds later. If none comes within 2 seconds, it asks again, up to 5 times. At the end it sends `0x481 1` after the stop commands, and `0x483` right before the camera closes, see below. Revo Scan sends more before each shot (5c), but it isn't needed.
 
-**How Revo Scan changes between HD and laser** 📄 (its log, and the SDK's `CameraDevice::stopStream` for camera type 36). Our app does the same since 2026-12-24, not yet tried on the scanner:
+**How Revo Scan changes between HD and laser** 📄 (its log, and the SDK's `CameraDevice::stopStream` for camera type 36). Our app does the same since 2026-12-24. Steps 1, 2 and 4 ran on the scanner; step 3 in this order has not:
 
 1. Light off: `0xb01 0` → `0xb05 0`. After shots, `0x481 1`.
 2. `0x483` right before the depth video closes. Before 2026-12-24 our app closed it while it ran.
-3. Close the depth camera, then the colour camera, about 0.5 seconds each.
+3. Close the depth camera, then the colour camera, about 0.5 seconds each: cancel the open reads (`Flush`), release the reader, `Stop`, `Shutdown`. The whole video connection goes, while the command channel can stay. The SDK then waits 2 seconds before it opens video. Code: `close` in [video.rs](../../crates/device/src/video.rs).
 4. Open the other mode and send no setting. The first frame comes after 13 to 15 seconds (section 2).
 5. Only then send the start sequence. No `0x481 1` is needed for the laser video.
 
@@ -703,7 +703,7 @@ So one shot at a high step shows a white and a black object, but only at 1600x12
 
 | What happens | What we know |
 |---|---|
-| The PC's USB controller resets and all USB devices drop out for some seconds | Seen on 2026-12-23 at 09:35:28 and on 2026-12-24 at 11:18:38 (Windows event USBXHCI 50), both after the camera was opened again. The second time it had been closed for 44 seconds, so waiting doesn't prevent it. Cause not proven. Our app therefore keeps the camera open in pauses and between scans |
+| The PC's USB controller resets and all USB devices drop out for some seconds | Seen on 2026-12-23 at 09:35:28 and on 2026-12-24 at 11:18:38 (Windows event USBXHCI 50), both after the camera was opened again. The second time it had been closed for 44 seconds, so waiting doesn't prevent it. Bluetooth and an external drive dropped out in the same way on 2026-12-24 at 14:00:42 and 14:09:26, both when laser video followed HD. Cause not proven. Until then our app closed the camera without stopping its video first (section 5a), which may be the reason. Our app therefore keeps the camera open in pauses and between scans |
 | The cable is pulled in a pause | Windows reports `0xC00D3EA2` for the camera and error 1167 for commands. Our app closes the camera and pauses. After plugging in, Continue sends the whole start again, which worked at the first try |
 | No video for 2 seconds, or an incomplete image | Treated the same way |
 | The scanner sends no video after HD | See section 15 |
@@ -725,7 +725,7 @@ After a restart the scanner is back at its own start settings, with a dim laser,
 | Question | How to find out |
 |---|---|
 | Are Revo Scan's values for shiny metal better than ours? | Compare both on a shiny object |
-| Does the scanner still stop sending video when a laser mode follows HD? It did three times out of three on 2026-12-23 and 24. We found two differences from Revo Scan (section 5a): our app gave up after 5 seconds, in the middle of the change of mode, and it closed the HD video without pausing it. Both are corrected, not yet tried on the scanner. One more failure, about 4 minutes after closing Revo Scan, fits the first one if Revo Scan was in HD, which we don't know | One short HD turn, then a laser scan |
+| Does a laser mode after HD work now? It failed four times out of four on 2026-12-23 and 24. After the fourth, with the longer wait and the pause of section 5a, the first laser frame did come after 13.2 seconds, but within the next 15 seconds the computer's USB controller failed. Just before, both HD cameras had not closed: our app never cancelled its reads or stopped the video, and without a shot no frame ends a read. That is corrected and tested with a media file, not yet on the scanner. One more failure, about 4 minutes after closing Revo Scan, may be of the first kind | One short HD turn, then a laser scan. If it still fails, watch Revo Scan make the same change |
 | Can the table turn slowly during HD? | Compare a slow turn with a still table |
 | What do `0x488`, `0x48d` and `0xb07` really do? | Change one at a time and compare the images |
 | Does the HD light go off at the end? | Look at the scanner after a test |

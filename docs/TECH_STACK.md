@@ -33,7 +33,7 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Each device
 | Need | Library | Version | Notes |
 |---|---|---|---|
 | Commands over HID | `hidapi` | 2.6.7 | 1024-byte reports; Windows already has the driver |
-| Video capture | `windows` (Media Foundation) | 0.101.0 | Direct access gives raw frames with no hidden conversion |
+| Video capture | `windows` (Media Foundation) | 0.101.0 | Direct access gives raw frames with no hidden conversion. `windows-core`, same version, is needed by its macro for callbacks |
 | Turntable over Bluetooth | `windows` (Bluetooth LE) | 0.101.0 | Already used for video, and needs no `unsafe` here. `btleplug` would add an async runtime for the same Windows functions |
 | Raw bytes to structures | `bytemuck` | 1.25.2 | Frame metadata, binary files and points for the GPU |
 

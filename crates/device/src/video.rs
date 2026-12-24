@@ -2,6 +2,10 @@
 //!
 //! Frames are passed on exactly as the scanner sent them. A dedicated thread
 //! receives them, so slow processing drops frames instead of blocking capture.
+//!
+//! Windows reports each frame through a callback, so nothing hangs while a
+//! camera is silent, as Full-field HD is between shots. Closing follows the
+//! order of Revo Scan's SDK, see [`close`].
 
 #![allow(unsafe_code)]
 
@@ -10,13 +14,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError, bounded};
+use crossbeam_channel::{
+    Receiver, RecvTimeoutError, SendTimeoutError, Sender, TrySendError, bounded, unbounded,
+};
 use device_api::{RawFrame, UsbId, VideoCamera, VideoError, VideoFormat};
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{
     COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
 };
-use windows::core::{GUID, PWSTR};
+use windows::core::{GUID, HRESULT, PWSTR, Ref, implement};
 
 use crate::programs::running_program;
 
@@ -24,7 +30,12 @@ const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 /// Two seconds at full speed, or 680 MB when full. Pauses of the disk can last
 /// most of a second.
 const QUEUE_FRAMES: usize = 176;
-const STOP_PATIENCE: Duration = Duration::from_millis(500);
+/// How soon the capture thread notices that it should stop.
+const STOP_CHECK: Duration = Duration::from_millis(20);
+/// For Windows to cancel the reads that wait for a frame.
+const FLUSH_PATIENCE: Duration = Duration::from_secs(1);
+/// For the whole camera to close. Leaving it half closed is worse than waiting.
+const CLOSE_PATIENCE: Duration = Duration::from_secs(5);
 
 /// An error inside this module. It takes over those of Windows, which the
 /// general [`VideoError`] must not know.
@@ -57,15 +68,9 @@ pub fn video_formats(camera: VideoCamera) -> Result<Vec<VideoFormat>, VideoError
     thread::spawn(move || {
         let _session = Session::start()?;
         let source = open_source(camera)?;
-        let result = open_reader(&source).and_then(|reader| {
-            let types = native_types(&reader)?;
-            Ok(types.into_iter().map(|(format, _)| format).collect())
-        });
-        // Releasing the reader normally closes the source already; this covers
-        // the case where no reader could be made.
-        // SAFETY: the source is valid; shutting down twice only returns an error.
-        let _ = unsafe { source.Shutdown() };
-        result
+        let reader = open_reader(&source, None)?;
+        let types = native_types(&reader)?;
+        Ok(types.into_iter().map(|(format, _)| format).collect())
     })
     .join()
     .unwrap_or(Err(Failure(VideoError::Ended)))
@@ -76,7 +81,6 @@ pub fn video_formats(camera: VideoCamera) -> Result<Vec<VideoFormat>, VideoError
 pub struct VideoStream {
     frames: Receiver<Result<RawFrame, VideoError>>,
     stop: Arc<AtomicBool>,
-    source: SharedSource,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -86,18 +90,37 @@ impl VideoStream {
         if let Some(program) = running {
             return Err(VideoError::InUse(program));
         }
+        let format = format.clone();
+        Self::receive(VIDEO, move |callback| {
+            let source = open_source(camera)?;
+            let reader = open_reader(&source, Some(callback))?;
+            let (_, media_type) = native_types(&reader)?
+                .into_iter()
+                .find(|(f, _)| *f == format)
+                .ok_or(VideoError::UnsupportedFormat)?;
+            // Selecting one of the camera's own types avoids any conversion.
+            // SAFETY: the reader and media type are valid.
+            unsafe { reader.SetCurrentMediaType(VIDEO, None, &media_type)? };
+            Ok(Opened { reader, source })
+        })
+    }
+
+    /// `open` runs on the thread that receives the frames.
+    fn receive(
+        stream: u32,
+        open: impl FnOnce(IMFSourceReaderCallback) -> Result<Opened, Failure> + Send + 'static,
+    ) -> Result<Self, VideoError> {
         let (frames_in, frames) = bounded(QUEUE_FRAMES);
         let (ready_in, ready) = bounded(1);
         let stop = Arc::new(AtomicBool::new(false));
         let thread = thread::spawn({
-            let (format, stop) = (format.clone(), stop.clone());
-            move || capture(camera, &format, &ready_in, &frames_in, &stop)
+            let stop = stop.clone();
+            move || capture(stream, open, &ready_in, &frames_in, &stop)
         });
-        let source = ready.recv().unwrap_or(Err(VideoError::Ended))?;
+        ready.recv().unwrap_or(Err(VideoError::Ended))?;
         Ok(Self {
             frames,
             stop,
-            source,
             thread: Some(thread),
         })
     }
@@ -118,15 +141,9 @@ impl Drop for VideoStream {
         let Some(thread) = self.thread.take() else {
             return;
         };
-        if !finishes_within(&thread, STOP_PATIENCE) {
-            // The thread is waiting for a frame that never comes. Closing the
-            // camera makes Windows give up on it.
-            // SAFETY: Media Foundation sources may be shut down from any thread.
-            let _ = unsafe { self.source.0.Shutdown() };
-            if !finishes_within(&thread, STOP_PATIENCE) {
-                tracing::warn!("the camera did not stop in time");
-                return;
-            }
+        if !finishes_within(&thread, CLOSE_PATIENCE) {
+            tracing::warn!("the camera did not stop in time");
+            return;
         }
         let _ = thread.join();
     }
@@ -143,86 +160,166 @@ fn finishes_within(thread: &JoinHandle<()>, limit: Duration) -> bool {
     true
 }
 
-/// Lets the owner of a stream close a camera that its thread is waiting on.
-struct SharedSource(IMFMediaSource);
+/// A camera. Dropping it closes the connection, but doesn't stop its video.
+struct Source(IMFMediaSource);
 
-// SAFETY: Media Foundation objects are free-threaded, and this one is created
-// in the multithreaded apartment.
-unsafe impl Send for SharedSource {}
-// SAFETY: as above; the only shared use is `Shutdown`.
-unsafe impl Sync for SharedSource {}
+impl Drop for Source {
+    fn drop(&mut self) {
+        // SAFETY: the source is valid; shutting down twice only returns an error.
+        let _ = unsafe { self.0.Shutdown() };
+    }
+}
+
+/// The reader is dropped first, because it uses the source.
+struct Opened {
+    reader: IMFSourceReader,
+    source: Source,
+}
+
+/// What Windows reports about a stream.
+enum Report {
+    /// The answer to one request. `None` is an event without an image.
+    Read(Result<Option<Image>, VideoError>),
+    /// All open requests are cancelled.
+    Flushed,
+}
+
+struct Image {
+    time: Duration,
+    data: Vec<u8>,
+}
+
+/// Windows calls it on threads of its own.
+#[implement(IMFSourceReaderCallback)]
+struct Callback(Sender<Report>);
+
+impl IMFSourceReaderCallback_Impl for Callback_Impl {
+    fn OnReadSample(
+        &self,
+        status: HRESULT,
+        _: u32,
+        flags: u32,
+        time: i64,
+        sample: Ref<IMFSample>,
+    ) -> windows::core::Result<()> {
+        let image = read_image(status, flags, time, sample.as_ref());
+        // Nobody listens any more once the camera is closed.
+        let _ = self.0.send(Report::Read(image.map_err(|f| f.0)));
+        Ok(())
+    }
+
+    fn OnFlush(&self, _: u32) -> windows::core::Result<()> {
+        let _ = self.0.send(Report::Flushed);
+        Ok(())
+    }
+
+    fn OnEvent(&self, _: u32, _: Ref<IMFMediaEvent>) -> windows::core::Result<()> {
+        Ok(())
+    }
+}
 
 fn capture(
-    camera: VideoCamera,
-    format: &VideoFormat,
-    ready: &Sender<Result<SharedSource, VideoError>>,
+    stream: u32,
+    open: impl FnOnce(IMFSourceReaderCallback) -> Result<Opened, Failure>,
+    ready: &Sender<Result<(), VideoError>>,
     frames: &Sender<Result<RawFrame, VideoError>>,
     stop: &AtomicBool,
 ) {
-    let opened = Session::start().and_then(|session| {
-        let source = open_source(camera)?;
-        let reader = open_reader(&source)?;
-        let (_, media_type) = native_types(&reader)?
-            .into_iter()
-            .find(|(f, _)| f == format)
-            .ok_or(VideoError::UnsupportedFormat)?;
-        // Selecting one of the camera's own types avoids any conversion.
-        // SAFETY: the reader and media type are valid.
-        unsafe { reader.SetCurrentMediaType(VIDEO, None, &media_type)? };
-        Ok((session, source, reader))
-    });
-    let (_session, source, reader) = match opened {
+    let (reports_in, reports) = unbounded();
+    let opened =
+        Session::start().and_then(|session| Ok((open(Callback(reports_in).into())?, session)));
+    // The session is dropped last.
+    let (opened, _session) = match opened {
         Ok(parts) => parts,
         Err(Failure(error)) => {
             let _ = ready.send(Err(error));
             return;
         }
     };
-    let _ = ready.send(Ok(SharedSource(source.clone())));
-
-    let mut number = 0;
-    while !stop.load(Ordering::Relaxed) {
-        let item = match read_frame(&reader, number) {
-            Ok(None) => continue,
-            Ok(Some(frame)) => Ok(frame),
-            Err(Failure(error)) => Err(error),
-        };
-        number += 1;
-        let failed = item.is_err();
-        if failed {
-            // Errors must arrive even when the queue is full.
-            if !stop.load(Ordering::Relaxed) {
-                let _ = frames.send_timeout(item, STOP_PATIENCE);
+    let _ = ready.send(Ok(()));
+    if let Err(Failure(error)) = pass_on(&opened.reader, stream, &reports, frames, stop) {
+        // Errors must arrive even when the queue is full.
+        let mut item = Err(error);
+        while !stop.load(Ordering::Relaxed) {
+            match frames.send_timeout(item, STOP_CHECK) {
+                Err(SendTimeoutError::Timeout(unsent)) => item = unsent,
+                Ok(()) | Err(SendTimeoutError::Disconnected(_)) => break,
             }
-            break;
         }
-        match frames.try_send(item) {
+    }
+    close(opened, stream, &reports);
+}
+
+/// Returns without an error when it was stopped.
+fn pass_on(
+    reader: &IMFSourceReader,
+    stream: u32,
+    reports: &Receiver<Report>,
+    frames: &Sender<Result<RawFrame, VideoError>>,
+    stop: &AtomicBool,
+) -> Result<(), Failure> {
+    let mut number = 0;
+    request(reader, stream)?;
+    while !stop.load(Ordering::Relaxed) {
+        let image = match reports.recv_timeout(STOP_CHECK) {
+            Ok(Report::Read(image)) => image?,
+            Ok(Report::Flushed) | Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return Err(VideoError::Ended.into()),
+        };
+        request(reader, stream)?;
+        let Some(Image { time, data }) = image else {
+            continue;
+        };
+        let frame = RawFrame { number, time, data };
+        number += 1;
+        match frames.try_send(Ok(frame)) {
             // A frame lost because processing was too slow leaves a gap in the
             // numbers.
             Ok(()) | Err(TrySendError::Full(_)) => {}
-            Err(TrySendError::Disconnected(_)) => break,
+            Err(TrySendError::Disconnected(_)) => return Ok(()),
         }
     }
-    // SAFETY: the source is valid; shutting down twice only returns an error.
-    let _ = unsafe { source.Shutdown() };
+    Ok(())
+}
+
+/// Asks for one frame, which arrives at the callback.
+fn request(reader: &IMFSourceReader, stream: u32) -> Result<(), Failure> {
+    // SAFETY: the reader is valid. With a callback, all results must be left out.
+    unsafe { reader.ReadSample(stream, 0, None, None, None, None)? };
+    Ok(())
+}
+
+/// Cancels the open requests, lets go of the reader, stops the camera and closes
+/// it. Revo Scan's SDK uses the same order. Our app once left out the first and
+/// third step, and the computer's USB controller failed at the next start (story
+/// D-06).
+fn close(Opened { reader, source }: Opened, stream: u32, reports: &Receiver<Report>) {
+    // SAFETY: the reader is valid.
+    match unsafe { reader.Flush(stream) } {
+        Ok(()) => {
+            let end = Instant::now() + FLUSH_PATIENCE;
+            // Frames that came in the meantime are dropped.
+            while let Ok(Report::Read(_)) = reports.recv_deadline(end) {}
+        }
+        Err(error) => tracing::warn!(%error, "could not cancel the video"),
+    }
+    drop(reader);
+    // SAFETY: the source is valid.
+    if let Err(error) = unsafe { source.0.Stop() } {
+        tracing::warn!(%error, "could not stop the video");
+    }
+    drop(source);
+    tracing::info!("the video was stopped");
 }
 
 /// Returns `None` when Windows reports an event without an image.
-fn read_frame(reader: &IMFSourceReader, number: u64) -> Result<Option<RawFrame>, Failure> {
-    let mut flags = 0;
-    let mut time = 0;
-    let mut sample = None;
-    // SAFETY: every pointer refers to a local variable that outlives the call.
-    unsafe {
-        reader.ReadSample(
-            VIDEO,
-            0,
-            None,
-            Some(&mut flags),
-            Some(&mut time),
-            Some(&mut sample),
-        )?;
-    }
+fn read_image(
+    status: HRESULT,
+    flags: u32,
+    time: i64,
+    sample: Option<&IMFSample>,
+) -> Result<Option<Image>, Failure> {
+    status.ok()?;
     let ended = MF_SOURCE_READERF_ERROR.0 | MF_SOURCE_READERF_ENDOFSTREAM.0;
     if flags & ended as u32 != 0 {
         return Err(VideoError::Ended.into());
@@ -240,8 +337,7 @@ fn read_frame(reader: &IMFSourceReader, number: u64) -> Result<Option<RawFrame>,
         buffer.Unlock()?;
         data
     };
-    Ok(Some(RawFrame {
-        number,
+    Ok(Some(Image {
         time: Duration::from_nanos(time.max(0) as u64 * 100),
         data,
     }))
@@ -274,7 +370,7 @@ impl Drop for Session {
     }
 }
 
-fn open_source(camera: VideoCamera) -> Result<IMFMediaSource, Failure> {
+fn open_source(camera: VideoCamera) -> Result<Source, Failure> {
     // SAFETY: Windows returns an array of `count` entries that we take over and
     // free, and strings that we free after copying them.
     unsafe {
@@ -299,7 +395,8 @@ fn open_source(camera: VideoCamera) -> Result<IMFMediaSource, Failure> {
             }
         }
         CoTaskMemFree(Some(list.cast()));
-        Ok(found.ok_or(VideoError::NotFound)?.ActivateObject()?)
+        let found = found.ok_or(VideoError::NotFound)?;
+        Ok(Source(found.ActivateObject()?))
     }
 }
 
@@ -321,9 +418,23 @@ fn device_path(device: &IMFActivate) -> String {
     }
 }
 
-fn open_reader(source: &IMFMediaSource) -> Result<IMFSourceReader, Failure> {
-    // SAFETY: the source is valid.
-    Ok(unsafe { MFCreateSourceReaderFromMediaSource(source, None)? })
+/// The reader leaves the source open when it is dropped, so that [`close`] can
+/// stop it in between.
+fn open_reader(
+    source: &Source,
+    callback: Option<IMFSourceReaderCallback>,
+) -> Result<IMFSourceReader, Failure> {
+    // SAFETY: the source, the attributes and the callback are valid.
+    unsafe {
+        let mut attributes = None;
+        MFCreateAttributes(&mut attributes, 2)?;
+        let attributes = attributes.ok_or(VideoError::Ended)?;
+        attributes.SetUINT32(&MF_SOURCE_READER_DISCONNECT_MEDIASOURCE_ON_SHUTDOWN, 1)?;
+        if let Some(callback) = callback {
+            attributes.SetUnknown(&MF_SOURCE_READER_ASYNC_CALLBACK, &callback)?;
+        }
+        Ok(MFCreateSourceReaderFromMediaSource(&source.0, &attributes)?)
+    }
 }
 
 fn native_types(reader: &IMFSourceReader) -> Result<Vec<(VideoFormat, IMFMediaType)>, Failure> {
@@ -363,6 +474,82 @@ fn encoding_name(id: &GUID) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const AUDIO: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
+
+    /// A sound file stands in for a camera: Windows reads both the same way.
+    fn sound(samples: u32) -> Vec<u8> {
+        let size = samples * 2;
+        let mut file = b"RIFF".to_vec();
+        file.extend((36 + size).to_le_bytes());
+        file.extend(b"WAVEfmt ");
+        file.extend(16u32.to_le_bytes());
+        // Plain samples, one channel.
+        file.extend([1u16, 1].iter().flat_map(|v| v.to_le_bytes()));
+        file.extend([48_000u32, 96_000].iter().flat_map(|v| v.to_le_bytes()));
+        file.extend([2u16, 16].iter().flat_map(|v| v.to_le_bytes()));
+        file.extend(b"data");
+        file.extend(size.to_le_bytes());
+        file.extend((0..samples).flat_map(|i| (i as u16).to_le_bytes()));
+        file
+    }
+
+    fn play(path: &std::path::Path) -> VideoStream {
+        let url = windows::core::HSTRING::from(path);
+        VideoStream::receive(AUDIO, move |callback| {
+            // SAFETY: every pointer refers to a local variable that outlives the
+            // call.
+            let source = unsafe {
+                let mut kind = MF_OBJECT_TYPE::default();
+                let mut found = None;
+                let resolver = MFCreateSourceResolver()?;
+                let flags = MF_RESOLUTION_MEDIASOURCE.0 as u32;
+                resolver.CreateObjectFromURL(&url, flags, None, &mut kind, &mut found)?;
+                windows::core::Interface::cast(&found.ok_or(VideoError::NotFound)?)?
+            };
+            let source = Source(source);
+            let reader = open_reader(&source, Some(callback))?;
+            Ok(Opened { reader, source })
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn frames_arrive_unchanged_until_the_end() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("sound.wav");
+        let file = sound(100_000);
+        std::fs::write(&path, &file).unwrap();
+        let stream = play(&path);
+        let mut data = Vec::new();
+        for number in 0.. {
+            match stream.next_frame(Duration::from_secs(5)) {
+                Ok(frame) => {
+                    assert_eq!(frame.number, number);
+                    data.extend(frame.data);
+                }
+                Err(VideoError::Ended) => break,
+                Err(error) => panic!("{error}"),
+            }
+        }
+        assert!(data == file[44..]);
+    }
+
+    #[test]
+    fn a_stream_that_is_dropped_closes_at_once_and_completely() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("sound.wav");
+        std::fs::write(&path, sound(5_000_000)).unwrap();
+        for _ in 0..3 {
+            let stream = play(&path);
+            stream.next_frame(Duration::from_secs(5)).unwrap();
+            let start = Instant::now();
+            drop(stream);
+            assert!(start.elapsed() < FLUSH_PATIENCE, "{:?}", start.elapsed());
+        }
+        // Windows refuses this while anything still has the file open.
+        std::fs::remove_file(&path).unwrap();
+    }
 
     #[test]
     fn names_known_encodings() {

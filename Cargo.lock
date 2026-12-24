@@ -942,9 +942,11 @@ dependencies = [
  "device-api",
  "hidapi",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tracing",
  "windows 0.101.0",
+ "windows-core 0.101.0",
 ]
 
 [[package]]

@@ -17,3 +17,9 @@ serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 windows.workspace = true
+# Used by the macro for callbacks from Windows.
+windows-core.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+windows = { workspace = true, features = ["Win32_UI_Shell_PropertiesSystem"] }
