@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, bail};
 use clap::{Args, ValueEnum};
-use device::{connect, connected_model, recorded_model, video_formats};
+use device::{UsbScanners, connect, connected_model, recorded_model, video_formats};
 use device_api::{
     CalibrationPart, LaserPattern, LaserSetup, Model, RawFrame, StereoFrame, Surface,
 };
@@ -103,7 +103,7 @@ impl Live {
         let interrupted = watch_for_interrupt()?;
 
         let setup = |pattern: Pattern| LaserSetup::new(model, pattern.into(), args.object.into());
-        let camera = LaserCamera::start(model, args.pattern.map(setup))?;
+        let camera = LaserCamera::start(Arc::new(UsbScanners), model, args.pattern.map(setup))?;
         Ok(Self {
             camera,
             interrupted,

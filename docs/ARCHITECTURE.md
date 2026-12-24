@@ -71,13 +71,13 @@ A port is a trait that belongs to **our** side and says what we need. An adapter
 | Port | What it is for | Adapters |
 |---|---|---|
 | `ScannerModel`, `Scanner`, `ScannerLight`, `ButtonWatcher`, `FullField` | One kind of scanner, see [ADDING_A_SCANNER.md](ADDING_A_SCANNER.md) | `metroy_ultra/` |
-| `Scanners` 🆕 | Lists the known models, finds and connects a scanner, and starts its video | `device`, a made-up one in tests |
+| `Scanners`, `Video` | Finds and connects a scanner, and starts its video. With S-05 step 5 it also tells the known models | `UsbScanners` in `device`, made-up ones in tests |
 | `FrameSource`, `LiveSource` | Frames, live or recorded | The scanner, `SessionReader`, a fake in tests |
 | `Link` | Messages to the turntable | `turntable-bluetooth`, `Simulator` |
 | `Wake` 🆕, a callback | Tells the program that something changed | `request_repaint` in `app`, a channel in `cli` |
 
 - **A port uses our words**, such as `set_brightness`. No port contains the register numbers or file names of one scanner; `file_names` only asks the model for them.
-- **Every port has a stand-in for tests**, so that all logic runs without hardware. For a scanner model it is `OtherScanner` in `device-api`, behind the feature `other-scanner`.
+- **Every port has a stand-in for tests**, so that all logic runs without hardware. For a scanner model it is `OtherScanner` in `device-api`, behind the feature `other-scanner`. `FakeScanners` in `scanning` stands in for a connected one and notes every step, so tests can check when the laser and the camera go on and off.
 - **No port without a need.** Add one for hardware, or for something that really has two versions. Files need none: their owners use `std::fs`, and tests use temporary folders.
 - **Safety stays in L1, where commands are sent.** Approved settings and limits are checked where they are sent: `metroy_ultra/settings.rs` for the scanner, `turntable/src/command.rs` for the table. No check in the engine or the window replaces that. To prove the scanner's limits (S-04), that logic may move to a small crate without USB, used only by `device`.
 
@@ -155,7 +155,6 @@ Checked in the code on 2026-12-24. This list may only get shorter: remove a line
 | `Command` covers the ribbon only. Cards and panels call the controller, desk or turntable directly | `scan_card.rs`, `part_panel.rs`, `turntable_panel.rs`, `react_to_browser` in `viewer.rs` |
 | `cli` reads and writes the turn-scan folders itself | `turn_scan.rs`, `full_field.rs` in `crates/cli/src/` |
 | `cli` runs its scans and part commands separately from the window | `turn_scan.rs`, `scan.rs`, `part.rs` in `crates/cli/src/` |
-| `scanning` opens the video and connects to the scanner itself, so it pulls in `hidapi` and `windows` | `source.rs`, `color_camera.rs` |
 | `turntable` contains its Bluetooth adapter, and `Remote::connect` always uses it | `bluetooth.rs`, `remote.rs` |
 | Modules other than `main.rs` name an adapter | Most of `cli`, and `controller.rs` and `loading.rs` in `app` |
 | The turntable's error type contains an error of `windows` | `lib.rs` in `crates/turntable` |

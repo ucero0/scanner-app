@@ -8,7 +8,6 @@ publish.workspace = true
 [dependencies]
 calibration.workspace = true
 crossbeam-channel.workspace = true
-device.workspace = true
 device-api.workspace = true
 fusion.workspace = true
 nalgebra.workspace = true

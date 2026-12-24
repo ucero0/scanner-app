@@ -81,7 +81,7 @@ const KIT: &str = "solidcraft-";
 
 /// Uses from before the architecture was decided. This list may only get
 /// shorter.
-const GAPS: &[(&str, &str)] = &[("scanning", "device"), ("turntable", "windows")];
+const GAPS: &[(&str, &str)] = &[("turntable", "windows")];
 
 /// Which crate uses which other one, also only in its tests.
 type Use = (String, String);

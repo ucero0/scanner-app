@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use device::UsbScanners;
 use device_api::{
     CalibrationFiles, DepthSize, FullFieldBrightness, Model, RawFrame, Scanner, VideoError,
 };
@@ -46,12 +47,12 @@ impl ShotCamera {
         with_color: bool,
         interrupted: Arc<AtomicBool>,
     ) -> Result<Self> {
-        let mut camera = LaserCamera::open_depth(model, size).context(
+        let mut camera = LaserCamera::open_depth(Arc::new(UsbScanners), model, size).context(
             "could not open Full-field HD video; `scanner formats` lists what is offered",
         )?;
         println!("Waiting for a frame. The first one can take 15 seconds.");
         wait_for_frame(|t| camera.next_frame(t), FRAME_TIMEOUT, &interrupted)?;
-        let open_color = || anyhow::Ok(ColorCamera::open(full_field(model)?)?);
+        let open_color = || anyhow::Ok(ColorCamera::open(&UsbScanners, full_field(model)?)?);
         let color = with_color.then(open_color).transpose();
         let color = color.context("could not open the colour camera")?;
         camera.light_full_field(size, brightness)?;

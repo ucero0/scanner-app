@@ -11,11 +11,12 @@
 mod metroy_ultra;
 mod models;
 mod programs;
+mod scanners;
 mod usb;
 mod video;
 
 pub use models::{
-    MODELS, connect, connect_to, connected_model, default_model, find_scanners, not_connected,
-    recorded_model,
+    MODELS, connect, connected_model, default_model, find_scanners, not_connected, recorded_model,
 };
-pub use video::{VideoStream, video_formats};
+pub use scanners::UsbScanners;
+pub use video::video_formats;

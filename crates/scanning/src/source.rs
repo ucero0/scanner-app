@@ -4,11 +4,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use device::{VideoStream, connect_to, video_formats};
 use device_api::{
     Button, ButtonWatcher, CalibrationFiles, CalibrationPart, CommandError, DepthSize,
-    FullFieldBrightness, LaserPattern, LaserSetup, Model, RawFrame, ScannerLight, Surface,
-    VideoError, VideoFormat,
+    FullFieldBrightness, LaserPattern, LaserSetup, Model, RawFrame, ScannerLight, Scanners,
+    Surface, Video, VideoError, VideoFormat,
 };
 use recording::{FrameSource, RecordingError, SessionReader};
 
@@ -106,20 +105,25 @@ impl LiveSource for SessionReader {
 /// camera off, then the note about it.
 pub struct LaserCamera {
     light: Option<Box<dyn ScannerLight>>,
+    scanners: Arc<dyn Scanners>,
     model: Model,
-    stream: VideoStream,
+    stream: Box<dyn Video>,
     _closed: Closed,
 }
 
 impl LaserCamera {
     /// **Turns the laser on**, even without a setup. A setup also changes
     /// the scanner's settings.
-    pub fn start(model: Model, setup: Option<LaserSetup>) -> Result<Self, ScanError> {
-        let mut camera = Self::open(model, |format| model.is_stereo_format(format))?;
+    pub fn start(
+        scanners: Arc<dyn Scanners>,
+        model: Model,
+        setup: Option<LaserSetup>,
+    ) -> Result<Self, ScanError> {
+        let mut camera = Self::open(scanners, model, |format| model.is_stereo_format(format))?;
         camera.stream.next_frame(FIRST_FRAME_TIMEOUT)?;
         tracing::info!("the first frame arrived");
         if let Some(setup) = setup {
-            camera.light = Some(connect_to(model)?.start_laser(setup)?);
+            camera.light = Some(camera.scanners.connect_to(model)?.start_laser(setup)?);
             camera.skip_waiting_frames();
         }
         Ok(camera)
@@ -128,9 +132,15 @@ impl LaserCamera {
     /// Opens Full-field HD video without sending any setting (story H-01).
     /// **The laser may light up**, as it does for stereo video. The first frame
     /// is not awaited, because it can take long.
-    pub fn open_depth(model: Model, size: DepthSize) -> Result<Self, ScanError> {
+    pub fn open_depth(
+        scanners: Arc<dyn Scanners>,
+        model: Model,
+        size: DepthSize,
+    ) -> Result<Self, ScanError> {
         let full_field = full_field(model)?;
-        Self::open(model, |format| full_field.is_depth_format(size, format))
+        Self::open(scanners, model, |format| {
+            full_field.is_depth_format(size, format)
+        })
     }
 
     /// **Turns the light on** for Full-field HD. Call it after the first frame.
@@ -139,7 +149,7 @@ impl LaserCamera {
         size: DepthSize,
         brightness: FullFieldBrightness,
     ) -> Result<(), ScanError> {
-        let scanner = connect_to(self.model)?;
+        let scanner = self.scanners.connect_to(self.model)?;
         self.light = Some(scanner.start_full_field(size, brightness)?);
         self.skip_waiting_frames();
         Ok(())
@@ -162,11 +172,16 @@ impl LaserCamera {
         while self.stream.next_frame(Duration::ZERO).is_ok() {}
     }
 
-    fn open(model: Model, is_format: impl Fn(&VideoFormat) -> bool) -> Result<Self, ScanError> {
+    fn open(
+        scanners: Arc<dyn Scanners>,
+        model: Model,
+        is_format: impl Fn(&VideoFormat) -> bool,
+    ) -> Result<Self, ScanError> {
         let_scanner_rest();
         tracing::info!("opening the camera");
         let camera = model.stereo_camera();
-        let format = video_formats(camera)?
+        let format = scanners
+            .video_formats(camera)?
             .into_iter()
             .find(is_format)
             .ok_or(VideoError::UnsupportedFormat)?;
@@ -175,7 +190,8 @@ impl LaserCamera {
         Ok(Self {
             light: None,
             model,
-            stream: VideoStream::start(camera, &format)?,
+            stream: scanners.start_video(camera, &format)?,
+            scanners,
             _closed: closed,
         })
     }
@@ -257,6 +273,7 @@ impl Laser for ButtonCamera {
 /// closed, which is known to turn the laser off.
 /// Markers let the scan continue later, from wherever the scanner is then.
 pub struct LiveScanner {
+    scanners: Arc<dyn Scanners>,
     model: Model,
     camera: Option<ButtonCamera>,
     light: Light,
@@ -267,12 +284,17 @@ pub struct LiveScanner {
 
 impl LiveScanner {
     /// Reads the calibration. The camera stays closed and the laser off.
-    pub(crate) fn connect(model: Model, on_press: OnPress) -> Result<Self, ScanError> {
+    pub(crate) fn connect(
+        scanners: Arc<dyn Scanners>,
+        model: Model,
+        on_press: OnPress,
+    ) -> Result<Self, ScanError> {
         let_scanner_rest();
         let parts = [CalibrationPart::Stereo, CalibrationPart::LaserLines];
         // The laser commands need this connection again, so it closes here.
-        let calibration = connect_to(model)?.read_calibration(&parts)?;
+        let calibration = scanners.connect_to(model)?.read_calibration(&parts)?;
         Ok(Self {
+            scanners,
             model,
             camera: None,
             light: Light::Off,
@@ -304,7 +326,10 @@ impl LiveScanner {
         self.light = Light::On;
         // The connection from before must close first. This also switches off.
         camera.camera.light = None;
-        let scanner = connect_to(self.model).map_err(ScanError::from);
+        let scanner = self
+            .scanners
+            .connect_to(self.model)
+            .map_err(ScanError::from);
         match scanner.and_then(|scanner| Ok(scanner.start_laser(setup)?)) {
             Ok(light) => camera.camera.light = Some(light),
             Err(error) => {
@@ -324,8 +349,8 @@ impl LiveScanner {
         if let Some(camera) = &mut self.camera {
             camera.forget_presses();
         } else {
-            let mut camera = LaserCamera::start(self.model, None)?;
-            camera.light = Some(connect_to(self.model)?.light_without_setup());
+            let mut camera = LaserCamera::start(self.scanners.clone(), self.model, None)?;
+            camera.light = Some(self.scanners.connect_to(self.model)?.light_without_setup());
             self.camera = Some(ButtonCamera::new(camera, self.on_press.clone()));
             self.light = Light::On;
         }
@@ -393,7 +418,7 @@ impl LiveSource for LiveScanner {
             skip_waiting(camera);
             tracing::info!("the laser is on again");
         } else {
-            let camera = LaserCamera::start(self.model, Some(self.setup))?;
+            let camera = LaserCamera::start(self.scanners.clone(), self.model, Some(self.setup))?;
             self.camera = Some(ButtonCamera::new(camera, self.on_press.clone()));
         }
         self.light = Light::On;
@@ -423,6 +448,107 @@ mod tests {
     use device_api::other_scanner::{OtherScanner, SIZE};
 
     use super::*;
+    use crate::fake_scanners::FakeScanners;
+
+    fn setup() -> LaserSetup {
+        LaserSetup::new(&OtherScanner, LaserPattern::Single, Surface::Normal)
+    }
+
+    fn connect(fake: &FakeScanners) -> LiveScanner {
+        let scanner =
+            LiveScanner::connect(Arc::new(fake.clone()), &OtherScanner, Arc::new(|_| {})).unwrap();
+        assert_eq!(fake.take_steps(), ["connect", "disconnect"]);
+        assert!(!scanner.is_open() && !fake.is_lit());
+        scanner
+    }
+
+    #[test]
+    fn the_light_goes_off_before_the_camera() {
+        let fake = FakeScanners::default();
+        let camera =
+            LaserCamera::start(Arc::new(fake.clone()), &OtherScanner, Some(setup())).unwrap();
+        assert_eq!(fake.take_steps(), ["camera on", "connect", "set up laser"]);
+        assert!(fake.is_lit());
+        drop(camera);
+        assert_eq!(fake.take_steps(), ["end light", "disconnect", "camera off"]);
+    }
+
+    #[test]
+    fn a_camera_whose_laser_fails_to_start_is_closed() {
+        let fake = FakeScanners::default();
+        fake.refuse_start();
+        let camera = LaserCamera::start(Arc::new(fake.clone()), &OtherScanner, Some(setup()));
+        assert!(matches!(camera, Err(ScanError::Command(_))));
+        let steps = ["camera on", "connect", "disconnect", "camera off"];
+        assert_eq!(fake.take_steps(), steps);
+        assert!(!fake.is_lit());
+    }
+
+    #[test]
+    fn a_pause_keeps_the_camera_but_not_the_laser() {
+        let fake = FakeScanners::default();
+        let mut scanner = connect(&fake);
+        scanner.start(setup()).unwrap();
+        assert_eq!(fake.take_steps(), ["camera on", "connect", "set up laser"]);
+        assert_eq!(scanner.pause().unwrap(), Light::Off);
+        assert_eq!(fake.take_steps(), ["laser off", "lamp off"]);
+        assert!(scanner.is_still_off().unwrap());
+        scanner.resume().unwrap();
+        assert_eq!(fake.take_steps(), ["lamp on", "laser on"]);
+        assert!(!scanner.is_still_off().unwrap());
+        assert_eq!(scanner.finish().unwrap(), Light::Off);
+        assert!(scanner.is_open() && !fake.is_lit());
+    }
+
+    #[test]
+    fn a_scan_after_standby_uses_the_open_camera() {
+        let fake = FakeScanners::default();
+        let mut scanner = connect(&fake);
+        assert_eq!(scanner.stand_by().unwrap(), Light::Off);
+        let steps = ["camera on", "connect", "laser off", "lamp off"];
+        assert_eq!(fake.take_steps(), steps);
+        scanner.start(setup()).unwrap();
+        // Only one connection is possible at a time.
+        let steps = ["end light", "disconnect", "connect", "set up laser"];
+        assert_eq!(fake.take_steps(), steps);
+        assert!(fake.is_lit());
+    }
+
+    #[test]
+    fn a_scan_that_fails_to_start_after_standby_closes_the_camera() {
+        let fake = FakeScanners::default();
+        let mut scanner = connect(&fake);
+        scanner.stand_by().unwrap();
+        fake.refuse_start();
+        assert!(scanner.start(setup()).is_err());
+        assert_eq!(fake.take_steps().last(), Some(&"camera off"));
+        assert!(!scanner.is_open() && !fake.is_lit());
+    }
+
+    #[test]
+    fn a_laser_that_stays_on_closes_the_camera() {
+        let fake = FakeScanners::default();
+        fake.ignore_laser_off();
+        let mut scanner = connect(&fake);
+        scanner.start(setup()).unwrap();
+        fake.take_steps();
+        assert_eq!(scanner.pause().unwrap(), Light::Off);
+        let steps = [
+            "laser off",
+            "lamp off",
+            "end light",
+            "disconnect",
+            "camera off",
+        ];
+        assert_eq!(fake.take_steps(), steps);
+        assert!(!scanner.is_open() && !fake.is_lit());
+
+        // Going on opens it again, but not before the scanner had its rest.
+        let closed = Instant::now();
+        scanner.resume().unwrap();
+        assert!(closed.elapsed() > REST - Duration::from_millis(500));
+        assert_eq!(fake.take_steps(), ["camera on", "connect", "set up laser"]);
+    }
 
     #[test]
     fn an_incomplete_image_counts_as_a_video_failure() {

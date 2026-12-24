@@ -10,6 +10,8 @@ mod control;
 mod depth_edges;
 mod depth_scan;
 mod distance;
+#[cfg(test)]
+mod fake_scanners;
 mod images;
 mod laser_check;
 mod lines;

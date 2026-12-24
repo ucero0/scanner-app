@@ -65,8 +65,8 @@ impl ScannerModel for OtherScanner {
         }
     }
 
-    fn is_stereo_format(&self, _: &VideoFormat) -> bool {
-        false
+    fn is_stereo_format(&self, format: &VideoFormat) -> bool {
+        [format.width as usize, format.height as usize] == SIZE
     }
 
     fn stereo_frame<'a>(&self, raw: &'a RawFrame) -> Result<StereoFrame<'a>, FrameSizeError> {

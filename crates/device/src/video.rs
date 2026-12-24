@@ -6,7 +6,7 @@
 #![allow(unsafe_code)]
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -76,7 +76,6 @@ pub fn video_formats(camera: VideoCamera) -> Result<Vec<VideoFormat>, VideoError
 pub struct VideoStream {
     frames: Receiver<Result<RawFrame, VideoError>>,
     stop: Arc<AtomicBool>,
-    dropped: Arc<AtomicU64>,
     source: SharedSource,
     thread: Option<JoinHandle<()>>,
 }
@@ -90,16 +89,14 @@ impl VideoStream {
         let (frames_in, frames) = bounded(QUEUE_FRAMES);
         let (ready_in, ready) = bounded(1);
         let stop = Arc::new(AtomicBool::new(false));
-        let dropped = Arc::new(AtomicU64::new(0));
         let thread = thread::spawn({
-            let (format, stop, dropped) = (format.clone(), stop.clone(), dropped.clone());
-            move || capture(camera, &format, &ready_in, &frames_in, &stop, &dropped)
+            let (format, stop) = (format.clone(), stop.clone());
+            move || capture(camera, &format, &ready_in, &frames_in, &stop)
         });
         let source = ready.recv().unwrap_or(Err(VideoError::Ended))?;
         Ok(Self {
             frames,
             stop,
-            dropped,
             source,
             thread: Some(thread),
         })
@@ -112,11 +109,6 @@ impl VideoStream {
             Err(RecvTimeoutError::Timeout) => Err(VideoError::Stalled(timeout)),
             Err(RecvTimeoutError::Disconnected) => Err(VideoError::Ended),
         }
-    }
-
-    /// Frames lost because processing was too slow.
-    pub fn dropped(&self) -> u64 {
-        self.dropped.load(Ordering::Relaxed)
     }
 }
 
@@ -166,7 +158,6 @@ fn capture(
     ready: &Sender<Result<SharedSource, VideoError>>,
     frames: &Sender<Result<RawFrame, VideoError>>,
     stop: &AtomicBool,
-    dropped: &AtomicU64,
 ) {
     let opened = Session::start().and_then(|session| {
         let source = open_source(camera)?;
@@ -206,10 +197,9 @@ fn capture(
             break;
         }
         match frames.try_send(item) {
-            Ok(()) => {}
-            Err(TrySendError::Full(_)) => {
-                dropped.fetch_add(1, Ordering::Relaxed);
-            }
+            // A frame lost because processing was too slow leaves a gap in the
+            // numbers.
+            Ok(()) | Err(TrySendError::Full(_)) => {}
             Err(TrySendError::Disconnected(_)) => break,
         }
     }

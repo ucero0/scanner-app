@@ -1,9 +1,10 @@
 //! The window: the bars, the Browser and the cards around the 3D view.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
-use device_api::Button;
+use device_api::{Button, Scanners};
 use eframe::egui::{self, Align2, Id, Rect, Ui, vec2};
 use eframe::egui_wgpu::{RenderState, depth_format_from_bits};
 use scanning::Progress;
@@ -68,6 +69,7 @@ pub struct Viewer {
 impl Viewer {
     pub fn new(
         context: &eframe::CreationContext<'_>,
+        scanners: Arc<dyn Scanners>,
         file: Option<PathBuf>,
         problem: Option<anyhow::Error>,
     ) -> Result<Self, &'static str> {
@@ -85,7 +87,7 @@ impl Viewer {
             recordings: Vec::new(),
             parts: Vec::new(),
             path: None,
-            controller: Controller::new(context.egui_ctx.clone(), remote.clone()),
+            controller: Controller::new(context.egui_ctx.clone(), remote.clone(), scanners),
             turntable: TurntablePanel::new(context.egui_ctx.clone()),
             part: PartPanel::new(context.egui_ctx.clone()),
             remote,

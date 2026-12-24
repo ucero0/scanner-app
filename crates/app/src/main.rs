@@ -39,8 +39,10 @@ mod turntable_panel;
 mod viewer;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
+use device::UsbScanners;
 use eframe::egui;
 
 use viewer::Viewer;
@@ -66,9 +68,10 @@ fn main() -> Result<()> {
         options,
         Box::new(|context| {
             // Without this, Ctrl+C would end the program with the laser on.
+            let scanners = Arc::new(UsbScanners);
             let window = context.egui_ctx.clone();
             ctrlc::set_handler(move || window.send_viewport_cmd(egui::ViewportCommand::Close))?;
-            Ok(Box::new(Viewer::new(context, file, log_problem)?))
+            Ok(Box::new(Viewer::new(context, scanners, file, log_problem)?))
         }),
     )
     .map_err(|e| anyhow!("could not open the window: {e}"))

@@ -11,6 +11,7 @@ mod frames;
 mod model;
 #[cfg(feature = "other-scanner")]
 pub mod other_scanner;
+mod scanners;
 mod temperature;
 mod usb;
 mod video;
@@ -23,6 +24,7 @@ pub use model::{
     ButtonWatcher, CalibrationPart, FullField, Model, Scanner, ScannerLight, ScannerModel,
     WorkingDistance,
 };
+pub use scanners::{Scanners, Video};
 pub use temperature::Temperatures;
 pub use usb::{FoundScanner, UsbId};
 pub use video::{RawFrame, VideoCamera, VideoError, VideoFormat};

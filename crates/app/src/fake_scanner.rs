@@ -6,7 +6,10 @@ use std::thread;
 use std::time::Duration;
 
 use device::default_model;
-use device_api::{CalibrationFiles, ConnectError, Model, RawFrame, VideoError};
+use device_api::{
+    CalibrationFiles, ConnectError, Model, RawFrame, Scanner, Scanners, Video, VideoCamera,
+    VideoError, VideoFormat,
+};
 use recording::{FrameSource, RecordingError};
 use scanning::{Light, LiveSource, Rectifier, ScanError, load_rectifier};
 
@@ -95,6 +98,31 @@ pub const OBJECT_HEIGHT: f64 = 20.0;
 pub fn rectifier() -> Rectifier {
     let files = CalibrationFiles::from_iter([("camparam.yaml", CALIBRATION.to_vec())]);
     load_rectifier(default_model(), &files).unwrap()
+}
+
+/// Nothing is connected, so that no test can reach a real scanner.
+pub struct NoScanners;
+
+fn not_connected() -> ConnectError {
+    ConnectError::NotConnected("scanner".into())
+}
+
+impl Scanners for NoScanners {
+    fn connected_model(&self) -> Result<Model, ConnectError> {
+        Err(not_connected())
+    }
+
+    fn connect_to(&self, _: Model) -> Result<Box<dyn Scanner>, ConnectError> {
+        Err(not_connected())
+    }
+
+    fn video_formats(&self, _: VideoCamera) -> Result<Vec<VideoFormat>, VideoError> {
+        Err(VideoError::NotFound)
+    }
+
+    fn start_video(&self, _: VideoCamera, _: &VideoFormat) -> Result<Box<dyn Video>, VideoError> {
+        Err(VideoError::NotFound)
+    }
 }
 
 /// Shared between a test and its scanner.
@@ -208,7 +236,7 @@ impl LiveSource for FakeScanner {
 
     fn resume(&mut self) -> Result<(), ScanError> {
         if self.check_cable().is_err() {
-            return Err(ConnectError::NotConnected("scanner".into()).into());
+            return Err(not_connected().into());
         }
         self.is_open = true;
         self.desk.restarts.fetch_add(1, Ordering::SeqCst);

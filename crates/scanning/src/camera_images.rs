@@ -129,9 +129,8 @@ fn shrink(pixels: &[u8], width: usize) -> Vec<u8> {
 mod tests {
     use std::time::Duration;
 
-    use device::default_model;
-    use device_api::other_scanner::{self, OtherScanner};
-    use device_api::{Model, RawFrame};
+    use device_api::other_scanner::{OtherScanner, SIZE, join};
+    use device_api::{RawFrame, ScannerModel};
 
     use super::*;
 
@@ -151,14 +150,9 @@ mod tests {
         (0..width * height).map(pixel).collect()
     }
 
-    /// `join` puts the left and the right image together as the scanner does.
-    fn check(
-        model: Model,
-        size: [usize; 2],
-        join: fn(Vec<u8>, Vec<u8>) -> Vec<u8>,
-        markers: [Place; 2],
-        lines: [usize; 2],
-    ) {
+    #[test]
+    fn each_image_shows_its_own_line_and_marker() {
+        let (size, markers, lines) = (SIZE, [(200, 100), (140, 110)], [400, 300]);
         let raw = RawFrame {
             number: 0,
             time: Duration::ZERO,
@@ -167,7 +161,7 @@ mod tests {
                 picture(size, markers[1], lines[1]),
             ),
         };
-        let frame = model.stereo_frame(&raw).unwrap();
+        let frame = OtherScanner.stereo_frame(&raw).unwrap();
         let found = Detections::new(&frame, &LineSettings::default()).unwrap();
         let images = CameraImages::new(&frame, found);
         for (image, (marker, line)) in [images.left, images.right]
@@ -195,31 +189,5 @@ mod tests {
             assert_eq!(at(line, size[1] - 100), 200);
             assert_eq!(at(line + 40, size[1] - 100), 20);
         }
-    }
-
-    #[test]
-    fn each_image_shows_its_own_line_and_marker() {
-        let left_first = |left, right| [left, right].concat();
-        let markers = [(400, 300), (240, 310)];
-        check(
-            default_model(),
-            [1600, 1200],
-            left_first,
-            markers,
-            [1000, 840],
-        );
-    }
-
-    #[test]
-    fn a_scanner_with_other_images_works_too() {
-        let markers = [(200, 100), (140, 110)];
-        let size = other_scanner::SIZE;
-        check(
-            &OtherScanner,
-            size,
-            other_scanner::join,
-            markers,
-            [400, 300],
-        );
     }
 }

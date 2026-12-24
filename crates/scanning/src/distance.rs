@@ -190,15 +190,6 @@ mod tests {
     }
 
     #[test]
-    fn every_scanner_can_use_its_whole_working_distance() {
-        for model in device::MODELS {
-            let range = DistanceRange::working(*model);
-            let working = model.working_distance().range;
-            assert_eq!(range.near()..=range.far(), working, "{}", model.name());
-        }
-    }
-
-    #[test]
     fn a_range_is_always_possible() {
         let is = |near, far, expected| {
             let range = DistanceRange::new(near, far);
@@ -212,7 +203,7 @@ mod tests {
 
     #[test]
     fn only_the_object_counts_and_not_the_table_behind_it() {
-        let range = DistanceRange::working(device::default_model());
+        let range = DistanceRange::new(200.0, 400.0);
         let is_object = |p: &Point3<f64>| p.z < 300.0;
         let seen = sight(&[(280.0, 40), (420.0, 400)]).glimpse(&range, is_object);
         let expected = Glimpse {

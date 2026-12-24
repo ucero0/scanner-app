@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 
 use anyhow::{Context, Result};
-use device::{connected_model, default_model};
-use device_api::{Button, LaserPattern, LaserSetup, Model, Surface};
+use device::default_model;
+use device_api::{Button, LaserPattern, LaserSetup, Model, Scanners, Surface};
 use eframe::egui;
 use fusion::CloudPoint;
 use nalgebra::Point3;
@@ -55,6 +55,7 @@ struct Unsaved {
 }
 
 pub struct Controller {
+    scanners: Arc<dyn Scanners>,
     context: egui::Context,
     source: Option<Source>,
     phase: Phase,
@@ -74,14 +75,16 @@ pub struct Controller {
 }
 
 impl Controller {
-    pub fn new(context: egui::Context, remote: Remote) -> Self {
+    pub fn new(context: egui::Context, remote: Remote, scanners: Arc<dyn Scanners>) -> Self {
         let model = default_model();
+        let standby = Standby::new(scanners.clone(), move |button| remote.press(button));
         Self {
+            scanners,
             context,
             source: None,
             phase: Phase::Ready,
             job: None,
-            standby: Arc::new(Standby::new(move |button| remote.press(button))),
+            standby: Arc::new(standby),
             unsaved: None,
             asked: None,
             dial: Dial::Zoom,
@@ -182,7 +185,7 @@ impl Controller {
         // One on standby is known already. If there is none, connecting to it
         // tells the user.
         if !self.standby.is_ready()
-            && let Ok(model) = connected_model()
+            && let Ok(model) = self.scanners.connected_model()
             && model.id() != self.model.id()
         {
             self.model = model;
@@ -490,7 +493,8 @@ mod tests {
 
     use super::*;
     use crate::fake_scanner::{
-        Desk, FRAME_BYTES, FakeScanner, LINE_LENGTH, OBJECT_HEIGHT, PLATE_DISTANCE, rectifier,
+        Desk, FRAME_BYTES, FakeScanner, LINE_LENGTH, NoScanners, OBJECT_HEIGHT, PLATE_DISTANCE,
+        rectifier,
     };
 
     const FRAMES: u64 = 40;
@@ -517,7 +521,7 @@ mod tests {
     fn new_controller() -> Controller {
         let context = egui::Context::default();
         let (remote, _) = Remote::new(context.clone());
-        Controller::new(context, remote)
+        Controller::new(context, remote, Arc::new(NoScanners))
     }
 
     fn controller(source: Source) -> Controller {
@@ -603,6 +607,15 @@ mod tests {
         assert_eq!(controller.phase(), Phase::Finishing);
         assert_eq!(controller.press(Button::Play), Reaction::None);
         assert!(finish(&mut controller) < FRAMES as usize);
+    }
+
+    #[test]
+    fn every_scanner_can_use_its_whole_working_distance() {
+        for model in device::MODELS {
+            let range = DistanceRange::working(*model);
+            let working = model.working_distance().range;
+            assert_eq!(range.near()..=range.far(), working, "{}", model.name());
+        }
     }
 
     #[test]

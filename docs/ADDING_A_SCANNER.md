@@ -7,7 +7,7 @@ The app knows scanners only through a few general traits. Everything about one m
 ```mermaid
 flowchart LR
     A["app, cli, scanning, recording"] -->|"general traits"| M["device-api"]
-    B["app, cli, scanning"] -->|"find, connect"| R["device: models.rs<br/>list of models"]
+    B["app, cli"] -->|"find, connect"| R["device: models.rs<br/>list of models"]
     R --> U["metroy_ultra/"]
     R --> N["your_scanner/"]
     U -.->|"implements"| M
@@ -23,6 +23,7 @@ The general part is in [crates/device-api/src](../crates/device-api/src/), witho
 | [models.rs](../crates/device/src/models.rs) | `MODELS`, the list of supported scanners, and the functions that find and connect one |
 | [model.rs](../crates/device-api/src/model.rs) | The traits, see below |
 | [frames.rs](../crates/device-api/src/frames.rs), [controls.rs](../crates/device-api/src/controls.rs), [calibration_files.rs](../crates/device-api/src/calibration_files.rs) | General images, settings and calibration files |
+| [scanners.rs](../crates/device-api/src/scanners.rs) | The traits `Scanners` and `Video`: find, connect, start the video. [UsbScanners](../crates/device/src/scanners.rs) does it for every model |
 | [usb.rs](../crates/device/src/usb.rs), [video.rs](../crates/device/src/video.rs) | USB and video for every model |
 | [metroy_ultra/](../crates/device/src/metroy_ultra/) | The first model, as an example |
 

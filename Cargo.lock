@@ -3188,7 +3188,6 @@ version = "0.1.0"
 dependencies = [
  "calibration",
  "crossbeam-channel",
- "device",
  "device-api",
  "fusion",
  "nalgebra",
