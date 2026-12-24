@@ -27,7 +27,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-05, T-07, T-10 in progress |
 | [9. App interface](#epic-9-app-interface) | U-01 to U-11 | U-09 to U-11 done, U-01 to U-06 in progress |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | M-01, M-02 in progress |
-| [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | H-01 to H-03 in progress |
+| [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-04 | H-01 to H-03 in progress, H-04 ⬜ |
 | [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
 | [13. Several positions](#epic-13-several-positions) | A-01 to A-10 | A-01, A-02 and A-04 to A-06 and A-08 done, A-03, A-07 and A-10 in progress |
 
@@ -601,8 +601,19 @@ Revo Scan 6.4.5 offers colour only in its turntable mode (tried on 2026-12-23). 
 - [x] A dark object works too: on a black aluminium profile at brightness 10, all 24 stops found their place (`h3-black-hd`, 2026-12-23).
 - [x] A laser scan gets its colours from the photos of a turn-scan (`scanner scan --photos`). On the black profile, all 30 markers of both turns matched within 0.031 mm and 99.94% of the points got a colour (`h3-black-laser`, 2026-12-23). Details: [METROY_ULTRA.md](devices/METROY_ULTRA.md), section 8.
 - [ ] The size is checked on an object with known measures.
-- [ ] The app's window shows the colours.
+- [x] The app's window shows the colours. *Seen on 2026-12-24 with the saved result of a turn of 3 stops (`d06-hd-clean-close`).*
+- [ ] A turn in HD can be started in the window: "HD Turn" in the Scan tab, with brightness and stops. *Built on 2026-12-24 and tested without the scanner: progress and Stop are above the 3D view, a stopped turn joins the shots it has, and "Save" adds the result to the part with its colours. Not yet run on the scanner from the window.*
 - [ ] The model gets an image texture. *Needs a mesh, M-03.*
+
+### H-04 ⬜ P3: Continuous HD
+As a user, I want to scan in HD while the scanner or the table keeps moving, without a stop for every shot. *Asked for by the user on 2026-12-24. Needs H-01.*
+
+What we know: the scanner sends HD as a running video of about 8 frames per second, but reliably only at 800x600. Every start gives depth. Nothing is known yet about frames taken during movement.
+- [ ] We know how fast the table and a hand may move before the depth gets worse.
+- [ ] Every frame finds its place by its markers, and frames without a place are left out.
+- [ ] A turn of the table without stops gives one cloud, compared with a turn with stops of the same object.
+- [ ] It works by hand.
+- [ ] It can be chosen in the window, and the points appear while scanning.
 
 ## Epic 12: Release
 

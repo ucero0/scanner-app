@@ -7,6 +7,7 @@ use std::sync::mpsc::TryRecvError;
 
 use device_api::{Button, LaserPattern, LaserSetup, Model, Scanners, Surface};
 use fusion::{Cloud, PlyError};
+use recording::turn_of_result;
 use scanning::{CameraImages, DistanceRange, Light, Standby};
 
 use crate::job::{Job, Message, Source};
@@ -23,10 +24,17 @@ pub enum Phase {
 }
 
 struct Unsaved {
-    cloud: Arc<Cloud>,
+    points: Points,
     name: String,
-    /// A recording can be played again, but this scan can't be repeated.
+    /// A recording can be played again and a turn in HD has its own folder, but
+    /// this scan can't be repeated.
     is_unique: bool,
+}
+
+enum Points {
+    Calculated(Arc<Cloud>),
+    /// They are saved as an exact copy, so their colours stay.
+    InFile(PathBuf),
 }
 
 pub struct Controller {
@@ -38,6 +46,8 @@ pub struct Controller {
     /// Has the scanner between scans. The job must be dropped before it.
     standby: Arc<Standby>,
     unsaved: Option<Unsaved>,
+    /// The result of a turn in HD that is being opened.
+    opening_turn: Option<Unsaved>,
     /// The connected scanner, as far as known.
     model: Model,
     surface: Surface,
@@ -65,6 +75,7 @@ impl Controller {
             job: None,
             standby: Arc::new(standby),
             unsaved: None,
+            opening_turn: None,
             model,
             surface: Surface::Normal,
             pattern: LaserPattern::Single,
@@ -205,6 +216,7 @@ impl Controller {
             self.standby.close();
         }
         self.unsaved = None;
+        self.opening_turn = None;
         self.source = Some(source);
         self.job = None;
     }
@@ -254,6 +266,11 @@ impl Controller {
         self.unsaved = None;
         self.source = None;
         self.standby.close();
+        self.opening_turn = turn_of_result(&path).map(|turn| Unsaved {
+            name: file_name(turn),
+            points: Points::InFile(path.clone()),
+            is_unique: false,
+        });
         self.job = Some(Job::open(path, self.wake.clone()));
     }
 
@@ -336,10 +353,13 @@ impl Controller {
     pub(crate) fn save(&mut self, folder: &Path) -> Result<PathBuf, EngineError> {
         let unsaved = self.unsaved.as_ref().ok_or(Refusal::NothingToSave)?;
         let path = free_name(folder, &unsaved.name);
-        let cloud = &unsaved.cloud;
+        let write = |()| match &unsaved.points {
+            Points::Calculated(cloud) => fusion::write_ply(&path, &cloud.points, &cloud.markers),
+            Points::InFile(file) => Ok(std::fs::copy(file, &path).map(|_| ())?),
+        };
         std::fs::create_dir_all(folder)
             .map_err(PlyError::from)
-            .and_then(|()| fusion::write_ply(&path, &cloud.points, &cloud.markers))
+            .and_then(write)
             .map_err(EngineError::Save)?;
         self.unsaved = None;
         Ok(path)
@@ -370,12 +390,14 @@ impl Controller {
                 return Some(message);
             }
             Message::Complete { cloud, .. } => {
-                if let Some(source) = self.source.as_ref().filter(|_| !cloud.points.is_empty()) {
-                    self.unsaved = Some(Unsaved {
-                        cloud: cloud.clone(),
-                        name: name(source),
-                        is_unique: *source == Source::Scanner,
-                    });
+                let turn = self.opening_turn.take();
+                let scan = self.source.as_ref().map(|source| Unsaved {
+                    points: Points::Calculated(cloud.clone()),
+                    name: name(source),
+                    is_unique: *source == Source::Scanner,
+                });
+                if !cloud.points.is_empty() {
+                    self.unsaved = turn.or(scan);
                 }
             }
             Message::Failed(problem) => self.warn(problem.clone()),
@@ -388,7 +410,7 @@ impl Controller {
     #[cfg(test)]
     pub(crate) fn set_unsaved(&mut self, cloud: Arc<Cloud>) {
         self.unsaved = Some(Unsaved {
-            cloud,
+            points: Points::Calculated(cloud),
             name: "scan".to_owned(),
             is_unique: true,
         });
@@ -411,11 +433,13 @@ fn lost_text(problem: &str) -> String {
 fn name(source: &Source) -> String {
     match source {
         Source::Scanner => "scan".to_owned(),
-        Source::Recording(folder) => {
-            let name = folder.file_name().unwrap_or_default();
-            name.to_string_lossy().into_owned()
-        }
+        Source::Recording(folder) => file_name(folder),
     }
+}
+
+fn file_name(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
 }
 
 #[cfg(test)]
@@ -440,6 +464,37 @@ mod tests {
     use crate::{Table, TurntableCommand};
 
     const FRAMES: u64 = 40;
+
+    #[test]
+    fn the_result_of_a_turn_in_hd_is_saved_with_its_colours() {
+        let place = tempfile::tempdir().unwrap();
+        let turn = place.path().join("hd-1");
+        std::fs::create_dir(&turn).unwrap();
+        let result = turn.join("scan.ply");
+        let point = fusion::ColoredPoint {
+            position: Point3::new(1.0, 2.0, 3.0),
+            color: [10, 20, 30],
+            to_scanner: nalgebra::Vector3::z(),
+        };
+        fusion::write_colored_ply(&result, &[point], &[]).unwrap();
+        let mut controller = new_controller();
+        let open = |controller: &mut Controller| {
+            controller.open(result.clone());
+            read_until(controller, |c, _| !c.is_loading());
+        };
+        open(&mut controller);
+        assert!(!controller.can_save(), "a file like any other");
+
+        std::fs::write(turn.join("00-shot.bin"), []).unwrap();
+        open(&mut controller);
+        assert!(controller.can_save() && !controller.has_unique_scan());
+        let scans = place.path().join("scans");
+        let saved = controller.save(&scans).unwrap();
+        assert_eq!(saved, scans.join("hd-1.ply"));
+        let colors = fusion::read_ply(&saved).unwrap().colors;
+        assert_eq!(colors, Some(vec![[10, 20, 30]]));
+        assert!(!controller.can_save());
+    }
 
     /// Dark frames, so that it takes time but gives no points.
     fn recording(folder: &Path) -> PathBuf {
@@ -480,11 +535,11 @@ mod tests {
             to_scanner: nalgebra::Vector3::z(),
         };
         Some(Unsaved {
-            cloud: Arc::new(Cloud {
+            points: Points::Calculated(Arc::new(Cloud {
                 points: vec![point],
                 colors: None,
                 markers: vec![Point3::origin()],
-            }),
+            })),
             name: "scan".to_owned(),
             is_unique,
         })
@@ -774,7 +829,10 @@ mod tests {
         // Everything seen since the change is missing, and only that.
         controller.stop();
         read_until(&mut controller, |c, _| c.phase() == Phase::Ready);
-        let points = &controller.unsaved.as_ref().unwrap().cloud.points;
+        let Points::Calculated(cloud) = &controller.unsaved.as_ref().unwrap().points else {
+            panic!("it was scanned");
+        };
+        let points = &cloud.points;
         let newest = points.iter().map(|p| p.frame).max().unwrap() as usize;
         assert!(newest >= 9 && newest < filtered.frames, "{newest}");
     }

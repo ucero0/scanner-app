@@ -10,6 +10,7 @@ mod cloud_view;
 mod commands;
 mod distance_gauge;
 mod forms;
+mod hd_panel;
 mod log_file;
 mod look;
 mod mouse;

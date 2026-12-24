@@ -14,6 +14,8 @@ pub struct Table {
     /// Start, Pause, Resume and Stop of a scan count for the table too.
     is_used: bool,
     turn_speed: TurnSpeed,
+    /// Something else has the connection for now.
+    is_lent: bool,
 }
 
 impl Table {
@@ -25,6 +27,7 @@ impl Table {
             scan: None,
             is_used: false,
             turn_speed: TurnSpeed::default(),
+            is_lent: false,
         }
     }
 
@@ -44,9 +47,17 @@ impl Table {
     }
 
     /// Lets go of the table, so that something else can connect to it.
-    pub(crate) fn release(&mut self) -> Connect {
-        self.remote = None;
+    pub(crate) fn lend(&mut self) -> Connect {
+        self.is_lent = self.remote.take().is_some();
         self.connect
+    }
+
+    /// Connects again if it was connected before [`Self::lend`]. Only when the
+    /// other connection is gone.
+    pub(crate) fn take_back(&mut self) {
+        if std::mem::take(&mut self.is_lent) {
+            self.connect_if_needed();
+        }
     }
 
     pub fn is_used(&self) -> bool {

@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use reader::{Pace, SessionReader};
-pub use shots::{ShotReader, ShotWriter, Stop};
+pub use shots::{ShotReader, ShotWriter, Stop, turn_of_result};
 pub use writer::SessionWriter;
 
 const VERSION: u32 = 1;

@@ -17,16 +17,27 @@ pub const ROOM: f32 = 52.0;
 const UNCONFIRMED_CHECK: Duration = Duration::from_millis(200);
 const MARGIN: Margin = Margin::symmetric(10, 6);
 
+pub struct HdProgress {
+    pub text: String,
+    /// The light can be on, and the table can move.
+    pub is_active: bool,
+}
+
 pub struct Strip<'a> {
     pub phase: Phase,
     pub laser: Light,
     pub is_table_moving: bool,
+    /// A turn in HD, which has its own light and moves the table itself.
+    pub hd: Option<HdProgress>,
     pub notices: Vec<&'a Notice>,
 }
 
 impl Strip<'_> {
     fn has_controls(&self) -> bool {
-        self.phase != Phase::Ready || self.laser != Light::Off || self.is_table_moving
+        self.phase != Phase::Ready
+            || self.laser != Light::Off
+            || self.is_table_moving
+            || self.hd.is_some()
     }
 
     pub fn show(&self, context: &egui::Context, view: Rect) -> Option<Command> {
@@ -75,6 +86,16 @@ impl Strip<'_> {
         if self.phase != Phase::Ready {
             let font = type_face::semibold(tokens.font_body);
             ui.label(RichText::new(phase_name(self.phase)).font(font));
+        }
+        if let Some(hd) = &self.hd {
+            let font = type_face::semibold(tokens.font_body);
+            ui.label(RichText::new(&hd.text).font(font));
+            if hd.is_active {
+                let font = type_face::bold(tokens.font_body);
+                let text = RichText::new("LIGHT ON").font(font).color(tokens.warning);
+                ui.label(text);
+                button(ui, "Stop", Button::Primary, ScanCommand::Stop.into());
+            }
         }
         let laser = match self.laser {
             Light::On => Some("LASER ON"),

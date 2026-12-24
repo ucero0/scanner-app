@@ -87,13 +87,15 @@ pub fn free_name(folder: &Path, name: &str) -> PathBuf {
     names.find(|path| !path.exists()).unwrap_or(first)
 }
 
-/// A folder for a part that does not exist yet: part-1, part-2 and so on.
-pub fn free_part(folder: &Path) -> PathBuf {
+/// A folder that does not exist yet, for a part or for a turn in HD: part-1,
+/// part-2 or hd-1, hd-2 and so on.
+pub fn free_folder(folder: &Path, kind: Kind) -> PathBuf {
+    let name = if kind == Kind::Part { "part" } else { "hd" };
     let mut number = 1;
     loop {
-        let part = folder.join(format!("part-{number}"));
-        if !part.exists() {
-            return part;
+        let free = folder.join(format!("{name}-{number}"));
+        if !free.exists() {
+            return free;
         }
         number += 1;
     }
@@ -135,11 +137,17 @@ mod tests {
     #[test]
     fn a_new_part_never_gets_the_folder_of_another_one() {
         let folder = tempfile::tempdir().unwrap();
-        assert_eq!(free_part(folder.path()), folder.path().join("part-1"));
+        assert_eq!(
+            free_folder(folder.path(), Kind::Part),
+            folder.path().join("part-1")
+        );
         for name in ["part-1", "part-3"] {
             fs::create_dir(folder.path().join(name)).unwrap();
         }
-        assert_eq!(free_part(folder.path()), folder.path().join("part-2"));
+        assert_eq!(
+            free_folder(folder.path(), Kind::Part),
+            folder.path().join("part-2")
+        );
     }
 
     #[test]

@@ -171,6 +171,11 @@ const DRAWINGS: &[(&str, &str, &str)] = &[
         "<svg><path d='M8 18L56 18M8 46L56 46' fill='none' stroke='currentColor' stroke-width='4.5'/><circle cx='22' cy='18' r='8' fill='#4090e0' stroke='currentColor' stroke-width='3'/><circle cx='42' cy='46' r='8' fill='#4090e0' stroke='currentColor' stroke-width='3'/></svg>",
     ),
     (
+        "hd_turn",
+        "app",
+        "<svg><path d='M12 6L52 6L52 34L12 34Z' fill='#4090e0'/><path d='M22 6L22 34M32 6L32 34M42 6L42 34' fill='none' stroke='#ffffff' stroke-width='3'/><path d='M12 6L52 6L52 34L12 34Z' fill='none' stroke='currentColor' stroke-width='3'/><path d='M8 50C8 45 18 42 32 42C46 42 56 45 56 50C56 55 46 58 32 58C18 58 8 55 8 50Z' fill='#a0a0a0' stroke='currentColor' stroke-width='3'/></svg>",
+    ),
+    (
         "turntable",
         "app",
         "<svg><path d='M6 40C6 32 18 27 32 27C46 27 58 32 58 40C58 48 46 53 32 53C18 53 6 48 6 40Z' fill='#a0a0a0'/><path d='M6 40C6 32 18 27 32 27C46 27 58 32 58 40C58 48 46 53 32 53C18 53 6 48 6 40Z' fill='none' stroke='currentColor' stroke-width='3'/><path d='M16 19C20 13 26 11 32 11C40 11 47 14 50 20M50 9L50 21L38 21' fill='none' stroke='#4090e0' stroke-width='4.5'/></svg>",

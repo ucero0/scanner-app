@@ -13,7 +13,7 @@ use turntable::Connect;
 use crate::hd_turn::Devices;
 use crate::job::Message;
 use crate::joining::{Joining, Work};
-use crate::library::free_part;
+use crate::library::{Kind, free_folder};
 use crate::{
     Command, Controller, Desk, Effect, EngineError, JoinNews, NewScan, News, PartCommand, Phase,
     Refusal, ScanCommand, Source, Table, TurntableCommand, Wake,
@@ -185,7 +185,7 @@ impl Session {
                     scanners: self.scan.scanners(),
                     standby: self.scan.standby(),
                     speed: self.table.turn_speed(),
-                    connect_table: self.table.release(),
+                    connect_table: self.table.lend(),
                 };
                 self.join(Work::HdTurn(turn, devices));
             }
@@ -240,7 +240,7 @@ impl Session {
             self.part.execute(PartCommand::AddScan(scan));
             Adding::ToOpenPart
         } else {
-            self.part.create(free_part(&parts), scan);
+            self.part.create(free_folder(&parts, Kind::Part), scan);
             Adding::ToNewPart
         }
     }
@@ -288,7 +288,9 @@ impl Session {
         }
         if let Some(news) = self.joining.as_ref().and_then(Joining::next_news) {
             if matches!(news, JoinNews::Done(_)) {
+                // This waits until it has let go of the table.
                 self.joining = None;
+                self.table.take_back();
             }
             return Some(Event::Join(news));
         }
@@ -454,6 +456,24 @@ mod tests {
             join_error(&mut session),
             EngineError::Recording(_)
         ));
+    }
+
+    #[test]
+    fn a_connected_table_is_connected_again_after_a_turn_in_hd() {
+        for was_connected in [true, false] {
+            let folder = tempfile::tempdir().unwrap();
+            let mut session = session();
+            if was_connected {
+                session.execute(TurntableCommand::Connect.into()).unwrap();
+                wait_until(&mut session, |s, _| s.check(&turn(1.0)).is_ok());
+            }
+            session
+                .execute(hd_turn(folder.path().join("turn")))
+                .unwrap();
+            assert!(session.table().status().is_none(), "the turn has it");
+            join_error(&mut session);
+            assert_eq!(session.table().status().is_some(), was_connected);
+        }
     }
 
     #[test]

@@ -10,7 +10,7 @@ use engine::{
     EngineError, Event, HdTurn, JoinNews, RecordingToJoin, ScanCommand, TurntableCommand,
 };
 use scanning::{Finished, ShotNews};
-use turntable::{TurnAngle, TurnSpeed};
+use turntable::TurnSpeed;
 
 use crate::front::Front;
 use crate::points::print_error;
@@ -21,7 +21,7 @@ const PLATE_THICKNESS: f64 = 3.0;
 #[derive(clap::Args)]
 pub struct TurnScanArgs {
     /// Number of stops in a full turn
-    #[arg(long, default_value_t = 24, value_parser = clap::value_parser!(u32).range(8..=72))]
+    #[arg(long, default_value_t = HdTurn::USUAL_STOPS, value_parser = stops_parser())]
     stops: u32,
     /// Take only this many of the stops, for a short test
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=72))]
@@ -29,6 +29,11 @@ pub struct TurnScanArgs {
     /// How fast the table turns. Slower is safer for objects that stand loosely
     #[arg(long, default_value_t = 60.0)]
     seconds_per_turn: f64,
+}
+
+fn stops_parser() -> clap::builder::RangedI64ValueParser<u32> {
+    let limits = HdTurn::STOPS;
+    clap::value_parser!(u32).range(i64::from(*limits.start())..=i64::from(*limits.end()))
 }
 
 /// Takes all shots into a new folder, then joins them.
@@ -44,7 +49,7 @@ pub fn turn(
     front.send(TurntableCommand::SetTurnSpeed(speed))?;
     let turn = HdTurn {
         folder,
-        step: TurnAngle::new(360.0 / f64::from(args.stops))?,
+        step: HdTurn::step_of(args.stops)?,
         stops: args.only.map_or(args.stops, |only| only.min(args.stops)),
         brightness,
         above,
@@ -127,7 +132,7 @@ fn show(news: JoinNews, start: &Instant) {
             println!("Left out {strays} stray points and {unseen} that no photo shows");
         }
         JoinNews::Saved { path, points } => saved(&path, points),
-        JoinNews::Done(_) => {}
+        JoinNews::ShotsTaken | JoinNews::Done(_) => {}
     }
 }
 

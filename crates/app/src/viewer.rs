@@ -1,6 +1,6 @@
 //! The window: the bars, the Browser and the cards around the 3D view.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use device_api::{Button, Scanners};
@@ -14,6 +14,7 @@ use engine::{
 use fusion::Cloud;
 use nalgebra::Point3;
 use part::Merge;
+use recording::turn_of_result;
 use scanning::Progress;
 use solidcraft_theme::Tokens;
 use solidcraft_ui_kit::{self as ui_kit, SHELL_GAP, window_chrome};
@@ -27,13 +28,14 @@ use crate::camera::{Camera, Side};
 use crate::camera_panel::CameraPanel;
 use crate::cloud_view::Uploader;
 use crate::commands::{BodyId, Card, Command};
+use crate::hd_panel::{HdPanel, Next, Stage};
 use crate::mouse::{Motion, Mouse, Preset};
 use crate::part_panel::{self, PartPanel, draw_message};
 use crate::preferences::Preferences;
 use crate::preparing::{Preparing, wake};
 use crate::ribbon::{self, Group, Ribbon, Tab, Tool};
 use crate::scan_scene::ScanScene;
-use crate::scan_strip::{self, Strip};
+use crate::scan_strip::{self, HdProgress, Strip};
 use crate::scene::Drawing;
 use crate::status_bar::{self, with_spaces};
 use crate::timeline::{self, Timeline};
@@ -45,6 +47,9 @@ use crate::{
 
 const DISCARD_QUESTION: &str =
     "The last scan is not saved. Save it, or do the same again to discard it.";
+
+const CLOSING_QUESTION: &str = "The HD scan is not finished. Close again to stop it: the light goes \
+     off, the table stops, and the shots so far stay in the recordings folder.";
 
 pub struct Viewer {
     scans: Vec<Entry>,
@@ -61,6 +66,7 @@ pub struct Viewer {
     /// The finished or opened scan, on its way to the graphics card.
     preparing: Preparing<Arc<Cloud>, (Drawing, Vec<Point3<f32>>)>,
     turntable: TurntablePanel,
+    hd: HdPanel,
     part: PartPanel,
     dial: Dial,
     scan: ScanScene,
@@ -109,6 +115,7 @@ impl Viewer {
                 (Drawing::new(&cloud, 0.0), cloud.markers.clone())
             }),
             turntable: TurntablePanel::new(),
+            hd: HdPanel::new(),
             part: PartPanel::new(context.egui_ctx.clone()),
             dial: Dial::Zoom,
             scan: ScanScene::new(),
@@ -270,8 +277,48 @@ impl Viewer {
         }
     }
 
+    /// **Turns the light on and moves the table.**
+    fn start_hd_turn(&mut self) {
+        // Its result will take the place of the last scan.
+        if self.session.scan().has_unique_scan() && !self.asks_to_discard {
+            self.ask_to_discard();
+            return;
+        }
+        match self.hd.turn() {
+            Ok(turn) => {
+                if self.send(ScanCommand::HdTurn(turn.clone())) {
+                    self.forget_question();
+                    self.make_room();
+                    self.hd.started(turn);
+                    self.card = None;
+                }
+            }
+            Err(error) => self.warn(error.to_string()),
+        }
+    }
+
+    fn follow_hd_turn(&mut self, next: Next) {
+        // A question about closing the window is settled.
+        self.forget_question();
+        match next {
+            Next::Show(path) => {
+                let discards = true;
+                self.send(ScanCommand::Open { path, discards });
+            }
+            Next::Join(command) => {
+                self.send(command);
+            }
+            Next::GiveUp => {}
+        }
+    }
+
     /// A running scan stops first, and then waits to be saved.
     fn may_close(&mut self) -> bool {
+        if self.hd.is_running() && !self.asks_to_discard {
+            self.asks_to_discard = true;
+            self.warn(CLOSING_QUESTION.to_owned());
+            return false;
+        }
         let scan = self.session.scan();
         let is_live = scan.source() == Some(&Source::Scanner) && scan.phase() != Phase::Ready;
         if self.asks_to_discard || !(is_live || scan.has_unique_scan()) {
@@ -331,6 +378,7 @@ impl Viewer {
         self.scan.clear();
         self.progress = None;
         self.camera_panel.clear();
+        self.hd.forget_notice();
         if self.card == Some(Card::Body(BodyId::Scan)) {
             self.card = None;
         }
@@ -383,8 +431,11 @@ impl Viewer {
                 }
                 Event::Saved { path, adding } => self.show_saved(path, adding),
                 Event::Part(news) => self.part.receive(news),
-                // Only the command line can start this so far.
-                Event::Join(_) => {}
+                Event::Join(news) => {
+                    if let Some(next) = self.hd.receive(news) {
+                        self.follow_hd_turn(next);
+                    }
+                }
             }
         }
         while let Some(ready) = self.preparing.next() {
@@ -432,6 +483,7 @@ impl Viewer {
             Command::Engine(command) => {
                 self.send(command);
             }
+            Command::StartHdTurn => self.start_hd_turn(),
             Command::Save => self.save(),
             Command::Press(button) => self.react_to(button),
             Command::Toggle(card) => {
@@ -530,7 +582,7 @@ impl Viewer {
     fn scan_groups(&self) -> Vec<Group> {
         let scan = self.session.scan();
         let phase = scan.phase();
-        let is_ready = phase == Phase::Ready;
+        let is_ready = phase == Phase::Ready && !self.hd.is_running();
         let has_source = scan.source().is_some();
         let is_table_used = self.session.table().is_used();
         let start = if phase == Phase::Paused {
@@ -540,7 +592,8 @@ impl Viewer {
         };
         let can_start =
             self.can(ScanCommand::Resume) || self.can(ScanCommand::Start { discards: true });
-        let is_active = matches!(phase, Phase::Scanning | Phase::Paused);
+        let is_active =
+            matches!(phase, Phase::Scanning | Phase::Paused) || self.is_hd_turn_active();
         let press = |button, label, icon| Tool::new(Command::Press(button), label, icon);
         vec![
             Group {
@@ -549,6 +602,7 @@ impl Viewer {
                     Tool::new(Command::NewScan, "New Scan", "new_scan").enabled(is_ready),
                     self.card_tool(Card::Scan, "Laser Settings", "settings")
                         .enabled(has_source),
+                    self.card_tool(Card::HdTurn, "HD Turn", "hd_turn"),
                 ],
             },
             Group {
@@ -670,7 +724,9 @@ impl Viewer {
 
     fn scan_name(&self) -> Option<String> {
         if let Some(path) = &self.path {
-            return Some(path.file_stem()?.to_string_lossy().into_owned());
+            // Every turn in HD calls its result the same.
+            let named = turn_of_result(path).map_or(path.file_stem(), Path::file_name);
+            return Some(named?.to_string_lossy().into_owned());
         }
         match self.session.scan().source()? {
             Source::Scanner => Some("New Scan".to_owned()),
@@ -827,6 +883,7 @@ impl Viewer {
         };
         let (icon, title) = match &card {
             Card::Scan => ("settings", "Laser Settings"),
+            Card::HdTurn => ("hd_turn", "HD Turn"),
             Card::Turntable => ("turntable", "Turntable"),
             Card::NewPart => ("new", "New Part"),
             Card::AddScan => ("add_scan", "Add Scan"),
@@ -847,6 +904,12 @@ impl Viewer {
         );
         let is_closed = window.show_body(context, |ui| match &card {
             Card::Scan => scan_card::rows(ui, scan, &mut commands),
+            Card::HdTurn => {
+                let can_start = scan.phase() == Phase::Ready && !self.hd.is_running();
+                if self.hd.rows(ui, can_start) {
+                    commands.push(Command::StartHdTurn);
+                }
+            }
             Card::Turntable => self.turntable.rows(ui, table, &mut commands),
             Card::NewPart => {
                 new_part = self.part.new_part_rows(ui, part);
@@ -926,11 +989,17 @@ impl Viewer {
         }
     }
 
+    /// Whether its light can be on and the table can move.
+    fn is_hd_turn_active(&self) -> bool {
+        self.hd.stage().is_some_and(|stage| stage != Stage::Joining)
+    }
+
     fn empty_text(&self) -> &'static str {
         let is_hidden = self.scan.len().is_some_and(|count| count > 0);
         let scan = self.session.scan();
         match (scan.phase(), scan.source()) {
             _ if is_hidden => "Everything is hidden",
+            _ if self.hd.is_running() => "The points appear when all shots are taken and joined",
             (Phase::Scanning, Some(Source::Scanner)) => {
                 "Waiting for the first points. After Full-field HD this can take 15 seconds."
             }
@@ -954,7 +1023,14 @@ impl Viewer {
             phase: scan.phase(),
             laser: scan.laser_light(),
             is_table_moving: self.session.table().is_moving(),
-            notices: notices.chain(self.part.notice()).collect(),
+            hd: self.hd.progress().map(|text| HdProgress {
+                text,
+                is_active: self.is_hd_turn_active(),
+            }),
+            notices: notices
+                .chain(self.hd.notice())
+                .chain(self.part.notice())
+                .collect(),
         }
     }
 

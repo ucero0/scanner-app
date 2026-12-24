@@ -31,6 +31,8 @@ pub enum JoinNews {
         number: u32,
         of: u32,
     },
+    /// The light is off and the table stands still. Joining them comes next.
+    ShotsTaken,
     ShotsJoined {
         /// How well each stop fits, in millimetres. `None` with too few known
         /// markers.
@@ -144,6 +146,7 @@ fn perform(
                 report: &|news| report(JoinNews::Shot(news)),
             };
             hd_turn::take(turn, devices, watcher, report)?;
+            report(JoinNews::ShotsTaken);
             join_turn(&turn.folder, turn.above, scanners, report)
         }
         Work::Shots { folder, above } => join_turn(folder, *above, scanners, report),

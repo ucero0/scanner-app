@@ -1,15 +1,16 @@
 //! Everything a user can do, as data. The window and the command line send the
 //! same commands to the [`Session`](crate::Session).
 
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
 use device_api::{FullFieldBrightness, LaserPattern, Surface};
 use part::{Match, Merge};
 use scanning::{DistanceRange, ScanSettings};
 use thiserror::Error;
-use turntable::{TiltAngle, TiltSpeed, TurnAngle, TurnSpeed};
+use turntable::{OutOfRange, TiltAngle, TiltSpeed, TurnAngle, TurnSpeed};
 
-use crate::{NewScan, Source};
+use crate::{FULL_TURN, NewScan, Source};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -41,7 +42,7 @@ pub enum ScanCommand {
         /// Also adds it to the open part, or to a new one in this folder.
         parts: Option<PathBuf>,
     },
-    /// Shows a saved scan.
+    /// Shows a saved scan. The result of a turn in HD can be saved like a new one.
     Open {
         path: PathBuf,
         discards: bool,
@@ -77,6 +78,17 @@ pub struct HdTurn {
     pub brightness: FullFieldBrightness,
     /// Points lower than this over the plate are left out, in millimetres.
     pub above: f64,
+}
+
+impl HdTurn {
+    /// In a full turn. With fewer, neighbours share too few markers.
+    pub const STOPS: RangeInclusive<u32> = 8..=72;
+    pub const USUAL_STOPS: u32 = 24;
+
+    /// The step for this many stops in a full turn.
+    pub fn step_of(stops: u32) -> Result<TurnAngle, OutOfRange> {
+        TurnAngle::new(FULL_TURN / f64::from(stops))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

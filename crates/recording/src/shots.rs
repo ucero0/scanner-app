@@ -33,7 +33,9 @@ pub struct ShotWriter {
 impl ShotWriter {
     /// Refuses a folder that exists, because it may hold an earlier turn.
     pub fn create(folder: &Path) -> Result<Self, RecordingError> {
-        fs::create_dir(folder).map_err(|source| RecordingError::NewFolder {
+        let parent = folder.parent().map_or(Ok(()), fs::create_dir_all);
+        let created = parent.and_then(|()| fs::create_dir(folder));
+        created.map_err(|source| RecordingError::NewFolder {
             path: folder.to_owned(),
             source,
         })?;
@@ -130,6 +132,14 @@ impl ShotReader {
     pub fn result_path(&self) -> PathBuf {
         self.folder.join(RESULT_FILE)
     }
+}
+
+/// The folder of the turn whose joined shots are in this file. `None` for any
+/// other file.
+pub fn turn_of_result(path: &Path) -> Option<&Path> {
+    let folder = path.parent()?;
+    let is_result = path.file_name()? == RESULT_FILE && shot_path(folder, 0).is_file();
+    is_result.then_some(folder)
 }
 
 fn shot_path(folder: &Path, stop: u32) -> PathBuf {
