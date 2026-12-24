@@ -659,7 +659,7 @@ As a developer, I want a version tag to build and publish the app, so that every
 - [x] A tag that doesn't match the version in `Cargo.toml` is refused. *Tried with right and wrong tags (2026-12-24).*
 - [x] The zip holds only the program, its licences, a short text and an empty `scans` folder. *Packed from a fresh clone, unpacked elsewhere and started on this PC. The program doesn't contain the serial number (2026-12-24).*
 - [x] A library with a licence that is not on our list stops the packaging.
-- [ ] `check.ps1` passes on GitHub's Windows, which first needs Media Foundation.
+- [x] `check.ps1` passes on GitHub's Windows, which first needs Media Foundation. *A rehearsal on GitHub passed all tests in 14 minutes and built the same files as here (2026-12-24).*
 - [ ] A pushed tag publishes the release with the zip and `SHA256SUMS.txt`.
 - [ ] The zip starts on a PC without developer tools.
 
