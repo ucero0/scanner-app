@@ -9,6 +9,7 @@ use calibration::Rectifier;
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 use device_api::{Model, RawFrame};
 use fusion::{CloudPoint, Extent};
+use nalgebra::Isometry3;
 use rayon::prelude::*;
 
 use crate::camera_images::{CameraImages, Detections};
@@ -75,6 +76,9 @@ pub struct Update {
     pub extent: Extent,
     /// Every marker found so far.
     pub markers: Vec<MapMarker>,
+    /// Where the scanner is now, see [`Rectifier::scanner`]. `None` while that is
+    /// unknown.
+    pub scanner: Option<Isometry3<f32>>,
     /// What the cameras saw last. Not in every update.
     pub images: Option<CameraImages>,
     pub progress: Progress,
@@ -350,6 +354,9 @@ fn calculate(
             points: shown[start.unwrap_or(0)..].to_vec(),
             extent: Extent::new(sample.map(|p| &p.position)),
             markers: preview.place_markers(scan.markers(), newest_pose.as_ref()),
+            scanner: newest_pose
+                .as_ref()
+                .map(|pose| preview.place_scanner(&(pose.motion * rectifier.scanner()))),
             images,
             progress,
         };

@@ -72,12 +72,20 @@ enum Slot {
     /// Stays chosen, for the left mouse button.
     Tool(Motion, &'static str, &'static str),
     Command(Command, &'static str, &'static str),
+    /// Is on or off.
+    Switch(bool, Command, &'static str, &'static str),
     Separator,
 }
 
-/// Draws the bar at the bottom. Returns a clicked command.
-pub fn show_bar(ui: &mut Ui, view: Rect, tool: &mut Option<Motion>) -> Option<Command> {
-    let slots = [
+/// Draws the bar at the bottom. `follows_scanner` is `None` where no scan is shown.
+/// Returns a clicked command.
+pub fn show_bar(
+    ui: &mut Ui,
+    view: Rect,
+    tool: &mut Option<Motion>,
+    follows_scanner: Option<bool>,
+) -> Option<Command> {
+    let mut slots = vec![
         Slot::Tool(Motion::Orbit, "orbit", "Orbit"),
         Slot::Tool(Motion::Pan, "pan", "Pan"),
         Slot::Tool(Motion::Zoom, "zoom", "Zoom"),
@@ -85,11 +93,15 @@ pub fn show_bar(ui: &mut Ui, view: Rect, tool: &mut Option<Motion>) -> Option<Co
         Slot::Command(Command::Fit, "fit", "Fit"),
         Slot::Command(Command::LookFrom(Side::Corner), "home", "Home"),
     ];
+    if let Some(is_on) = follows_scanner {
+        let command = Command::ToggleScannerView;
+        slots.push(Slot::Switch(is_on, command, "scanner", "Follow Scanner"));
+    }
     let metrics = NavigationMetrics::for_size(SIZE);
     let inset = NAV_PADDING + NAV_BORDER;
     let width = |slot: &Slot| match slot {
         Slot::Separator => NAV_SEPARATOR,
-        Slot::Tool(..) | Slot::Command(..) => metrics.button,
+        Slot::Tool(..) | Slot::Command(..) | Slot::Switch(..) => metrics.button,
     };
     let gaps = (slots.len() - 1) as f32 * NAV_GAP;
     let length = slots.iter().map(width).sum::<f32>() + gaps + 2.0 * inset;
@@ -118,6 +130,7 @@ pub fn show_bar(ui: &mut Ui, view: Rect, tool: &mut Option<Motion>) -> Option<Co
                     let is_chosen = *tool == Some(*motion);
                     (icon, label, NavigationKind::Tool, is_chosen)
                 }
+                Slot::Switch(is_on, _, icon, label) => (icon, label, NavigationKind::Tool, *is_on),
                 Slot::Command(_, icon, label) => (icon, label, NavigationKind::Action, false),
             };
             let button = NavigationButton {
@@ -134,7 +147,9 @@ pub fn show_bar(ui: &mut Ui, view: Rect, tool: &mut Option<Motion>) -> Option<Co
                 match slot {
                     // A second click puts it away.
                     Slot::Tool(motion, ..) => *tool = (!selected).then_some(motion),
-                    Slot::Command(command, ..) => clicked = Some(command),
+                    Slot::Command(command, ..) | Slot::Switch(_, command, ..) => {
+                        clicked = Some(command)
+                    }
                     Slot::Separator => {}
                 }
             }

@@ -29,6 +29,8 @@ pub enum Command {
     ShowMergedBody,
     LookFrom(Side),
     Fit,
+    /// Whether the view of a running scan looks from the scanner.
+    ToggleScannerView,
     ToggleMarkers,
     ToggleCameras,
     ToggleGrid,

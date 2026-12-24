@@ -136,6 +136,11 @@ impl Preview {
         markers
     }
 
+    /// Moves a place in the map to the picture.
+    pub fn place_scanner(&self, in_map: &Isometry3<f64>) -> Isometry3<f32> {
+        (self.to_picture() * in_map).cast()
+    }
+
     fn show_from(&mut self, first: usize, settings: &ScanSettings) {
         let Some(plate) = &self.plate else {
             return;
@@ -221,6 +226,13 @@ mod tests {
         for (frame, view) in (0..).zip(views()) {
             let pose = scan.add(view.clone()).expect("the markers are known");
             preview.add(&view, frame, &pose.motion, scan.markers(), &settings);
+            // From where the scanner is shown, it sees its markers where they are.
+            let scanner = preview.place_scanner(&pose.motion);
+            for &(seen, marker) in &pose.pairs {
+                let shown = preview.place_markers(scan.markers(), None)[marker].position;
+                let error = (scanner * view.markers[seen].cast::<f32>() - shown).norm();
+                assert!(error < 0.05, "{error}");
+            }
         }
         assert_eq!(scan.markers().len(), known.len(), "none is there twice");
         let sum: Vector3<f32> = preview.shown().iter().map(|p| p.position.coords).sum();

@@ -437,7 +437,7 @@ impl Viewer {
             },
             Reaction::Zoom(steps) => {
                 self.camera().zoom_step(steps);
-                self.scan.follows = false;
+                self.scan.let_go();
             }
             Reaction::Brightness(level) => {
                 self.send(ScanCommand::SetBrightness(level));
@@ -558,13 +558,17 @@ impl Viewer {
                 self.shows_part = true;
                 self.part.show_only(&BodyId::Merged);
             }
-            Command::LookFrom(side) => self.camera().look_from(side),
+            Command::LookFrom(side) => {
+                self.camera().look_from(side);
+                if !self.is_part_shown() {
+                    self.scan.leave_scanner_view();
+                }
+            }
             Command::Fit => self.show_all(),
+            Command::ToggleScannerView => self.scan.toggle_scanner_view(),
             Command::ToggleMarkers => {
                 self.scan.are_markers_visible = !self.scan.are_markers_visible;
-                if self.scan.follows {
-                    self.scan.show_all();
-                }
+                self.scan.keep_in_view();
             }
             Command::ToggleCameras => self.shows_cameras = !self.shows_cameras,
             Command::ToggleGrid => {
@@ -1013,8 +1017,12 @@ impl Viewer {
         let mut camera = before;
         navigation::show_compass(ui, view, &mut camera);
         *self.camera() = camera;
-        self.scan.follows &= self.is_part_shown() || camera == before;
-        let command = navigation::show_bar(ui, view, &mut self.tool);
+        let is_scan = !self.is_part_shown();
+        if is_scan && camera != before {
+            self.scan.let_go();
+        }
+        let follows_scanner = is_scan.then(|| self.scan.follows_scanner());
+        let command = navigation::show_bar(ui, view, &mut self.tool, follows_scanner);
         if let Some(command) = command {
             self.run(command, ui.ctx());
         }

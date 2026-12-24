@@ -25,7 +25,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | L-01 to L-04 done; L-05, L-06 in progress |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | X-01, X-04 done; X-02, X-03 in progress |
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-05, T-07, T-10 in progress |
-| [9. App interface](#epic-9-app-interface) | U-01 to U-12 | U-09 to U-11 done, U-01 to U-06 in progress, **U-12 is next** |
+| [9. App interface](#epic-9-app-interface) | U-01 to U-12 | U-09 to U-11 done, U-01 to U-06 and U-12 in progress |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | M-01, M-02 in progress |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-04 | H-01 to H-03 in progress, H-04 ⬜ |
 | [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
@@ -534,12 +534,12 @@ As a user, I want the same mouse controls as in SolidCraft.
 - [x] The preset, theme and grid are remembered, in `logs/window.toml`.
 - [x] The controls work with a real mouse. *Tried by the user on 2026-12-23.*
 
-### U-12 ⬜ P1: Follow the scanner's view
+### U-12 🔨 P1: Follow the scanner's view
 As a user, I want the 3D view to show the scan from where the scanner is, so that I see what it sees while I scan. *Asked for by the user on 2026-12-24, as the next story after pausing between turns (T-10).*
-- [ ] While scanning, the 3D view looks from the place and in the direction of the scanner, and moves along with it. This works with laser scans and with turns in HD.
-- [ ] Dragging, turning or zooming the view switches it off at once, and the view stays where the user put it.
-- [ ] A button switches it on and off with one click, and shows which it is.
-- [ ] The view moves smoothly, and stays where it is while the scanner's position is unknown.
+- [x] While scanning, the 3D view looks from the place and in the direction of the scanner, and moves along with it. This works with laser scans and with turns in HD. *Built on 2026-12-24. The place is halfway between the two cameras, looking straight ahead. Tried in the window with recordings: in `h3-turn-full-1` the bust and the markers are where the colour photo shows them, and `x4-cross-turn-01` turns as in its camera images.*
+- [ ] Dragging, turning or zooming the view switches it off at once, and the view stays where the user put it. A tilted picture gets upright while the user turns it. *Built and covered by tests, not yet tried by hand. Between scans, moving the view leaves the button as it is.*
+- [ ] A button switches it on and off with one click, and shows which it is. *It is "Follow Scanner" in the bar below the 3D view, on when the app starts. Not yet clicked by hand.*
+- [x] The view moves smoothly, and stays where it is while the scanner's position is unknown. When the scan is finished, it shows the whole object upright. *Tested without the scanner.*
 - [ ] It is tried with the scanner itself.
 
 ## Epic 10: Fusion and mesh

@@ -3,7 +3,7 @@
 //! Only the points we need are rectified, not whole images. That avoids
 //! resampling, which would blur the laser line.
 
-use nalgebra::{Matrix3, Point2, Point3, Rotation3, Vector2, Vector3};
+use nalgebra::{Isometry3, Matrix3, Point2, Point3, Rotation3, Vector2, Vector3};
 
 use crate::{CalibrationError, Camera, StereoCalibration};
 
@@ -111,6 +111,16 @@ impl Rectifier {
         let depth = self.depth(left.x, right_x)?;
         let ray = self.left.ray(left);
         Some(Point3::from(self.left.rotation.transpose() * ray * depth))
+    }
+}
+
+impl Rectifier {
+    /// Where the scanner is among the points that `triangulate` finds: halfway
+    /// between its cameras, looking straight ahead along z, with y down.
+    pub fn scanner(&self) -> Isometry3<f64> {
+        let turn = Rotation3::from_matrix_unchecked(self.left.rotation.transpose());
+        let place = turn * Vector3::x() * (self.baseline / 2.0);
+        Isometry3::from_parts(place.into(), turn.into())
     }
 }
 
@@ -227,6 +237,27 @@ mod tests {
             let expected = original.left.rotation * point;
             assert!((found.coords - expected).norm() < 1e-6, "{found}");
         }
+    }
+
+    #[test]
+    fn the_scanner_looks_ahead_from_between_its_cameras() {
+        let (c, original) = example();
+        let rectified = Rectifier::for_rectified_images(&c).unwrap();
+        // What is straight ahead is as far left in one camera as right in the other.
+        let ahead = original.scanner() * Point3::new(0.0, 0.0, 300.0);
+        let left = original.left(project(&c.left, ahead.coords));
+        let in_right = c.rotation * ahead.coords + c.translation;
+        let right = original.right(project(&c.right, in_right));
+        let from_left = left - original.left.center;
+        let from_right = right - original.right.center;
+        assert_relative_eq!(from_left.x, -from_right.x, epsilon = 1e-6);
+        assert_relative_eq!(from_left.y, 0.0, epsilon = 1e-6);
+        // Both kinds of images agree on it.
+        let turn = original.left.rotation;
+        let place = rectified.scanner() * Point3::new(0.0, 0.0, 300.0);
+        assert!((turn * ahead.coords - place.coords).norm() < 1e-6);
+        let up = original.scanner() * -Vector3::y();
+        assert!(up.y < -0.9, "y stays down: {up}");
     }
 
     #[test]

@@ -29,6 +29,9 @@ pub struct ShotUpdate {
     pub points: Vec<ColoredPoint>,
     pub extent: Extent,
     pub markers: Vec<MapMarker>,
+    /// Where the scanner was at the newest stop, see
+    /// [`calibration::Rectifier::scanner`]. `None` if that is unknown.
+    pub scanner: Option<Isometry3<f32>>,
     /// What the cameras saw at the newest stop.
     pub images: CameraImages,
     pub photo: Picture,
@@ -80,7 +83,10 @@ impl<'a> ShotPreview<'a> {
             markers_in_view,
             stops: self.joiner.points.len(),
             placed: joined.placed,
-            is_newest_placed: joined.is_newest_placed,
+            is_newest_placed: joined.newest.is_some(),
+            scanner: joined
+                .newest
+                .map(|newest| (newest * self.calibration.scanner()).cast()),
         })
     }
 
@@ -159,7 +165,8 @@ struct Joined {
     points: Vec<ColoredPoint>,
     markers: Vec<MapMarker>,
     placed: usize,
-    is_newest_placed: bool,
+    /// Moves what the newest stop saw to the picture.
+    newest: Option<Isometry3<f64>>,
 }
 
 impl Joiner {
@@ -218,7 +225,7 @@ impl Joiner {
             points,
             markers: scan.markers().iter().map(marker).collect(),
             placed: placed.len(),
-            is_newest_placed: newest.is_some(),
+            newest: newest.map(|to_plate| shift * to_plate),
         }
     }
 }
@@ -272,7 +279,13 @@ mod tests {
             joiner.add(markers, points);
             let picture = joiner.join(1.0);
             assert_eq!(picture.placed, number + 1);
-            assert!(picture.is_newest_placed);
+            // The scanner stays where it is above the turning markers.
+            let newest = picture.newest.unwrap();
+            let object = stop(number).1[0].position.cast::<f64>();
+            let shown = picture.points.iter();
+            let away = shown.map(|p| (newest * object - p.position.cast()).norm());
+            assert!(away.fold(f64::MAX, f64::min) < 0.3);
+            assert!((newest.translation.vector.norm() - 300.0).abs() < 60.0);
             // Without the plate, and in the same place at every stop.
             let middle = center(&picture.points);
             assert!(
@@ -339,7 +352,7 @@ mod tests {
         assert_eq!(before.placed, 1);
         joiner.add(Vec::new(), stop(1).1);
         let after = joiner.join(1.0);
-        assert!(!after.is_newest_placed);
+        assert!(after.newest.is_none());
         assert_eq!(after.points, before.points);
         assert!(after.markers.iter().all(|m| !m.is_in_view));
     }

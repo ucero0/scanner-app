@@ -113,6 +113,11 @@ impl DepthCalibration {
     }
 
     /// The markers that both images show, seen from the scanner.
+    /// See [`Rectifier::scanner`].
+    pub(crate) fn scanner(&self) -> Isometry3<f64> {
+        self.rectifier.scanner()
+    }
+
     pub(crate) fn locate(
         &self,
         [left, right]: &[Vec<Dot>; 2],
