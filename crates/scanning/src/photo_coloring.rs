@@ -5,11 +5,12 @@ use fusion::{CloudPoint, ColoredPoint};
 use nalgebra::{Isometry3, Point3, Unit, Vector3};
 use rayon::prelude::*;
 use recon::local_planes;
+use recording::Stop;
 use tracking::{MarkerSettings, find_pose};
 
 use crate::ScanError;
 use crate::coloring::{Seen, look_up, nearest};
-use crate::depth_scan::{DepthCalibration, Stop, place_shots};
+use crate::depth_scan::{DepthCalibration, place_shots};
 use crate::thinning::Thinner;
 
 /// Points this far behind another one at the same place in a photo are hidden,

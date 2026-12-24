@@ -95,8 +95,8 @@ fn prepare(news: News) -> Option<Ready> {
             Ready::Merged(body.map(|body| Drawing::new(&body.cloud, body.spacing)))
         }
         News::ToClick(scan, cloud) => Ready::ToClick(scan, Drawing::new(&cloud, 0.0)),
-        News::Added => Ready::Added,
-        News::Turned => Ready::Turned,
+        News::Added(_) => Ready::Added,
+        News::Turned(_) => Ready::Turned,
         News::Done(_) => return None,
     })
 }

@@ -84,6 +84,13 @@ impl Standby {
         }
     }
 
+    /// Closes the camera and waits for that, so that something else can use the
+    /// scanner.
+    pub fn release(&self) {
+        let waiting = self.lock().take();
+        drop(waiting);
+    }
+
     pub fn light(&self) -> Light {
         let waiting = self.lock();
         waiting.as_ref().map_or(Light::Off, |w| w.control.light())
@@ -296,7 +303,7 @@ mod tests {
         let steps = fake.take_steps();
         assert_eq!(count(&steps, "camera on"), 1, "{steps:?}");
         assert_eq!(count(&steps, "camera off"), 0, "{steps:?}");
-        drop(standby);
+        standby.release();
         assert_eq!(fake.take_steps(), ["end light", "disconnect", "camera off"]);
     }
 

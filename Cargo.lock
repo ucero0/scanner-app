@@ -767,6 +767,7 @@ dependencies = [
  "ctrlc",
  "device",
  "device-api",
+ "engine",
  "fusion",
  "image",
  "nalgebra",

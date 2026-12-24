@@ -454,7 +454,7 @@ Then the views are joined. `scanner turn-join <folder>` repeats only this part, 
 4. Colour the points (section 8) and keep those at least 1 mm above the plate.
 5. Average the position and colour of all points in each cube of 0.2 mm.
 
-Code: [turn_scan.rs](../../crates/cli/src/turn_scan.rs), [depth_scan.rs](../../crates/scanning/src/depth_scan.rs). Turning slowly without stopping may work too, but has not been tested.
+Code: [hd_turn.rs](../../crates/engine/src/hd_turn.rs), [shots.rs](../../crates/scanning/src/shots.rs), [depth_scan.rs](../../crates/scanning/src/depth_scan.rs). Turning slowly without stopping may work too, but has not been tested.
 
 ### How Revo Scan does it 📄
 

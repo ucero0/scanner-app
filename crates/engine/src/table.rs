@@ -43,6 +43,12 @@ impl Table {
         }
     }
 
+    /// Lets go of the table, so that something else can connect to it.
+    pub(crate) fn release(&mut self) -> Connect {
+        self.remote = None;
+        self.connect
+    }
+
     pub fn is_used(&self) -> bool {
         self.is_used
     }

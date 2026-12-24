@@ -6,6 +6,7 @@ use part::PartError;
 use recording::RecordingError;
 use scanning::ScanError;
 use thiserror::Error;
+use turntable::TurntableError;
 
 use crate::Refusal;
 
@@ -17,6 +18,16 @@ pub enum EngineError {
     Recording(#[from] RecordingError),
     #[error(transparent)]
     Scan(#[from] ScanError),
+    #[error(transparent)]
+    Table(#[from] TurntableError),
+    #[error("the table is turning, started by another program; stop it first")]
+    TableTurning,
+    #[error("the turntable stopped before the end of its step")]
+    StepNotFinished,
+    #[error("nothing is on the plate, so there is nothing to save")]
+    NothingOnPlate,
+    #[error("the calculations stopped early")]
+    StoppedEarly,
     #[error(transparent)]
     Refused(#[from] Refusal),
     #[error(transparent)]

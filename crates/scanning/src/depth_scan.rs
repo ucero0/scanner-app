@@ -2,17 +2,21 @@
 //! cloud (stories H-02 and H-03).
 
 use calibration::{ColorCalibration, Rectifier, StereoCalibration};
-use device_api::{CalibrationFiles, CalibrationPart, DepthSize, FullField, Model, Photo, RawFrame};
+use device_api::{
+    CalibrationFiles, CalibrationPart, DepthSize, FullField, Model, Photo, RawFrame, Scanners,
+};
 use fusion::ColoredPoint;
 use nalgebra::{Isometry3, Point3};
 use rayon::prelude::*;
 use recon::DotKind;
+use recording::Stop;
 use tracking::{MarkerSettings, Plate, locate_markers};
 
 use crate::blending::Blender;
 use crate::cloud::{Placement, Scan, View};
 use crate::coloring::{Colored, color_points};
 use crate::depth_edges::remove_steep_parts;
+use crate::source::let_scanner_rest;
 use crate::{ScanError, dots};
 
 /// The infrared cameras and the colour camera.
@@ -39,8 +43,19 @@ impl DepthCalibration {
         })
     }
 
-    pub fn check_serial(&self, serial: &str) -> Result<(), ScanError> {
-        Ok(self.stereo.check_serial(serial)?)
+    /// From the connected scanner, checked to belong to it. Changes nothing on
+    /// the scanner.
+    pub fn read(
+        scanners: &dyn Scanners,
+        model: Model,
+    ) -> Result<(Self, CalibrationFiles), ScanError> {
+        full_field(model)?;
+        let_scanner_rest();
+        let scanner = scanners.connect_to(model)?;
+        let files = scanner.read_calibration(&Self::PARTS)?;
+        let calibration = Self::new(model, &files)?;
+        calibration.stereo.check_serial(scanner.serial())?;
+        Ok((calibration, files))
     }
 
     pub(crate) fn color(&self) -> &ColorCalibration {
@@ -88,12 +103,6 @@ pub fn full_field(model: Model) -> Result<&'static dyn FullField, ScanError> {
     model
         .full_field()
         .ok_or(ScanError::NoFullField(model.name()))
-}
-
-/// One stop of the turntable.
-pub struct Stop {
-    pub shot: RawFrame,
-    pub photo: RawFrame,
 }
 
 pub struct JoinedShots {

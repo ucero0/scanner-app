@@ -102,7 +102,7 @@ scanner-app/
 │  │  └─ src/metroy_ultra/  all that is only for the MetroY Ultra
 │  ├─ turntable/    turntable commands, with a simulated one for tests
 │  ├─ turntable-bluetooth/  the connection to the real turntable
-│  ├─ recording/    record and replay sessions
+│  ├─ recording/    record and replay sessions, and the shots of HD turns
 │  ├─ calibration/  camparam.yaml, metroExtra.bin, rectification
 │  ├─ recon/        lines, markers, matching, 3D points
 │  ├─ tracking/     scanner position, marker map, refinement
@@ -111,7 +111,7 @@ scanner-app/
 │  ├─ part/         the scans of one part, as a tree on disk
 │  ├─ fusion/       merging, mesh, export
 │  ├─ engine/       what a user can do: scan, part, library, turntable
-│  ├─ cli/          test and diagnostic commands
+│  ├─ cli/          the same commands as text, and diagnostics
 │  ├─ app/          windows and 3D view
 │  └─ layers/       checks which crate uses which
 ├─ vendor/          SolidCraft's interface kit with its egui, unchanged

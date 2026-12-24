@@ -70,6 +70,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "calibration",
             "device",
             "device-api",
+            "engine",
             "fusion",
             "part",
             "recon",

@@ -39,11 +39,11 @@ The app follows SolidCraft's architecture: a layered modular monolith with ports
 - **What a user can do is a typed command in `engine`,** never logic in a panel, a button or `cli`. Commands don't ask questions or open windows, and they state whether they light the laser or move the table.
 - **The engine is not a safety check.** Limits stay where commands are sent to the device, see below.
 
-**The code is on its way there** (story S-05): the window sends typed commands to the `Session` in `engine`, but `cli` doesn't use it yet.
+**The code follows this** (story S-05): the window and `cli` send typed commands to the `Session` in `engine`. Only the diagnostics in `cli`, such as `grab`, `speed` and `depth-frame`, call the lower layers directly.
 
 - Don't add to the gaps listed in the document. Put new logic where it can move easily: in a module without `egui` and without direct hardware calls.
-- Move existing code only as a step of S-05, not along with other work. A step changes no behaviour.
-- When a step is done, remove its gaps from the document and update the layout in `docs/TECH_STACK.md`.
+- Move existing code in a change of its own, not along with other work. It changes no behaviour.
+- When a gap is closed, remove it from the document, and update the layout in `docs/TECH_STACK.md` if it changed.
 
 ## Scanner safety
 

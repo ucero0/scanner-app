@@ -10,11 +10,13 @@ use fusion::Cloud;
 use scanning::{CameraImages, Update};
 use turntable::Connect;
 
+use crate::hd_turn::Devices;
 use crate::job::Message;
+use crate::joining::{Joining, Work};
 use crate::library::free_part;
 use crate::{
-    Command, Controller, Desk, Effect, EngineError, NewScan, News, PartCommand, Phase, Refusal,
-    ScanCommand, Source, Table, TurntableCommand, Wake,
+    Command, Controller, Desk, Effect, EngineError, JoinNews, NewScan, News, PartCommand, Phase,
+    Refusal, ScanCommand, Source, Table, TurntableCommand, Wake,
 };
 
 /// What happened to the part when a scan was saved.
@@ -44,12 +46,15 @@ pub enum Event {
         adding: Adding,
     },
     Part(News),
+    /// About a turn in HD, or pictures that are joined.
+    Join(JoinNews),
 }
 
 /// The scan, the turntable and the part. It belongs to one thread; the others
 /// report to it through queues.
 pub struct Session {
     // They are dropped in this order: the laser goes off, then the table stops.
+    joining: Option<Joining>,
     scan: Controller,
     table: Table,
     part: Desk,
@@ -74,6 +79,7 @@ impl Session {
             }
         };
         Self {
+            joining: None,
             scan: Controller::new(wake.clone(), scanners, on_press),
             table: Table::new(wake.clone(), connect_turntable),
             part: Desk::new(wake.clone()),
@@ -98,7 +104,13 @@ impl Session {
 
     /// Whether the command is possible now, or why not.
     pub fn check(&self, command: &Command) -> Result<(), Refusal> {
+        if let Some(joining) = &self.joining {
+            check_beside(joining, command)?;
+        }
         match command {
+            Command::Scan(ScanCommand::HdTurn(_)) if self.table.is_moving() => {
+                Err(Refusal::TableMoving)
+            }
             Command::Scan(command) => self.scan.check(command),
             Command::Turntable(TurntableCommand::Use(_)) if self.scan.phase() != Phase::Ready => {
                 Err(Refusal::ScanRunning)
@@ -119,6 +131,10 @@ impl Session {
             Command::Scan(ScanCommand::Start { .. }) => Effect {
                 lights_laser: is_scanner,
                 moves_table: is_scanner && self.table.is_used(),
+            },
+            Command::Scan(ScanCommand::HdTurn(_)) => Effect {
+                lights_laser: true,
+                moves_table: true,
             },
             Command::Scan(ScanCommand::Resume) => Effect {
                 lights_laser: is_scanner,
@@ -164,7 +180,23 @@ impl Session {
                 self.events.push_back(Event::Saved { path, adding });
                 (self.wake)();
             }
+            Command::Scan(ScanCommand::HdTurn(turn)) => {
+                let devices = Devices {
+                    scanners: self.scan.scanners(),
+                    standby: self.scan.standby(),
+                    speed: self.table.turn_speed(),
+                    connect_table: self.table.release(),
+                };
+                self.join(Work::HdTurn(turn, devices));
+            }
+            Command::Scan(ScanCommand::JoinShots { folder, above }) => {
+                self.join(Work::Shots { folder, above });
+            }
+            Command::Scan(ScanCommand::JoinRecording(work)) => self.join(Work::Recording(work)),
             Command::Scan(command) => {
+                if let (ScanCommand::Stop, Some(joining)) = (&command, &self.joining) {
+                    joining.cancel();
+                }
                 let is_start = matches!(command, ScanCommand::Start { .. });
                 self.table
                     .execute_for_scan(&mut self.scan, command, self.tracked);
@@ -173,10 +205,25 @@ impl Session {
                     self.table.scan_started(self.scan.source());
                 }
             }
-            Command::Turntable(command) => self.table.execute(command),
+            Command::Turntable(command) => {
+                if let (TurntableCommand::Stop, Some(joining)) = (&command, &self.joining)
+                    && joining.uses_table()
+                {
+                    joining.cancel();
+                }
+                self.table.execute(command);
+            }
             Command::Part(command) => self.part.execute(command),
         }
         Ok(())
+    }
+
+    fn join(&mut self, work: Work) {
+        self.joining = Some(Joining::start(
+            work,
+            self.scan.scanners(),
+            self.wake.clone(),
+        ));
     }
 
     fn add_saved(&mut self, path: &std::path::Path, parts: PathBuf) -> Adding {
@@ -239,7 +286,30 @@ impl Session {
         if let Some(problem) = self.scan.next_warning() {
             return Some(Event::Warning(problem));
         }
+        if let Some(news) = self.joining.as_ref().and_then(Joining::next_news) {
+            if matches!(news, JoinNews::Done(_)) {
+                self.joining = None;
+            }
+            return Some(Event::Join(news));
+        }
         self.part.next_news().map(Event::Part)
+    }
+}
+
+/// Whether the command can run while pictures are taken or joined.
+fn check_beside(joining: &Joining, command: &Command) -> Result<(), Refusal> {
+    match command {
+        Command::Scan(
+            ScanCommand::New { .. }
+            | ScanCommand::Start { .. }
+            | ScanCommand::Open { .. }
+            | ScanCommand::HdTurn(_)
+            | ScanCommand::JoinShots { .. }
+            | ScanCommand::JoinRecording(_),
+        ) => Err(Refusal::ScanRunning),
+        Command::Turntable(TurntableCommand::Stop) => Ok(()),
+        Command::Turntable(_) if joining.uses_table() => Err(Refusal::TableScanning),
+        Command::Scan(_) | Command::Turntable(_) | Command::Part(_) => Ok(()),
     }
 }
 
@@ -247,13 +317,14 @@ impl Session {
 mod tests {
     use std::time::{Duration, Instant};
 
+    use device_api::FullFieldBrightness;
     use device_api::other_scanner::NoScanners;
     use part::Merge;
     use turntable::simulator::Simulator;
     use turntable::{TiltAngle, TiltSpeed, TurnAngle};
 
     use super::*;
-    use crate::Notice;
+    use crate::{HdTurn, Notice};
 
     fn session() -> Session {
         Session::new(Arc::new(|| {}), Arc::new(NoScanners), |_| {
@@ -322,6 +393,67 @@ mod tests {
             );
         }
         assert!(session.next_event().is_none(), "nothing happened");
+    }
+
+    /// Waits for the end of the work, which must fail.
+    fn join_error(session: &mut Session) -> EngineError {
+        let mut error = None;
+        wait_until(session, |_, event| {
+            if let Some(Event::Join(JoinNews::Done(result))) = event {
+                error = result.err();
+                return true;
+            }
+            false
+        });
+        error.unwrap()
+    }
+
+    fn hd_turn(folder: PathBuf) -> Command {
+        ScanCommand::HdTurn(HdTurn {
+            folder,
+            step: TurnAngle::new(15.0).unwrap(),
+            stops: 24,
+            brightness: FullFieldBrightness::new(1).unwrap(),
+            above: 1.0,
+        })
+        .into()
+    }
+
+    #[test]
+    fn one_turn_or_recording_is_joined_at_a_time() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut session = session();
+        let turn = hd_turn(folder.path().join("turn"));
+        let both = Effect {
+            lights_laser: true,
+            moves_table: true,
+        };
+        assert_eq!(session.effect(&turn), both);
+        let join: Command = ScanCommand::JoinShots {
+            folder: folder.path().to_owned(),
+            above: 1.0,
+        }
+        .into();
+        assert_eq!(session.effect(&join), Effect::default());
+
+        session.execute(turn.clone()).unwrap();
+        // Its last news was not asked for yet.
+        for (command, refusal) in [
+            (turn, Refusal::ScanRunning),
+            (join.clone(), Refusal::ScanRunning),
+            (new(Source::Scanner), Refusal::ScanRunning),
+            (TurntableCommand::Connect.into(), Refusal::TableScanning),
+        ] {
+            assert_eq!(session.check(&command), Err(refusal), "{}", command.id());
+        }
+        session.execute(TurntableCommand::Stop.into()).unwrap();
+        session.execute(ScanCommand::Stop.into()).unwrap();
+        assert!(matches!(join_error(&mut session), EngineError::Scan(_)));
+        session.execute(join).unwrap();
+        assert!(matches!(
+            join_error(&mut session),
+            EngineError::Recording(_)
+        ));
     }
 
     #[test]

@@ -3,9 +3,9 @@
 
 use std::path::PathBuf;
 
-use device_api::{LaserPattern, Surface};
+use device_api::{FullFieldBrightness, LaserPattern, Surface};
 use part::{Match, Merge};
-use scanning::DistanceRange;
+use scanning::{DistanceRange, ScanSettings};
 use thiserror::Error;
 use turntable::{TiltAngle, TiltSpeed, TurnAngle, TurnSpeed};
 
@@ -46,6 +46,17 @@ pub enum ScanCommand {
         path: PathBuf,
         discards: bool,
     },
+    /// Scans a turn in Full-field HD, saves its shots and joins them.
+    /// [`Self::Stop`] keeps the shots, to join them later.
+    HdTurn(HdTurn),
+    /// Joins the shots of an earlier turn again.
+    JoinShots {
+        folder: PathBuf,
+        /// Points lower than this over the plate are left out, in millimetres.
+        above: f64,
+    },
+    /// Joins every frame of a recording, however long that takes.
+    JoinRecording(Box<RecordingToJoin>),
     /// During a scan with the scanner, this interrupts it for some seconds.
     SetPattern(LaserPattern),
     /// As [`Self::SetPattern`]. Also sets the brightness that suits it.
@@ -53,6 +64,34 @@ pub enum ScanCommand {
     /// Too much or too little becomes what the scanner can do.
     SetBrightness(u32),
     SetRange(DistanceRange),
+}
+
+/// The table turns at its set speed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HdTurn {
+    /// A new folder for the shots and the result.
+    pub folder: PathBuf,
+    /// From one stop to the next.
+    pub step: TurnAngle,
+    pub stops: u32,
+    pub brightness: FullFieldBrightness,
+    /// Points lower than this over the plate are left out, in millimetres.
+    pub above: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordingToJoin {
+    pub recording: PathBuf,
+    /// The lines are not used, because the recording has its own.
+    pub settings: ScanSettings,
+    /// Flat board images of the same single line. They show where the laser
+    /// shines, so reflections can be removed.
+    pub board: Option<PathBuf>,
+    /// A turn in HD that gives the points their colours. The object must not have
+    /// moved on the plate between the two.
+    pub photos: Option<PathBuf>,
+    /// The file for the points. An older one is replaced.
+    pub save: PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -124,6 +163,9 @@ impl Command {
                 ScanCommand::Stop => "scan.stop",
                 ScanCommand::Save { .. } => "scan.save",
                 ScanCommand::Open { .. } => "scan.open",
+                ScanCommand::HdTurn(_) => "scan.hd_turn",
+                ScanCommand::JoinShots { .. } => "scan.join_shots",
+                ScanCommand::JoinRecording(_) => "scan.join_recording",
                 ScanCommand::SetPattern(_) => "scan.set_pattern",
                 ScanCommand::SetSurface(_) => "scan.set_surface",
                 ScanCommand::SetBrightness(_) => "scan.set_brightness",

@@ -30,7 +30,7 @@ static CLOSED: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Waits until the scanner had time to rest since the camera closed. Call it
 /// before anything else is sent to the scanner.
-fn let_scanner_rest() {
+pub(crate) fn let_scanner_rest() {
     let closed = *CLOSED.lock().unwrap_or_else(PoisonError::into_inner);
     let left = rest_left(closed.map(|time| time.elapsed()));
     if !left.is_zero() {

@@ -383,6 +383,8 @@ impl Viewer {
                 }
                 Event::Saved { path, adding } => self.show_saved(path, adding),
                 Event::Part(news) => self.part.receive(news),
+                // Only the command line can start this so far.
+                Event::Join(_) => {}
             }
         }
         while let Some(ready) = self.preparing.next() {

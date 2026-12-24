@@ -47,9 +47,10 @@ pub enum News {
     /// A scan that is not in the part yet, to click on.
     ToClick(NewScan, Cloud),
     /// The scan is in the part now.
-    Added,
+    Added(Placed),
     /// The part has other axes, so all clouds that follow are in new places.
-    Turned,
+    /// `None` for the axes of its first scan.
+    Turned(Option<OwnAxes>),
     /// The last news of a command, with what was done or why not.
     Done(Option<Notice>),
 }
@@ -275,13 +276,15 @@ fn perform(part: &mut Part, task: Task, report: Report) -> Result<String> {
     let done = match task {
         Task::Add(NewScan { file, name }) => {
             let placed = part.add(&file, &name)?;
-            report(News::Added);
-            added(&name, &placed)
+            let text = added(&name, &placed);
+            report(News::Added(placed));
+            text
         }
         Task::AddByPoints(NewScan { file, name }, matches) => {
             let placed = part.add_by_points(&file, &name, &matches)?;
-            report(News::Added);
-            added(&name, &placed)
+            let text = added(&name, &placed);
+            report(News::Added(placed));
+            text
         }
         Task::Remove(name) => {
             let kept = part.remove(&name)?;
@@ -289,12 +292,13 @@ fn perform(part: &mut Part, task: Task, report: Report) -> Result<String> {
         }
         Task::AlignOrigin => {
             let found = part.align_axes()?;
-            report(News::Turned);
-            describe_origin(&found)
+            let text = describe_origin(&found);
+            report(News::Turned(Some(found)));
+            text
         }
         Task::ResetOrigin => {
             part.reset_axes()?;
-            report(News::Turned);
+            report(News::Turned(None));
             "The part has the origin of its first scan again.".to_owned()
         }
         Task::Merge(merge) => {
@@ -539,7 +543,7 @@ mod tests {
         assert_eq!(desk.scans().len(), 1, "still shown while it works");
         let news = finish(&mut desk, &mut notice);
         assert_eq!(scan_names(&news), ["a", "b"]);
-        assert!(matches!(news.first(), Some(News::Added)));
+        assert!(matches!(news.first(), Some(News::Added(_))));
         assert!(matches!(news.last(), Some(News::Merged(None))), "separate");
         assert!(matches!(
             notice.as_ref(),
@@ -569,7 +573,7 @@ mod tests {
             let news = finish(&mut desk, &mut notice);
             assert!(matches!(
                 news[..],
-                [News::Turned, News::Scans(_), News::Merged(Some(_))]
+                [News::Turned(_), News::Scans(_), News::Merged(Some(_))]
             ));
             assert_eq!(desk.own_axes().is_some(), has_own_axes);
             assert!(matches!(notice.as_ref(), Some(Notice::Done(_))));
@@ -598,7 +602,7 @@ mod tests {
         desk.close();
         desk.create(file("made"), new("a"));
         let news = finish(&mut desk, &mut notice);
-        assert!(matches!(news.first(), Some(News::Added)));
+        assert!(matches!(news.first(), Some(News::Added(_))));
         assert_eq!(scan_names(&news), ["a"]);
         assert!(file("made").join("project.toml").exists());
 

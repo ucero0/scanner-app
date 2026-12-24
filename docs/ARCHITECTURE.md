@@ -2,7 +2,7 @@
 
 Decided 2026-12-24: the app gets the same architecture as [SolidCraft](https://github.com/tangency-labs/solidcraft), so that both work alike and may be joined one day.
 
-> **This is the target. The code is not there yet.** [What differs today](#what-differs-today) lists every gap, and story [S-05](USER_STORIES.md#s-05--p2-solidcrafts-architecture) has the steps. New code follows this document from now on.
+> **The code follows this, apart from a few gaps.** [What differs today](#what-differs-today) lists them, and story [S-05](USER_STORIES.md#s-05--p2-solidcrafts-architecture) says how it got here.
 
 It is a **layered modular monolith**: one program, made of crates with clear borders. Three more ideas shape those borders:
 
@@ -19,7 +19,7 @@ It is a **layered modular monolith**: one program, made of crates with clear bor
 |---|---|---|---|
 | **L5** Programs | `app` | Window and 3D view | `engine`, and data types from below |
 | | `cli` | Command line and diagnostics | As `app`; diagnostics may also call L0 to L3 directly |
-| **L4** Use cases | `engine` 🔨 | The session: its state, the commands, and the order in which things happen | L0 to L3, but no adapter |
+| **L4** Use cases | `engine` | The session: its state, the commands, and the order in which things happen | L0 to L3, but no adapter |
 | **L3** Scan process | `scanning` | Frames to one cloud, live or afterwards | `recording`, `tracking`, `recon`, `fusion`, `device-api`, `calibration` |
 | **L2** Data on disk | `part` | The scans of one part, and what was done to them | `alignment`, `tracking`, `fusion` |
 | | `recording` | Record and replay raw frames | `device-api` |
@@ -74,7 +74,7 @@ A port is a trait that belongs to **our** side and says what we need. An adapter
 | `Scanners`, `Video` | Finds and connects a scanner, and starts its video. It also knows which model a recording is from | `UsbScanners` in `device`, made-up ones in tests |
 | `FrameSource`, `LiveSource` | Frames, live or recorded | The scanner, `SessionReader`, a fake in tests |
 | `Link` | Messages to the turntable | `turntable-bluetooth`, `Simulator` |
-| `Wake`, a callback | Tells the program that something changed | `request_repaint` in `app`, a channel in `cli` with step 7 of S-05 |
+| `Wake`, a callback | Tells the program that something changed | `request_repaint` in `app`, a channel in `cli` |
 
 - **A port uses our words**, such as `set_brightness`. No port contains the register numbers or file names of one scanner; `file_names` only asks the model for them.
 - **Every port has a stand-in for tests**, so that all logic runs without hardware. For a scanner model it is `OtherScanner` in `device-api`, behind the feature `other-scanner`. The simulated turntable is in `turntable`, behind the feature `simulator`. `FakeScanners` in `scanning` stands in for a connected one and notes every step, so tests can check when the laser and the camera go on and off.
@@ -92,7 +92,7 @@ session.execute(PartCommand::Merge(Merge { spacing }).into())?;
 
 | Area | Commands |
 |---|---|
-| `scan.` | `new`, `start`, `pause`, `resume`, `stop`, `save`, `open`, `hd_turn` 🆕, `set_pattern`, `set_surface`, `set_brightness`, `set_range` |
+| `scan.` | `new`, `start`, `pause`, `resume`, `stop`, `save`, `open`, `hd_turn`, `join_shots`, `join_recording`, `set_pattern`, `set_surface`, `set_brightness`, `set_range` |
 | `turntable.` | `connect`, `cancel_connecting`, `disconnect`, `use`, `set_turn_speed`, `turn`, `turn_back`, `tilt`, `level`, `stop` |
 | `part.` | `open`, `close`, `add_scan`, `read_to_click`, `add_by_points`, `remove_scan`, `merge`, `delete_merge`, `align_origin`, `reset_origin` |
 
@@ -150,9 +150,7 @@ Checked in the code on 2026-12-24. This list may only get shorter: remove a line
 | Gap | Where |
 |---|---|
 | A greyed-out button doesn't say why. The reason is only shown when a command is refused | `ribbon.rs` in `crates/app/src/` |
-| `cli` reads and writes the turn-scan folders itself | `turn_scan.rs`, `full_field.rs` in `crates/cli/src/` |
-| `cli` runs its scans and part commands separately from the window | `turn_scan.rs`, `scan.rs`, `part.rs` in `crates/cli/src/` |
-| Modules other than `main.rs` name an adapter | Most of `cli` |
+| Modules other than `main.rs` name an adapter | The diagnostics `dots.rs`, `points.rs`, `temperature.rs`, `track.rs`, `turntable_control.rs` and `video.rs` in `crates/cli/src/` |
 
 ## What we don't copy
 

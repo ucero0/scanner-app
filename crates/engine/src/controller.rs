@@ -74,6 +74,15 @@ impl Controller {
         }
     }
 
+    /// Has the scanner between scans.
+    pub(crate) fn standby(&self) -> Arc<Standby> {
+        self.standby.clone()
+    }
+
+    pub(crate) fn scanners(&self) -> Arc<dyn Scanners> {
+        self.scanners.clone()
+    }
+
     pub fn source(&self) -> Option<&Source> {
         self.source.as_ref()
     }
@@ -147,6 +156,9 @@ impl Controller {
                 require(self.source.is_some(), Refusal::NothingChosen)?;
                 require(*discards || !self.has_unique_scan(), Refusal::UnsavedScan)
             }
+            ScanCommand::HdTurn(_)
+            | ScanCommand::JoinShots { .. }
+            | ScanCommand::JoinRecording(_) => require(is_ready, Refusal::ScanRunning),
             ScanCommand::Pause => require(self.phase == Phase::Scanning, Refusal::NotScanning),
             ScanCommand::Resume => require(self.phase == Phase::Paused, Refusal::NotPaused),
             ScanCommand::Save { .. } => require(self.can_save(), Refusal::NothingToSave),
@@ -158,7 +170,8 @@ impl Controller {
         }
     }
 
-    /// Only after [`Self::check`]. Saving has a result, see [`Self::save`].
+    /// Only after [`Self::check`]. Saving has a result, see [`Self::save`], and
+    /// joining is up to the session.
     pub(crate) fn execute(&mut self, command: ScanCommand) {
         match command {
             ScanCommand::New { source, .. } => {
@@ -169,7 +182,10 @@ impl Controller {
             ScanCommand::Pause => self.pause(),
             ScanCommand::Resume => self.resume(),
             ScanCommand::Stop => self.stop(),
-            ScanCommand::Save { .. } => {}
+            ScanCommand::Save { .. }
+            | ScanCommand::HdTurn(_)
+            | ScanCommand::JoinShots { .. }
+            | ScanCommand::JoinRecording(_) => {}
             ScanCommand::Open { path, .. } => self.open(path),
             ScanCommand::SetPattern(pattern) => {
                 self.pattern = pattern;

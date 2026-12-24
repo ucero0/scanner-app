@@ -125,7 +125,7 @@ fn save_points(path: Option<&Path>, points: &[Point3<f64>]) -> Result<()> {
     save_cloud(path, &points, &[])
 }
 
-pub fn save_cloud(path: &Path, points: &[CloudPoint], markers: &[Point3<f32>]) -> Result<()> {
+fn save_cloud(path: &Path, points: &[CloudPoint], markers: &[Point3<f32>]) -> Result<()> {
     write_ply(path, points, markers)
         .with_context(|| format!("could not write {}", path.display()))?;
     println!("Saved {}", path.display());

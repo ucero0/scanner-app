@@ -7,7 +7,9 @@ mod controller;
 mod errors;
 #[cfg(test)]
 mod fake_scanner;
+mod hd_turn;
 mod job;
+mod joining;
 pub mod library;
 mod notice;
 mod part_desk;
@@ -17,10 +19,13 @@ mod table_scan;
 
 use std::sync::Arc;
 
-pub use command::{Command, Effect, PartCommand, Refusal, ScanCommand, TurntableCommand};
+pub use command::{
+    Command, Effect, HdTurn, PartCommand, RecordingToJoin, Refusal, ScanCommand, TurntableCommand,
+};
 pub use controller::{Controller, Phase};
 pub use errors::EngineError;
 pub use job::Source;
+pub use joining::JoinNews;
 pub use notice::Notice;
 pub use part_desk::{Body, Desk, NewScan, News};
 pub use session::{Adding, Event, Session};
