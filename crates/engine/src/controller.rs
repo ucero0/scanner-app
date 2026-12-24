@@ -5,14 +5,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 
-use device_api::{Button, LaserPattern, LaserSetup, Model, Scanners, Surface};
+use device_api::{Button, FullFieldBrightness, LaserPattern, LaserSetup, Model, Scanners, Surface};
 use fusion::{Cloud, PlyError};
 use recording::turn_of_result;
 use scanning::{CameraImages, DistanceRange, Light, Standby};
 
 use crate::job::{Job, Message, Source};
 use crate::library::free_name;
-use crate::{EngineError, Refusal, ScanCommand, Wake};
+use crate::{EngineError, Method, Refusal, ScanCommand, Wake};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -51,8 +51,9 @@ pub struct Controller {
     /// The connected scanner, as far as known.
     model: Model,
     surface: Surface,
-    pattern: LaserPattern,
-    brightness: u32,
+    method: Method,
+    laser_brightness: u32,
+    hd_brightness: FullFieldBrightness,
     range: DistanceRange,
     warnings: VecDeque<String>,
 }
@@ -78,8 +79,9 @@ impl Controller {
             opening_turn: None,
             model,
             surface: Surface::Normal,
-            pattern: LaserPattern::Single,
-            brightness: model.brightness(Surface::Normal),
+            method: Method::Laser(LaserPattern::Single),
+            laser_brightness: model.brightness(Surface::Normal),
+            hd_brightness: hd_brightness(model, Surface::Normal),
             range: DistanceRange::working(model),
             warnings: VecDeque::new(),
         }
@@ -106,8 +108,25 @@ impl Controller {
         self.job.is_some()
     }
 
+    /// Of the chosen method.
     pub fn brightness(&self) -> u32 {
-        self.brightness
+        match self.method {
+            Method::Laser(_) => self.laser_brightness,
+            Method::HdTurn => self.hd_brightness.step().into(),
+        }
+    }
+
+    /// The highest brightness of the chosen method. The lowest is always 1.
+    pub fn brightest(&self) -> u32 {
+        match self.method {
+            Method::Laser(_) => self.model.brightest(),
+            Method::HdTurn => FullFieldBrightness::BRIGHTEST.step().into(),
+        }
+    }
+
+    /// For a turn in HD.
+    pub fn hd_brightness(&self) -> FullFieldBrightness {
+        self.hd_brightness
     }
 
     pub fn model(&self) -> Model {
@@ -123,9 +142,9 @@ impl Controller {
         self.surface
     }
 
-    /// The laser lines for scans with the scanner. A recording has its own.
-    pub fn pattern(&self) -> LaserPattern {
-        self.pattern
+    /// For scans with the scanner. A recording has its own laser lines.
+    pub fn method(&self) -> Method {
+        self.method
     }
 
     /// For the user, as soon as the program asks for news.
@@ -165,6 +184,8 @@ impl Controller {
             ScanCommand::Start { discards } => {
                 require(is_ready, Refusal::ScanRunning)?;
                 require(self.source.is_some(), Refusal::NothingChosen)?;
+                let is_hd = self.source == Some(Source::Scanner) && self.method == Method::HdTurn;
+                require(!is_hd, Refusal::HdChosen)?;
                 require(*discards || !self.has_unique_scan(), Refusal::UnsavedScan)
             }
             ScanCommand::HdTurn(_)
@@ -173,7 +194,8 @@ impl Controller {
             ScanCommand::Pause => require(self.phase == Phase::Scanning, Refusal::NotScanning),
             ScanCommand::Resume => require(self.phase == Phase::Paused, Refusal::NotPaused),
             ScanCommand::Save { .. } => require(self.can_save(), Refusal::NothingToSave),
-            ScanCommand::SetPattern(_) | ScanCommand::SetSurface(_) => {
+            ScanCommand::SetMethod(Method::HdTurn) => require(is_ready, Refusal::ScanRunning),
+            ScanCommand::SetMethod(Method::Laser(_)) | ScanCommand::SetSurface(_) => {
                 let is_recorded = matches!(self.source, Some(Source::Recording(_)));
                 require(is_ready || !is_recorded, Refusal::Recorded)
             }
@@ -198,13 +220,13 @@ impl Controller {
             | ScanCommand::JoinShots { .. }
             | ScanCommand::JoinRecording(_) => {}
             ScanCommand::Open { path, .. } => self.open(path),
-            ScanCommand::SetPattern(pattern) => {
-                self.pattern = pattern;
+            ScanCommand::SetMethod(method) => {
+                self.method = method;
                 self.change_laser();
             }
             ScanCommand::SetSurface(surface) => {
                 self.surface = surface;
-                self.set_brightness(self.model.brightness(surface));
+                self.suit_surface();
             }
             ScanCommand::SetBrightness(level) => self.set_brightness(level),
             ScanCommand::SetRange(range) => self.set_range(range),
@@ -222,11 +244,14 @@ impl Controller {
     }
 
     /// Opens the scanner's camera if the scanner is chosen, so that its Play
-    /// button can start a scan. **The laser lights up** for a moment.
+    /// button can start a scan. **The laser lights up** for a moment. Not for a
+    /// turn in HD, which needs the camera in another video mode.
     fn stand_by(&mut self) {
         if self.source == Some(Source::Scanner) {
             self.recognise_scanner();
-            self.standby.open(self.model);
+            if self.method != Method::HdTurn {
+                self.standby.open(self.model);
+            }
         }
     }
 
@@ -239,7 +264,7 @@ impl Controller {
             && model.id() != self.model.id()
         {
             self.model = model;
-            self.set_brightness(model.brightness(self.surface));
+            self.suit_surface();
             self.set_range(DistanceRange::working(model));
         }
     }
@@ -320,16 +345,35 @@ impl Controller {
         }
     }
 
+    /// The usual brightness for the surface, with every method.
+    fn suit_surface(&mut self) {
+        self.laser_brightness = self.model.brightness(self.surface);
+        self.hd_brightness = hd_brightness(self.model, self.surface);
+        self.change_laser();
+    }
+
     fn set_brightness(&mut self, level: u32) {
-        self.brightness = level.clamp(1, self.model.brightest());
+        let level = level.clamp(1, self.brightest());
+        match self.method {
+            Method::Laser(_) => self.laser_brightness = level,
+            Method::HdTurn => {
+                let step = u8::try_from(level).ok().and_then(FullFieldBrightness::new);
+                self.hd_brightness = step.unwrap_or(self.hd_brightness);
+            }
+        }
         self.change_laser();
     }
 
     fn laser(&self) -> LaserSetup {
+        let pattern = match self.method {
+            Method::Laser(pattern) => pattern,
+            // Only a recording can start now, and it has its own lines.
+            Method::HdTurn => LaserPattern::Single,
+        };
         LaserSetup {
-            pattern: self.pattern,
+            pattern,
             surface: self.surface,
-            brightness: self.brightness,
+            brightness: self.laser_brightness,
         }
     }
 
@@ -435,6 +479,12 @@ fn name(source: &Source) -> String {
         Source::Scanner => "scan".to_owned(),
         Source::Recording(folder) => file_name(folder),
     }
+}
+
+/// A scanner without HD never uses it.
+fn hd_brightness(model: Model, surface: Surface) -> FullFieldBrightness {
+    let full_field = model.full_field();
+    full_field.map_or(FullFieldBrightness::DARKEST, |f| f.brightness(surface))
 }
 
 fn file_name(path: &Path) -> String {
@@ -626,7 +676,7 @@ mod tests {
         controller.start();
         for command in [
             ScanCommand::SetSurface(Surface::Shiny),
-            ScanCommand::SetPattern(LaserPattern::Cross),
+            ScanCommand::SetMethod(Method::Laser(LaserPattern::Cross)),
         ] {
             assert_eq!(controller.check(&command), Err(Refusal::Recorded));
         }
@@ -769,7 +819,7 @@ mod tests {
                 200,
             ),
             (
-                ScanCommand::SetPattern(LaserPattern::Cross),
+                ScanCommand::SetMethod(Method::Laser(LaserPattern::Cross)),
                 LaserPattern::Cross,
                 200,
             ),

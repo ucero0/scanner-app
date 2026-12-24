@@ -2,9 +2,16 @@
 //! somebody at the scanner, or the simulated buttons in the window.
 
 use device_api::Button;
+use engine::{Controller, Method};
 
-/// How much one press of + or - changes it.
-const BRIGHTNESS_STEP: i32 = 15;
+/// How much one press of + or - changes the brightness.
+fn brightness_step(method: Method) -> i32 {
+    match method {
+        Method::Laser(_) => 15,
+        // It only has 10 steps.
+        Method::HdTurn => 1,
+    }
+}
 
 /// What + and - change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,7 +31,7 @@ impl Dial {
     pub fn name(self) -> &'static str {
         match self {
             Self::Zoom => "zoom",
-            Self::Brightness => "laser brightness",
+            Self::Brightness => "brightness",
         }
     }
 }
@@ -42,7 +49,7 @@ pub enum Reaction {
 }
 
 /// What a button on the scanner stands for now.
-pub fn react(button: Button, dial: &mut Dial, brightness: u32) -> Reaction {
+pub fn react(button: Button, dial: &mut Dial, scan: &Controller) -> Reaction {
     let step = match button {
         Button::Play => return Reaction::Play,
         Button::Mode => {
@@ -55,7 +62,8 @@ pub fn react(button: Button, dial: &mut Dial, brightness: u32) -> Reaction {
     match dial {
         Dial::Zoom => Reaction::Zoom(step),
         Dial::Brightness => {
-            Reaction::Brightness(brightness.saturating_add_signed(step * BRIGHTNESS_STEP))
+            let change = step * brightness_step(scan.method());
+            Reaction::Brightness(scan.brightness().saturating_add_signed(change))
         }
     }
 }
@@ -77,7 +85,7 @@ mod tests {
         });
         let mut dial = Dial::Zoom;
         let mut press = |button| {
-            let reaction = react(button, &mut dial, session.scan().brightness());
+            let reaction = react(button, &mut dial, session.scan());
             if let Reaction::Brightness(level) = reaction {
                 let command = ScanCommand::SetBrightness(level);
                 session.execute(command.into()).unwrap();

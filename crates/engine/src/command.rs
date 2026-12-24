@@ -19,6 +19,15 @@ pub enum Command {
     Part(PartCommand),
 }
 
+/// How the scanner takes the shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    Laser(LaserPattern),
+    /// Full-field HD with colour, on the turntable. [`ScanCommand::HdTurn`] starts
+    /// it, because it needs more than a laser scan.
+    HdTurn,
+}
+
 /// `discards` answers whether the last scan may be lost when it is not saved.
 /// Without it, such a command is refused with [`Refusal::UnsavedScan`].
 #[derive(Debug, Clone, PartialEq)]
@@ -59,8 +68,9 @@ pub enum ScanCommand {
     /// Joins every frame of a recording, however long that takes.
     JoinRecording(Box<RecordingToJoin>),
     /// During a scan with the scanner, this interrupts it for some seconds.
-    SetPattern(LaserPattern),
-    /// As [`Self::SetPattern`]. Also sets the brightness that suits it.
+    /// [`Method::HdTurn`] needs a connected turntable.
+    SetMethod(Method),
+    /// As [`Self::SetMethod`]. Also sets the brightness that suits it.
     SetSurface(Surface),
     /// Too much or too little becomes what the scanner can do.
     SetBrightness(u32),
@@ -178,7 +188,7 @@ impl Command {
                 ScanCommand::HdTurn(_) => "scan.hd_turn",
                 ScanCommand::JoinShots { .. } => "scan.join_shots",
                 ScanCommand::JoinRecording(_) => "scan.join_recording",
-                ScanCommand::SetPattern(_) => "scan.set_pattern",
+                ScanCommand::SetMethod(_) => "scan.set_method",
                 ScanCommand::SetSurface(_) => "scan.set_surface",
                 ScanCommand::SetBrightness(_) => "scan.set_brightness",
                 ScanCommand::SetRange(_) => "scan.set_range",
@@ -239,6 +249,8 @@ pub enum Refusal {
     Recorded,
     #[error("press New Scan or choose a recording first")]
     NothingChosen,
+    #[error("the method is a turn in HD, which starts in another way")]
+    HdChosen,
     #[error("no scan is running")]
     NotScanning,
     #[error("the scan is not paused")]

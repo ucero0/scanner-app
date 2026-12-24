@@ -8,8 +8,8 @@ use eframe::egui::{self, Align2, Id, Rect, Ui, vec2};
 use eframe::egui_wgpu::{RenderState, depth_format_from_bits};
 use engine::library::{self, Entry, Kind};
 use engine::{
-    Adding, EngineError, Event, Notice, PartCommand, Phase, Refusal, ScanCommand, Session, Source,
-    Table, TurntableCommand,
+    Adding, EngineError, Event, Method, Notice, PartCommand, Phase, Refusal, ScanCommand, Session,
+    Source, Table, TurntableCommand,
 };
 use fusion::Cloud;
 use nalgebra::Point3;
@@ -262,7 +262,13 @@ impl Viewer {
         is_chosen
     }
 
+    /// Also when Play is pressed on the scanner.
     fn start(&mut self) {
+        let scan = self.session.scan();
+        if scan.method() == Method::HdTurn && scan.source() == Some(&Source::Scanner) {
+            self.start_hd_turn();
+            return;
+        }
         let discards = self.asks_to_discard;
         if self.send(ScanCommand::Start { discards }) {
             self.forget_question();
@@ -279,18 +285,21 @@ impl Viewer {
 
     /// **Turns the light on and moves the table.**
     fn start_hd_turn(&mut self) {
+        if !self.session.table().is_connected() {
+            self.warn(EngineError::from(Refusal::TableNotConnected).sentence());
+            return;
+        }
         // Its result will take the place of the last scan.
         if self.session.scan().has_unique_scan() && !self.asks_to_discard {
             self.ask_to_discard();
             return;
         }
-        match self.hd.turn() {
+        match self.hd.turn(self.session.scan().hd_brightness()) {
             Ok(turn) => {
                 if self.send(ScanCommand::HdTurn(turn.clone())) {
                     self.forget_question();
                     self.make_room();
                     self.hd.started(turn);
-                    self.card = None;
                 }
             }
             Err(error) => self.warn(error.to_string()),
@@ -388,7 +397,7 @@ impl Viewer {
     fn react_to(&mut self, button: Button) {
         let scan = self.session.scan();
         let phase = scan.phase();
-        match react(button, &mut self.dial, scan.brightness()) {
+        match react(button, &mut self.dial, scan) {
             Reaction::Play => match phase {
                 Phase::Ready => self.start(),
                 Phase::Scanning => {
@@ -483,7 +492,6 @@ impl Viewer {
             Command::Engine(command) => {
                 self.send(command);
             }
-            Command::StartHdTurn => self.start_hd_turn(),
             Command::Save => self.save(),
             Command::Press(button) => self.react_to(button),
             Command::Toggle(card) => {
@@ -583,15 +591,22 @@ impl Viewer {
         let scan = self.session.scan();
         let phase = scan.phase();
         let is_ready = phase == Phase::Ready && !self.hd.is_running();
-        let has_source = scan.source().is_some();
+        // They make no difference to a saved scan. Before New Scan they do, because
+        // that lights the laser unless the method is a turn in HD.
+        let has_settings = scan.source().is_some() || self.path.is_none();
         let is_table_used = self.session.table().is_used();
         let start = if phase == Phase::Paused {
             "Resume"
         } else {
             "Start"
         };
-        let can_start =
-            self.can(ScanCommand::Resume) || self.can(ScanCommand::Start { discards: true });
+        let can_start_hd = is_ready
+            && scan.method() == Method::HdTurn
+            && scan.source() == Some(&Source::Scanner)
+            && self.session.table().is_connected();
+        let can_start = can_start_hd
+            || self.can(ScanCommand::Resume)
+            || self.can(ScanCommand::Start { discards: true });
         let is_active =
             matches!(phase, Phase::Scanning | Phase::Paused) || self.is_hd_turn_active();
         let press = |button, label, icon| Tool::new(Command::Press(button), label, icon);
@@ -600,9 +615,8 @@ impl Viewer {
                 name: "Prepare",
                 tools: vec![
                     Tool::new(Command::NewScan, "New Scan", "new_scan").enabled(is_ready),
-                    self.card_tool(Card::Scan, "Laser Settings", "settings")
-                        .enabled(has_source),
-                    self.card_tool(Card::HdTurn, "HD Turn", "hd_turn"),
+                    self.card_tool(Card::Scan, "Scan Settings", "settings")
+                        .enabled(has_settings),
                 ],
             },
             Group {
@@ -882,8 +896,7 @@ impl Viewer {
             return;
         };
         let (icon, title) = match &card {
-            Card::Scan => ("settings", "Laser Settings"),
-            Card::HdTurn => ("hd_turn", "HD Turn"),
+            Card::Scan => ("settings", "Scan Settings"),
             Card::Turntable => ("turntable", "Turntable"),
             Card::NewPart => ("new", "New Part"),
             Card::AddScan => ("add_scan", "Add Scan"),
@@ -897,19 +910,9 @@ impl Viewer {
         let window = ui_kit::Window::new(id, icon, title).placed(Align2::RIGHT_TOP, corner);
         let (mut is_done, mut new_part) = (false, None);
         let mut commands = Vec::new();
-        let (scan, table, part) = (
-            self.session.scan(),
-            self.session.table(),
-            self.session.part(),
-        );
+        let (table, part) = (self.session.table(), self.session.part());
         let is_closed = window.show_body(context, |ui| match &card {
-            Card::Scan => scan_card::rows(ui, scan, &mut commands),
-            Card::HdTurn => {
-                let can_start = scan.phase() == Phase::Ready && !self.hd.is_running();
-                if self.hd.rows(ui, can_start) {
-                    commands.push(Command::StartHdTurn);
-                }
-            }
+            Card::Scan => scan_card::rows(ui, &self.session, &mut self.hd, &mut commands),
             Card::Turntable => self.turntable.rows(ui, table, &mut commands),
             Card::NewPart => {
                 new_part = self.part.new_part_rows(ui, part);

@@ -73,6 +73,10 @@ impl Table {
         self.state().is_some_and(|s| s.is_turning || s.is_tilting)
     }
 
+    pub fn is_connected(&self) -> bool {
+        self.state().is_some()
+    }
+
     /// `None` unless it is connected.
     fn state(&self) -> Option<State> {
         match self.status()? {
@@ -158,7 +162,7 @@ impl Table {
     ) {
         let is_other_mode = matches!(
             command,
-            ScanCommand::SetPattern(_) | ScanCommand::SetSurface(_)
+            ScanCommand::SetMethod(_) | ScanCommand::SetSurface(_)
         );
         if !is_other_mode || self.scan.is_none() || controller.phase() != Phase::Scanning {
             controller.execute(command);

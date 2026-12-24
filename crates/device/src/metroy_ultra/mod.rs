@@ -19,8 +19,8 @@ mod stereo_frame;
 use calibration::{CalibrationError, ColorCalibration, LaserLines, StereoCalibration};
 use device_api::{
     ButtonWatcher, CalibrationFiles, CalibrationPart, ConnectError, DepthFrame, DepthSize,
-    FoundScanner, FrameSizeError, FullField, LaserPattern, Photo, RawFrame, Scanner, ScannerModel,
-    StereoFrame, Surface, UsbId, VideoCamera, VideoFormat, WorkingDistance,
+    FoundScanner, FrameSizeError, FullField, FullFieldBrightness, LaserPattern, Photo, RawFrame,
+    Scanner, ScannerModel, StereoFrame, Surface, UsbId, VideoCamera, VideoFormat, WorkingDistance,
 };
 
 use files::ReadableFile;
@@ -131,6 +131,15 @@ impl ScannerModel for MetroYUltra {
 }
 
 impl FullField for MetroYUltra {
+    /// A white bust was full at the lowest steps and had holes at the highest, and
+    /// a black profile worked at the highest (story H-01). Shiny is not tried yet.
+    fn brightness(&self, surface: Surface) -> FullFieldBrightness {
+        match surface {
+            Surface::Normal | Surface::Shiny => FullFieldBrightness::DARKEST,
+            Surface::Dark => FullFieldBrightness::BRIGHTEST,
+        }
+    }
+
     fn is_depth_format(&self, size: DepthSize, format: &VideoFormat) -> bool {
         depth_frame::is_format(size, format)
     }

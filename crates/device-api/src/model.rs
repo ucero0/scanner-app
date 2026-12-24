@@ -65,6 +65,8 @@ pub trait ScannerModel: Sync {
 
 /// Depth images that the scanner calculates itself, and photos for colour.
 pub trait FullField: Sync {
+    /// The brightness to start with.
+    fn brightness(&self, surface: Surface) -> FullFieldBrightness;
     /// Whether this format of the stereo camera carries [`DepthFrame`]s.
     fn is_depth_format(&self, size: DepthSize, format: &VideoFormat) -> bool;
     fn depth_frame<'a>(

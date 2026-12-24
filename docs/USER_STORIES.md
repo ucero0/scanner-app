@@ -602,7 +602,7 @@ Revo Scan 6.4.5 offers colour only in its turntable mode (tried on 2026-12-23). 
 - [x] A laser scan gets its colours from the photos of a turn-scan (`scanner scan --photos`). On the black profile, all 30 markers of both turns matched within 0.031 mm and 99.94% of the points got a colour (`h3-black-laser`, 2026-12-23). Details: [METROY_ULTRA.md](devices/METROY_ULTRA.md), section 8.
 - [ ] The size is checked on an object with known measures.
 - [x] The app's window shows the colours. *Seen on 2026-12-24 with the saved result of a turn of 3 stops (`d06-hd-clean-close`).*
-- [ ] A turn in HD can be started in the window: "HD Turn" in the Scan tab, with brightness and stops. *Built on 2026-12-24 and tested without the scanner: progress and Stop are above the 3D view, a stopped turn joins the shots it has, and "Save" adds the result to the part with its colours. Not yet run on the scanner from the window.*
+- [ ] A turn in HD can be started in the window. "HD Turn" is a method in the Scan Settings, beside the laser lines, and is offered when the turntable is connected. The object type sets its brightness: 1 for normal and shiny objects, 10 for dark ones; shiny is not tried yet. *Built on 2026-12-24 and tested without the scanner: progress and Stop are above the 3D view, a stopped turn joins the shots it has, and "Save" adds the result to the part with its colours. Not yet run on the scanner from the window.*
 - [ ] The model gets an image texture. *Needs a mesh, M-03.*
 
 ### H-04 ⬜ P3: Continuous HD

@@ -1,41 +1,58 @@
-//! The Laser Settings card: what the object is like, and which points count.
+//! The Scan Settings card: what the object is like, how it is scanned, and which
+//! points count.
 
 use device_api::{LaserPattern, Surface};
 use eframe::egui::Ui;
-use engine::{Controller, Phase, ScanCommand, Source};
+use engine::{Controller, Method, Phase, ScanCommand, Session, Source};
 use scanning::DistanceRange;
 use solidcraft_ui_kit::{self as ui_kit, Slider};
 
 use crate::commands::Command;
 use crate::forms;
+use crate::hd_panel::HdPanel;
 
-pub fn rows(ui: &mut Ui, controller: &Controller, commands: &mut Vec<Command>) {
+pub fn rows(ui: &mut Ui, session: &Session, hd: &mut HdPanel, commands: &mut Vec<Command>) {
+    let controller = session.scan();
     if let Some(Source::Recording(_)) = controller.source() {
         forms::note(ui, "The object and the laser are as recorded.");
     } else {
-        laser(ui, controller, commands);
+        let can_change = controller.phase() != Phase::Finishing && !hd.is_running();
+        ui.add_enabled_ui(can_change, |ui| scanner(ui, session, hd, commands));
+        if controller.method() == Method::HdTurn {
+            return;
+        }
     }
     distances(ui, controller, commands);
 }
 
-fn laser(ui: &mut Ui, controller: &Controller, commands: &mut Vec<Command>) {
-    ui.add_enabled_ui(controller.phase() != Phase::Finishing, |ui| {
-        let current = controller.surface();
-        let surface = forms::choice(ui, "Object", current, &Surface::ALL, surface_name);
-        if let Some(surface) = surface {
-            commands.push(ScanCommand::SetSurface(surface).into());
-        }
-        let current = controller.pattern();
-        let pattern = forms::choice(ui, "Laser", current, &LaserPattern::ALL, pattern_name);
-        if let Some(pattern) = pattern {
-            commands.push(ScanCommand::SetPattern(pattern).into());
-        }
-    });
+fn scanner(ui: &mut Ui, session: &Session, hd: &mut HdPanel, commands: &mut Vec<Command>) {
+    let controller = session.scan();
+    let current = controller.surface();
+    let surface = forms::choice(ui, "Object", current, &Surface::ALL, surface_name);
+    if let Some(surface) = surface {
+        commands.push(ScanCommand::SetSurface(surface).into());
+    }
+    let current = controller.method();
+    let can_turn = session
+        .check(&ScanCommand::SetMethod(Method::HdTurn).into())
+        .is_ok();
+    let mut methods = LaserPattern::ALL.map(Method::Laser).to_vec();
+    if can_turn || current == Method::HdTurn {
+        methods.push(Method::HdTurn);
+    }
+    if let Some(method) = forms::choice(ui, "Method", current, &methods, method_name) {
+        commands.push(ScanCommand::SetMethod(method).into());
+    }
+    let is_connected = session.table().is_connected();
     if matches!(controller.phase(), Phase::Scanning | Phase::Paused) {
         forms::note(
             ui,
-            "Another object or laser interrupts the scan for about 3 seconds. The scan stays one.",
+            "Another object or method interrupts the scan for about 3 seconds. The scan stays one.",
         );
+    } else if !is_connected && current == Method::HdTurn && !hd.is_running() {
+        forms::warning(ui, "Connect the turntable first, under Move Table.");
+    } else if !is_connected && !hd.is_running() {
+        forms::note(ui, "With a connected turntable, there is also HD Turn.");
     }
     let mut brightness = controller.brightness();
     let whole = Slider {
@@ -44,15 +61,13 @@ fn laser(ui: &mut Ui, controller: &Controller, commands: &mut Vec<Command>) {
         ..Slider::default()
     };
     ui_kit::row(ui, "Brightness", |ui| {
-        ui_kit::slider(
-            ui,
-            &mut brightness,
-            1..=controller.model().brightest(),
-            whole,
-        )
+        ui_kit::slider(ui, &mut brightness, 1..=controller.brightest(), whole)
     });
     if brightness != controller.brightness() {
         commands.push(ScanCommand::SetBrightness(brightness).into());
+    }
+    if current == Method::HdTurn {
+        hd.rows(ui);
     }
 }
 
@@ -90,10 +105,11 @@ fn surface_name(surface: Surface) -> &'static str {
     }
 }
 
-fn pattern_name(pattern: LaserPattern) -> &'static str {
-    match pattern {
-        LaserPattern::Single => "Single Line",
-        LaserPattern::Cross => "Cross Lines",
-        LaserPattern::Parallel => "Parallel Lines",
+fn method_name(method: Method) -> &'static str {
+    match method {
+        Method::Laser(LaserPattern::Single) => "Single Line",
+        Method::Laser(LaserPattern::Cross) => "Cross Lines",
+        Method::Laser(LaserPattern::Parallel) => "Parallel Lines",
+        Method::HdTurn => "HD Turn",
     }
 }

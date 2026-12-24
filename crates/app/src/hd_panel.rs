@@ -1,5 +1,5 @@
 //! Scans a turn of the table in Full-field HD with colour (story H-03): the
-//! card to start it, and what is known about the running one.
+//! settings that only it has, and what is known about the running one.
 
 use std::path::PathBuf;
 
@@ -8,7 +8,7 @@ use eframe::egui::Ui;
 use engine::library::{self, Kind};
 use engine::{EngineError, HdTurn, JoinNews, Notice, ScanCommand};
 use scanning::{ScanError, ScanSettings, ShotNews};
-use solidcraft_ui_kit::{self as ui_kit, Button, Slider};
+use solidcraft_ui_kit::{self as ui_kit, Slider};
 use turntable::OutOfRange;
 
 use crate::forms;
@@ -42,7 +42,6 @@ struct Running {
 
 pub struct HdPanel {
     stops: u32,
-    brightness: FullFieldBrightness,
     running: Option<Running>,
     /// About the last turn.
     notice: Option<Notice>,
@@ -52,57 +51,35 @@ impl HdPanel {
     pub fn new() -> Self {
         Self {
             stops: HdTurn::USUAL_STOPS,
-            brightness: FullFieldBrightness::USUAL,
             running: None,
             notice: None,
         }
     }
 
-    /// The rows of the card. Returns `true` when the user starts a turn.
-    pub fn rows(&mut self, ui: &mut Ui, can_start: bool) -> bool {
-        let mut is_started = false;
-        ui.add_enabled_ui(can_start, |ui| {
-            let whole = Slider {
-                integer: true,
-                format: |value| format!("{value:.0}"),
-                ..Slider::default()
-            };
-            let mut step = u32::from(self.brightness.step());
-            let limits = FullFieldBrightness::LIMITS;
-            let limits = u32::from(*limits.start())..=u32::from(*limits.end());
-            ui_kit::row(ui, "Brightness", |ui| {
-                ui_kit::slider(ui, &mut step, limits, whole)
-            });
-            let step = u8::try_from(step).ok();
-            if let Some(brightness) = step.and_then(FullFieldBrightness::new) {
-                self.brightness = brightness;
-            }
-            forms::note(ui, "Low for bright objects, high for dark ones.");
-            let whole = Slider {
-                integer: true,
-                format: |value| format!("{value:.0}"),
-                ..Slider::default()
-            };
-            ui_kit::row(ui, "Stops per Turn", |ui| {
-                ui_kit::slider(ui, &mut self.stops, HdTurn::STOPS, whole)
-            });
-            forms::note(
-                ui,
-                "The table turns a step and stops, then the scanner takes a shot and a photo, for \
-                 one full turn. Keep the scanner still and the markers on the plate in view.",
-            );
-            forms::warning(ui, "Start turns the light on and moves the table.");
-            is_started = ui_kit::button(ui, "Start HD Turn", Button::Primary).clicked();
+    /// The rows for this method in the scan settings.
+    pub fn rows(&mut self, ui: &mut Ui) {
+        let whole = Slider {
+            integer: true,
+            format: |stops| format!("{stops:.0}"),
+            ..Slider::default()
+        };
+        ui_kit::row(ui, "Stops per Turn", |ui| {
+            ui_kit::slider(ui, &mut self.stops, HdTurn::STOPS, whole)
         });
-        is_started
+        forms::note(
+            ui,
+            "The table turns a step and stops, then the scanner takes a shot and a photo, for one \
+             full turn. Keep the scanner still and the markers on the plate in view.",
+        );
+        forms::warning(ui, "Start turns the light on and moves the table.");
     }
 
-    pub fn turn(&self) -> Result<HdTurn, OutOfRange> {
+    pub fn turn(&self, brightness: FullFieldBrightness) -> Result<HdTurn, OutOfRange> {
         Ok(HdTurn {
             folder: library::free_folder(&library::home(Kind::Recording), Kind::Recording),
             step: HdTurn::step_of(self.stops)?,
             stops: self.stops,
-            brightness: self.brightness,
+            brightness,
             above: ScanSettings::default().above,
         })
     }
@@ -230,7 +207,7 @@ mod tests {
         let mut panel = HdPanel::new();
         let turn = HdTurn {
             folder: PathBuf::from("hd-1"),
-            ..panel.turn().unwrap()
+            ..panel.turn(FullFieldBrightness::DARKEST).unwrap()
         };
         panel.started(turn);
         panel

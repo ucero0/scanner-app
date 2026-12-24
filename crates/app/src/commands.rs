@@ -13,8 +13,6 @@ pub enum Command {
     NewScan,
     /// Also continues a paused scan.
     Start,
-    /// Scans a turn in Full-field HD, as set in its card.
-    StartHdTurn,
     /// Saves the scan and adds it to the part, or to a new one.
     Save,
     Press(Button),
@@ -49,7 +47,6 @@ impl<T: Into<engine::Command>> From<T> for Command {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Card {
     Scan,
-    HdTurn,
     Turntable,
     NewPart,
     AddScan,

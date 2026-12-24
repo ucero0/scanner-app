@@ -15,8 +15,8 @@ use crate::job::Message;
 use crate::joining::{Joining, Work};
 use crate::library::{Kind, free_folder};
 use crate::{
-    Command, Controller, Desk, Effect, EngineError, JoinNews, NewScan, News, PartCommand, Phase,
-    Refusal, ScanCommand, Source, Table, TurntableCommand, Wake,
+    Command, Controller, Desk, Effect, EngineError, JoinNews, Method, NewScan, News, PartCommand,
+    Phase, Refusal, ScanCommand, Source, Table, TurntableCommand, Wake,
 };
 
 /// What happened to the part when a scan was saved.
@@ -111,6 +111,9 @@ impl Session {
             Command::Scan(ScanCommand::HdTurn(_)) if self.table.is_moving() => {
                 Err(Refusal::TableMoving)
             }
+            Command::Scan(ScanCommand::SetMethod(Method::HdTurn)) if !self.table.is_connected() => {
+                Err(Refusal::TableNotConnected)
+            }
             Command::Scan(command) => self.scan.check(command),
             Command::Turntable(TurntableCommand::Use(_)) if self.scan.phase() != Phase::Ready => {
                 Err(Refusal::ScanRunning)
@@ -125,7 +128,8 @@ impl Session {
         let is_scanner = self.scan.source() == Some(&Source::Scanner);
         match command {
             Command::Scan(ScanCommand::New { source, .. }) => Effect {
-                lights_laser: *source == Source::Scanner,
+                // For a turn in HD, the camera stays closed until it starts.
+                lights_laser: *source == Source::Scanner && self.scan.method() != Method::HdTurn,
                 moves_table: false,
             },
             Command::Scan(ScanCommand::Start { .. }) => Effect {
@@ -140,7 +144,7 @@ impl Session {
                 lights_laser: is_scanner,
                 moves_table: self.table.is_scanning(),
             },
-            Command::Scan(ScanCommand::SetPattern(_) | ScanCommand::SetSurface(_))
+            Command::Scan(ScanCommand::SetMethod(_) | ScanCommand::SetSurface(_))
                 if self.scan.phase() == Phase::Scanning =>
             {
                 Effect {
@@ -319,8 +323,8 @@ fn check_beside(joining: &Joining, command: &Command) -> Result<(), Refusal> {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use device_api::FullFieldBrightness;
     use device_api::other_scanner::NoScanners;
+    use device_api::{FullFieldBrightness, LaserPattern};
     use part::Merge;
     use turntable::simulator::Simulator;
     use turntable::{TiltAngle, TiltSpeed, TurnAngle};
@@ -474,6 +478,27 @@ mod tests {
             join_error(&mut session);
             assert_eq!(session.table().status().is_some(), was_connected);
         }
+    }
+
+    #[test]
+    fn a_turn_in_hd_can_be_chosen_with_a_connected_table_and_lights_no_laser() {
+        let mut session = session();
+        let choose = |method| Command::from(ScanCommand::SetMethod(method));
+        let hd = choose(Method::HdTurn);
+        assert_eq!(session.check(&hd), Err(Refusal::TableNotConnected));
+        session.execute(TurntableCommand::Connect.into()).unwrap();
+        wait_until(&mut session, |s, _| s.check(&hd).is_ok());
+        session.execute(hd).unwrap();
+        assert_eq!(session.effect(&new(Source::Scanner)), Effect::default());
+        session.execute(new(Source::Scanner)).unwrap();
+        assert!(!session.scan().is_on_standby());
+        let start = ScanCommand::Start { discards: true }.into();
+        assert_eq!(session.check(&start), Err(Refusal::HdChosen));
+
+        let laser = Method::Laser(LaserPattern::Cross);
+        session.execute(choose(laser)).unwrap();
+        assert_eq!(session.scan().method(), laser);
+        assert_eq!(session.check(&start), Ok(()));
     }
 
     #[test]
