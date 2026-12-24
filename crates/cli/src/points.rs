@@ -1,14 +1,15 @@
-use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use device::{ReadableFile, StereoFrame};
+use device::default_model;
 use fusion::{CloudPoint, write_ply};
 use nalgebra::{Point3, Vector3};
 use recon::{LineFit, PlaneFit, Profile, ProfileSettings};
 use recording::{FrameSource, Pace, SessionReader};
-use scanning::{Lines, board_profiles, laser_profile, laser_sheet, load_rectifier};
+use scanning::{Lines, board_profiles, laser_profile, laser_sheet, recorded_rectifier};
+
+use crate::calibration_folder::read_rectifier;
 
 pub fn from_recording(
     folder: &Path,
@@ -18,10 +19,10 @@ pub fn from_recording(
     save: Option<&Path>,
 ) -> Result<()> {
     let mut reader = SessionReader::open(folder, Pace::OnRequest)?;
-    let file = reader.calibration_file(ReadableFile::StereoCalibration.file_name())?;
-    let rectifier = load_rectifier(&file)?;
+    let model = reader.model();
+    let rectifier = recorded_rectifier(&reader)?;
     if let Some(board) = board {
-        settings.sheet = Some(laser_sheet(board, &rectifier)?);
+        settings.sheet = Some(laser_sheet(board, model, &rectifier)?);
     }
     let lines = Lines::of_recording(&reader)?;
     let mut raw = None;
@@ -29,11 +30,11 @@ pub fn from_recording(
         raw = reader.next_frame(Duration::ZERO)?;
     }
     let raw = raw.with_context(|| format!("the recording has no frame {frame}"))?;
-    let stereo = StereoFrame::new(&raw)?;
+    let stereo = model.stereo_frame(&raw)?;
 
     let start = Instant::now();
-    let lines = lines.in_frame(stereo.direction());
-    let profile = laser_profile(stereo.left(), stereo.right(), &rectifier, lines, &settings)?;
+    let lines = lines.in_frame(stereo.direction);
+    let profile = laser_profile(&stereo, &rectifier, lines, &settings)?;
     println!("Processed in {:.1} ms", start.elapsed().as_secs_f64() * 1e3);
     print_profile(&profile);
     if profile.points.is_empty() {
@@ -52,10 +53,9 @@ pub fn from_recording(
 }
 
 pub fn from_board(folder: &Path, calibration: &Path, save: Option<&Path>) -> Result<()> {
-    let file = calibration.join(ReadableFile::StereoCalibration.file_name());
-    let file = fs::read(&file).with_context(|| format!("could not read {}", file.display()))?;
-    let rectifier = load_rectifier(&file)?;
-    let positions = board_profiles(folder, &rectifier)?;
+    let model = default_model();
+    let rectifier = read_rectifier(calibration, model)?;
+    let positions = board_profiles(folder, model, &rectifier)?;
     for (index, profile) in positions.iter().enumerate() {
         print!("Position {index}: ");
         print_profile(profile);

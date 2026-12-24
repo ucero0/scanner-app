@@ -4,9 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// Board images inside a copy of Revo Scan's calibration. They show where the
-/// single line shines.
-const LASER_IMAGES: &str = "laserPlane/imgD3";
+use device::Model;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -101,11 +99,11 @@ pub fn free_part(folder: &Path) -> PathBuf {
     }
 }
 
-/// The laser images among the recordings. Their folder names contain the date,
+/// The board images among the recordings that show where the single line shines. Their folder names contain the date,
 /// so the last one is the newest.
-pub fn laser_images(recordings: &Path) -> Option<PathBuf> {
+pub fn laser_images(recordings: &Path, model: Model) -> Option<PathBuf> {
     let neighbours = fs::read_dir(recordings).ok()?.flatten();
-    let images = neighbours.map(|entry| entry.path().join(LASER_IMAGES));
+    let images = neighbours.map(|entry| entry.path().join(model.single_line_images()));
     images.filter(|path| path.is_dir()).max()
 }
 
@@ -153,7 +151,7 @@ mod tests {
         let found = list(folder.path(), Kind::Recording).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].path, place("first"));
-        let images = laser_images(folder.path()).unwrap();
+        let images = laser_images(folder.path(), device::default_model()).unwrap();
         assert!(images.starts_with(place("calibration-1")));
     }
 }

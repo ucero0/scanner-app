@@ -5,12 +5,17 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use device::{ConnectError, RawFrame, STEREO_HEIGHT, STEREO_WIDTH, VideoError};
+use device::{CalibrationFiles, ConnectError, Model, RawFrame, VideoError, default_model};
 use recording::{FrameSource, RecordingError};
-use scanning::{LiveSource, ScanError};
+use scanning::{Light, LiveSource, Rectifier, ScanError, load_rectifier};
+
+/// It sends frames like the default model.
+const WIDTH: usize = 1600;
+const HEIGHT: usize = 1200;
+pub const FRAME_BYTES: usize = 2 * WIDTH * HEIGHT;
 
 /// Two perfect cameras side by side. It fits the constants below.
-pub const CALIBRATION: &[u8] = br#"%YAML:1.0
+const CALIBRATION: &[u8] = br#"%YAML:1.0
 ---
 deviceID: "TEST0000000000L88"
 lastTime: "20260101120000"
@@ -86,6 +91,11 @@ pub const LINE_LENGTH: f64 = 50.0;
 const LINE_WIDTH: f64 = 0.9;
 pub const OBJECT_HEIGHT: f64 = 20.0;
 
+pub fn rectifier() -> Rectifier {
+    let files = CalibrationFiles::from_iter([("camparam.yaml", CALIBRATION.to_vec())]);
+    load_rectifier(default_model(), &files).unwrap()
+}
+
 /// Shared between a test and its scanner.
 #[derive(Default)]
 pub struct Desk {
@@ -125,8 +135,8 @@ impl FakeScanner {
 
 /// The left picture above the right one. `shift` moves everything in view.
 fn draw(shift: [f64; 2]) -> Vec<u8> {
-    let mut data = vec![20; 2 * STEREO_WIDTH * STEREO_HEIGHT];
-    let (left, right) = data.split_at_mut(STEREO_WIDTH * STEREO_HEIGHT);
+    let mut data = vec![20; FRAME_BYTES];
+    let (left, right) = data.split_at_mut(WIDTH * HEIGHT);
     for (picture, camera_x) in [(left, 0.0), (right, BASELINE)] {
         // Lights every pixel within `reach` of a place that `is_bright` accepts.
         // It gets the distance from the middle, in millimetres.
@@ -143,7 +153,7 @@ fn draw(shift: [f64; 2]) -> Vec<u8> {
             for y in around(row, reach[1]) {
                 for x in around(column, reach[0]) {
                     if is_bright((x as f64 - column) / scale, (y as f64 - row) / scale) {
-                        picture[y * STEREO_WIDTH + x] = 200;
+                        picture[y * WIDTH + x] = 200;
                     }
                 }
             }
@@ -180,8 +190,12 @@ impl FrameSource for FakeScanner {
 }
 
 impl LiveSource for FakeScanner {
-    fn pause(&mut self) -> Result<(), ScanError> {
-        Ok(())
+    fn model(&self) -> Model {
+        default_model()
+    }
+
+    fn pause(&mut self) -> Result<Light, ScanError> {
+        Ok(Light::Off)
     }
 
     fn is_still_off(&mut self) -> Result<bool, ScanError> {
@@ -193,7 +207,7 @@ impl LiveSource for FakeScanner {
 
     fn resume(&mut self) -> Result<(), ScanError> {
         if self.check_cable().is_err() {
-            return Err(ConnectError::NotConnected.into());
+            return Err(ConnectError::NotConnected("scanner".into()).into());
         }
         self.is_open = true;
         self.desk.restarts.fetch_add(1, Ordering::SeqCst);

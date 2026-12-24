@@ -3,7 +3,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use device::RawFrame;
+use device::{CalibrationFiles, Model, RawFrame};
 
 use crate::{
     CALIBRATION_FOLDER, FRAMES_FILE, FRAMES_MAGIC, INFO_FILE, RecordingError, SessionInfo, VERSION,
@@ -23,21 +23,30 @@ pub struct SessionWriter {
 }
 
 impl SessionWriter {
-    /// Creates a session folder. `calibration` holds file names and contents.
+    /// Creates a session folder for frames of this scanner model.
     pub fn create(
         folder: &Path,
+        model: Model,
         settings: Vec<String>,
         temperature: Option<f64>,
-        calibration: &[(&str, &[u8])],
+        calibration: &CalibrationFiles,
     ) -> Result<Self, RecordingError> {
-        Self::with_reserve(folder, settings, temperature, calibration, RESERVED_BYTES)
+        Self::with_reserve(
+            folder,
+            model,
+            settings,
+            temperature,
+            calibration,
+            RESERVED_BYTES,
+        )
     }
 
     fn with_reserve(
         folder: &Path,
+        model: Model,
         settings: Vec<String>,
         temperature: Option<f64>,
-        calibration: &[(&str, &[u8])],
+        calibration: &CalibrationFiles,
         reserved: u64,
     ) -> Result<Self, RecordingError> {
         if folder.join(INFO_FILE).exists() || folder.join(FRAMES_FILE).exists() {
@@ -46,13 +55,14 @@ impl SessionWriter {
         let calibration_folder = folder.join(CALIBRATION_FOLDER);
         fs::create_dir_all(&calibration_folder)?;
         check_disk(folder, reserved)?;
-        for (name, contents) in calibration {
+        for (name, contents) in calibration.iter() {
             fs::write(calibration_folder.join(name), contents)?;
         }
         let since_1970 = SystemTime::now().duration_since(UNIX_EPOCH);
         let info = SessionInfo {
             version: VERSION,
             created: since_1970.unwrap_or_default().as_secs(),
+            scanner: Some(model.id().to_owned()),
             settings,
             temperature,
         };
@@ -113,20 +123,27 @@ fn check_disk(folder: &Path, reserved: u64) -> Result<(), RecordingError> {
 
 #[cfg(test)]
 mod tests {
+    use device::default_model;
+
     use super::*;
+
+    fn create(folder: &Path, reserved: u64) -> Result<SessionWriter, RecordingError> {
+        let files = CalibrationFiles::default();
+        SessionWriter::with_reserve(folder, default_model(), vec![], None, &files, reserved)
+    }
 
     #[test]
     fn refuses_to_fill_the_disk() {
         let folder = tempfile::tempdir().unwrap();
-        let result = SessionWriter::with_reserve(folder.path(), vec![], None, &[], u64::MAX);
+        let result = create(folder.path(), u64::MAX);
         assert!(matches!(result, Err(RecordingError::DiskFull { .. })));
     }
 
     #[test]
     fn never_overwrites_a_recording() {
         let folder = tempfile::tempdir().unwrap();
-        SessionWriter::with_reserve(folder.path(), vec![], None, &[], 0).unwrap();
-        let again = SessionWriter::with_reserve(folder.path(), vec![], None, &[], 0);
+        create(folder.path(), 0).unwrap();
+        let again = create(folder.path(), 0);
         assert!(matches!(again, Err(RecordingError::AlreadyExists)));
     }
 }

@@ -1,6 +1,6 @@
-# User stories: Rust scanner app for the MetroY Ultra
+# User stories: Rust 3D scanner app
 
-Created 2026-12-21. The app talks **directly to the scanner over USB**, without Revopoint's `3DCamera.dll`. Technologies are in [TECH_STACK.md](TECH_STACK.md); protocol facts are in [RevoScan_SDK_Reference.md](../research/RevoScan_SDK_Reference.md) ("Ref" below).
+Created 2026-12-21. The app talks **directly to the scanner over USB**, without the maker's software. The first supported scanner is the Revopoint MetroY Ultra: how it works and what we measured is in [METROY_ULTRA.md](devices/METROY_ULTRA.md). Technologies are in [TECH_STACK.md](TECH_STACK.md); the raw evidence is in [RevoScan_SDK_Reference.md](../research/RevoScan_SDK_Reference.md) ("Ref" below).
 
 **Status:** ✅ done · 🔨 in progress · ⬜ to do · 🔒 blocked by an open question
 
@@ -25,7 +25,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | L-01 to L-04 done; L-05, L-06 in progress |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | X-01, X-04 done; X-02, X-03 in progress |
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-05, T-07, T-10 in progress |
-| [9. App interface](#epic-9-app-interface) | U-01 to U-11 | U-10 and U-11 done, U-01 to U-06 and U-09 in progress |
+| [9. App interface](#epic-9-app-interface) | U-01 to U-11 | U-09 to U-11 done, U-01 to U-06 in progress |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | M-01, M-02 in progress |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-03 | H-01 to H-03 in progress |
 | [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
@@ -122,11 +122,10 @@ As a developer, I want to write one register at a time, so that the scanner stay
 
 ### D-05 🔨 P1: Start and stop laser mode
 As a user, I want to turn the laser on and off, so that I can scan.
-- [x] Cross-line mode follows the sequence Revo Scan logged:
-  start stream → `0x707 200 600` → `0x3001 7` → `0xb01 0` → `0xb05 0` → `0x488 0` → `0x903 0x10` → `0xb07 42` → `0xb01 1` → `0xb04 1` → `0x910 7000` → `0x911 200` → `0x48d 255` → `0xb08 218` → `0xb07 42` → `0xb04 1`
+- [x] Cross-line mode follows the sequence Revo Scan logged ([METROY_ULTRA.md](devices/METROY_ULTRA.md), section 4).
 - [x] Single-line uses `0x3001 9`. Confirmed on the scanner on 2026-12-21: one near-vertical line in both cameras.
 - [ ] The laser turns off on stop, on normal exit, after a handled error and on Ctrl+C. The commands (`0xb04 0` → `0xb01 0` → `0xb05 0`, as logged) work: the user saw the laser go off after a normal recording on 2026-12-21. Errors and Ctrl+C are tested offline only.
-- [x] Pause switches the laser off and keeps the camera open, so that Continue takes 0.15 seconds instead of 5.7. The user saw the laser go off on 2026-12-23, in three pauses with cross lines; the pictures confirmed it within 0.23 seconds. The app checks in the pictures that no long line is left. If it can't tell, or a line appears later, it closes the camera as before. Revo Scan also keeps the camera open, and its code shows no command that turns the laser off.
+- [x] Pause switches the laser off and keeps the camera open, so that Continue takes 0.15 seconds instead of 5.7. The user saw the laser go off on 2026-12-23, in three pauses with cross lines; the pictures confirmed it within 0.23 seconds. The app checks in the pictures that no long line is left. If a line stays or appears later, it closes the camera. If no line was in view before the pause, nothing can be confirmed: since 2026-12-24 the camera then stays open too, so that the scanner's buttons work, and the window shows "LASER OFF, NOT CONFIRMED". In three pauses on 2026-12-24 the pictures confirmed that the laser went off; the unconfirmed case came up later that day, with no line in view: the camera stayed open and Play continued the scan. Revo Scan also keeps the camera open, and its code shows no command that turns the laser off.
 - [x] Pause switches the blue light off too, with `0xb01`. The user saw both lights go off on 2026-12-23. Continue then takes 0.3 seconds.
 - [x] Tracking continues after such a pause. In `scans/scan-5.ply` (2026-12-23, single line, one Continue), points from before and after the pause are typically 0.025 mm apart, the same as within a stretch without a pause (0.030 mm).
 - [x] The same with cross lines, in `scans/scan-6.ply` (2026-12-23): typically 0.026 mm apart. Both parts overlap little there, so only 781 points could be compared.
@@ -157,40 +156,15 @@ If the app has already closed the camera during a pause, it notices a pulled cab
 
 ### D-07 🔨 P1: Choose the object type
 As a user, I want to say whether an object is normal, dark or shiny, so that dark areas don't stay empty.
-- [x] We know what Revo Scan changes for each type. Its own log and the commands it sent at the same moment (November and December 2026) agree every time:
-
-  | Object type | Exposure `0x911` | Gain `0x903` | Laser brightness | `0xb07` |
-  |---|---|---|---|---|
-  | Normal | 200 | 1x | 44 | 42 |
-  | Dark/Black | 1000 | 2x | 193 | 4 |
-  | Metallic Shiny Object | 800 | 1x | 90 | 10 |
-
+- [x] We know what Revo Scan changes for each type. Its own log and the commands it sent at the same moment (November and December 2026) agree every time. The values are in [METROY_ULTRA.md](devices/METROY_ULTRA.md), section 4.
 - [x] Laser brightness goes out as `0xb08`: 1 to 255 becomes 49 to 1045 in even steps. The slider used `0x48d` before, which Revo Scan keeps at 255 or 200 whatever the brightness.
 - [x] We know why dark areas were empty: until now every scan used the Normal settings. In `m4-object-01`, about 4 in 10 image rows show a line only 10 to 40 grey levels above the background, and the line finder needs 40.
 - [x] The window has a choice of object type and `scanner record` has `--object`. Tested without the scanner.
 - [x] Dark parts of the aluminium profile appear with "Dark / black", and markers are still found. With parallel lines, all four sides of the black profile appear, and all 5,283 frames were tracked (2026-12-23). "Shiny metal" gave weaker lines on it.
 - [x] Faint lines count for cross and parallel patterns. On the black profile, lines are only 4 to 36 grey levels above the background, but the image noise is about 0.4. The line finder now needs 6 instead of 40 there, because the calibration confirms every line. This gave 466,165 points on the sides instead of 309.
-- [x] We know which brightness suits dark objects in each mode. On the black profile (2026-12-23), one full turn per setting, otherwise with the Dark settings:
-
-  | Pattern | Surface found at 193 | At 255 | At 255, with twice the exposure |
-  |---|---|---|---|
-  | Single line | 11,313 | 14,071 | 13,472 |
-  | Cross | 15,642 | 17,223 | 16,525 |
-  | Parallel | 16,123 | 17,100 | 16,926 |
-
-  Surface is the number of 0.5 mm cubes with points in them. Widths and scatter hardly change, and every frame was tracked. So our app starts at **255 for dark objects in every mode**, where Revo Scan uses 193. More gain or exposure did not help clearly in shorter tests, and an exposure of 4000 lowers the rate to 76 frames/s. This is one object and one turn each, and for cross lines a shorter test showed no gain, so that difference is the least certain.
+- [x] We know which brightness suits dark objects in each mode. Our app starts at **255 in every mode**, where Revo Scan uses 193: on the black profile that found more surface with all three patterns (2026-12-23). More gain or exposure did not help clearly. This is one object and one turn each. The numbers are in [METROY_ULTRA.md](devices/METROY_ULTRA.md), section 12.
 - [ ] Faint lines also count in single-line mode. It still needs 40, because nothing confirms the line.
-- [x] The starting values suit each pattern. Revo Scan has nine sets, one per pattern and object (see [SCAN_MODES.md](SCAN_MODES.md), section 4), while ours depend only on the object. Compared on 2026-12-23 on a white bust standing on the black turntable plate, with nothing moving (`recordings/d7-*`, one second each, 12 frames measured). Average points per frame:
-
-  | Pattern and object type | Bust, ours | Bust, Revo Scan | Black plate, ours | Black plate, Revo Scan |
-  |---|---|---|---|---|
-  | Single, Normal | 220 | 214 | 90 | 87 |
-  | Parallel, Normal | 1,038 | 1,041 | 16 | 45 |
-  | Single, Dark | 307 | 327 | 286 | 72 |
-  | Parallel, Dark | 960 | 965 | 1,607 | 964 |
-  | Cross, Dark | 584 | 627 | 5,489 | 4,877 |
-
-  **Ours stay.** With Normal, the bust comes out the same: points repeat within about 0.01 mm with both. With Dark, ours finds more of the black plate with every pattern. A single line at 44 has more saturated pixels than at Revo Scan's 4 (576 against 21), but that made no measurable difference to the bust's points. Shiny was not compared, as there was no shiny object. This is one scene and one recording each.
+- [x] The starting values suit each pattern. Revo Scan has nine sets, one per pattern and object, while ours depend only on the object. Compared on 2026-12-23 on a white bust on the black turntable plate (`recordings/d7-*`). **Ours stay:** with Normal the bust comes out the same, and with Dark ours finds more of the black plate with every pattern. Shiny was not compared, as there was no shiny object. This is one scene and one recording each. The numbers are in [METROY_ULTRA.md](devices/METROY_ULTRA.md), section 12.
 - [ ] A mixed scene is handled. With Dark and a single line, the white bust is overexposed: its points are rougher (0.039 mm) than with Revo Scan's weaker values (0.023 mm).
 - [ ] The brightness slider visibly changes the laser.
 
@@ -200,6 +174,16 @@ As a user, I want to know when the scanner is much colder or warmer than at cali
 - [x] It shows the temperature at calibration, read from the scanner. Revo Scan stores the average of the three internal sensors, without the processor, so we compare that average.
 - [x] Recordings save the temperature at the start.
 - [ ] The warning limit is based on a measurement. It is 5 °C for now, which is a guess.
+
+### D-09 🔨 P2: Support other scanners
+As a developer, I want to add a scanner without touching the rest of the app, so that it can grow with new devices.
+- [x] The window, command line, recordings and calculations use general traits. Everything only for the MetroY Ultra is in `crates/device/src/metroy_ultra/`.
+- [x] A new model is registered in one list (`MODELS` in `crates/device/src/models.rs`). The steps are in [ADDING_A_SCANNER.md](ADDING_A_SCANNER.md).
+- [x] Recordings and turn-scans store the scanner's model. Older ones, without it, still open as MetroY Ultra; an unknown model is refused with a clear message.
+- [x] Nothing outside `device` depends on 1600x1200 images or the header. *Tests use a made-up scanner with 640x480 images and no header.*
+- [x] Results are unchanged. *On 2026-12-24 the program from before and after gave identical files for two full laser turns, one of them with photos, a turn-scan of 24 stops, tracking, markers and board images.*
+- [ ] The MetroY Ultra still works with it: connecting, laser scan, pause, buttons, HD and colour. *Tried on 2026-12-24: connecting, four single-line scans, pauses and all four buttons work. Not tried yet: cross and parallel lines, HD, colour and recording.*
+- [ ] A second real scanner is supported.
 
 ## Epic 3: Video capture
 
@@ -253,15 +237,7 @@ As a developer, I want a small set of standard recordings, so that I can detect 
 - [ ] Starts from the images Revo Scan's calibration left on this PC (see below).
 - [ ] Short extracts are small enough for automatic tests.
 
-**Sample images already on this PC.** Revo Scan's calibration of 2026-11-29 left raw 1600×1200 8-bit image pairs of a flat board in `%LOCALAPPDATA%\Revopoint\RevoScan6\calibration\RevoScanCalibration\default\<serial>\laserPlane\`. Each set has 19 board positions, plus 4 check positions in `chkD0` to `chkD3`:
-
-| Folder | Lines (seen in the images) | Useful for |
-|---|---|---|
-| `imgD0`, `imgD1` | The two diagonal directions of the cross pattern | X-01 to X-03 |
-| `imgD2` | Near-vertical parallel lines | X-04 |
-| `imgD3` | One line | L-01 to L-04 |
-
-They may match direction tags 0, 1, 2 and 4, but that is a guess until V-03. The images are private: keep them out of Git. A new calibration may overwrite them, so copy them before relying on them.
+**Sample images already on this PC:** the board images of Revo Scan's calibration ([METROY_ULTRA.md](devices/METROY_ULTRA.md), section 10). They are private: keep them out of Git. A new calibration may overwrite them, so copy them before relying on them.
 
 ## Epic 5: Calibration
 
@@ -343,7 +319,7 @@ As a user, I want cross-line mode, so that I can scan faster. *Needs X-02.*
 - [x] Results agree with single-line mode on the same object: typically 0.05 mm apart, 95% within 0.15 mm. Width 19.71 mm, against 19.74 mm with a single line and 19.77 mm by caliper. Length 49.21 and 49.18 mm, against 49.67 mm by caliper. It covers 96% of the single-line surface, and more of the grooves and the hole. About 0.5% of the points float above the object.
 - [x] Turntable scans of the black profile work, with every frame tracked: `scans/profile-cross-02.ply`, and `profile-single-02.ply` for comparison (2026-12-23). The sides are 19.75 and 19.68 mm apart, against 19.77 mm by caliper. Cross lines reach deepest into the T-slots; a single line has the least scatter (0.035 mm against 0.049 mm).
 - [x] The computer keeps up. Faint lines made each frame take about 100 ms on one core, and the window skipped 516 of the first 3,430 frames. Finding and matching lines is now faster with identical results: 52 ms, and no frame was skipped in 39 seconds.
-- [ ] Stopping and starting again is safe. On 2026-12-23 at 09:35:28 the computer's Intel USB controller stopped answering and Windows reset it (USBXHCI event 50), which cut off every USB device for some seconds. The user saw it on stopping and starting again. Seen once; cause not proven. Since then the app waits until 3 seconds after the camera closed before it uses the scanner again, and keeps a log in `logs/scanner.log`. Later the same day the camera reopened twice without problems, 194 and 7 seconds after it closed. A quick Continue, 0.2 seconds after the camera closed, made the app wait and worked too, but took 5.7 seconds.
+- [ ] Stopping and starting again is safe. On 2026-12-23 at 09:35:28 the computer's Intel USB controller stopped answering and Windows reset it (USBXHCI event 50), which cut off every USB device for some seconds. The user saw it on stopping and starting again. Cause not proven. It happened again on 2026-12-24 at 11:18:38 (event 50), 15 seconds after the camera was opened again and 44 seconds after it had closed, so a rest of 3 seconds does not prevent it. An external drive was cut off too. Pauses now keep the camera open, and so does the time between scans (U-09), which avoids opening it again. Since then the app waits until 3 seconds after the camera closed before it uses the scanner again, and keeps a log in `logs/scanner.log`. Later the same day the camera reopened twice without problems, 194 and 7 seconds after it closed. A quick Continue, 0.2 seconds after the camera closed, made the app wait and worked too, but took 5.7 seconds.
 
 ### X-04 ✅ P2: Scan with parallel lines
 As a user, I want parallel-line mode for fine detail. *Needs X-02.*
@@ -431,7 +407,7 @@ The app never uses the turntable's continuous mode, because the table would go o
 As a user, I want to see scanner status and start, pause and stop.
 - [x] Start, Pause, Resume, Stop and Save work with a recording. Tried in the real window on 2026-12-21.
 - [x] Saving never replaces a file, and a scan from the scanner is only discarded after a second press.
-- [x] The first Start with the scanner shows a laser warning and needs a second press.
+- [x] One press on Start turns the laser on. A warning that needed a second press was removed on 2026-12-24, as the user asked. While the laser is on, the window shows "LASER ON".
 - [x] Start, Pause, Resume, Stop and Save run on the scanner, with 1,158 frames tracked and none skipped (2026-12-21). First frames came 3.3 s after Start, and the final cloud was ready 0.9 s after Stop. Pause closes the camera, because that is the known way to turn the laser off.
 - [x] The laser is seen to go off at Pause and at Stop. Watched by the user on 2026-12-21; the camera had closed 0.8 s after each press, and the "LASER ON" sign stayed until then.
 - [x] Parts scanned before and after a pause line up. The same surface differs by typically 0.028 mm (95% within 0.11 mm) across the pause, and by 0.026 to 0.030 mm within one part (`live-02`, 2026-12-23, scanner 12 °C colder than at calibration).
@@ -500,12 +476,14 @@ As a user, I want to pick files in Arke, because the Windows file window is too 
 - [ ] Without Arke, everything else still works and the Windows file window is offered.
 - [ ] Tested with the installed version (0.14.1 when this was written).
 
-### U-09 🔨 P1: Use the scanner's own buttons
+### U-09 ✅ P1: Use the scanner's own buttons
 As a user, I want to control the app with the play, M, + and − buttons on the scanner, so that I can scan without touching the PC.
-- [x] Simulated buttons in the window send the same presses through the same queue as the real ones will (`Remote` in `crates/app/src/buttons.rs`).
+- [x] Simulated buttons in the window send the same presses through the same queue as the real ones (`Remote` in `crates/app/src/buttons.rs`).
 - [x] Play starts, pauses and continues. M chooses what + and − change: zoom or laser brightness. Revo Scan describes the same choices for M; it can also switch laser lines, which needs X-03 first.
-- [ ] We find out how the scanner reports its buttons. In Revo Scan, the play button runs the same start and pause code as its window. Its library looks for a second USB data channel (HID), but this scanner showed only one.
-- [ ] The real buttons send their presses to the queue.
+- [x] We find out how the scanner reports its buttons. *Every video frame carries the last button in its header ([METROY_ULTRA.md](devices/METROY_ULTRA.md), section 11). Read from Revo Scan's code and confirmed on 2026-12-24 with a recording: all nine presses of the four buttons were in it. Its library also looks for a second USB data channel (HID), but this scanner has only one.*
+- [x] The real buttons send their presses to the queue. *In the window on 2026-12-24, all four buttons arrived during a scan and during pauses, and Play paused and continued it three times with the camera open. The user confirmed that they work. `crates/device/src/metroy_ultra/buttons.rs` is also tested with recorded presses.*
+- [x] Play on the scanner starts a scan. *After New Scan and between scans the camera stays open with the laser off (`crates/scanning/src/standby.rs`). Tried on the scanner on 2026-12-24 from 12:02 to 12:05: Play started three scans in a row with the camera open all the time, the first one 2 seconds after New Scan. The user confirmed it. If the last scan is not saved, the first press only shows the question about it, and the second press discards it and starts. That happened before the second and third scan.*
+- The buttons only work while the camera is open. New Scan opens it, which lights the laser for a moment until it is switched off. If the pictures show that it stays on, the camera closes, and Start in the window still works. Start needs one press only; the user asked on 2026-12-24 to remove the question about the laser.
 
 ### U-10 ✅ P2: SolidCraft's look
 As a user, I want the app to look and work like SolidCraft, so that a later move there is easy. *The app stays a program of its own.*
@@ -564,43 +542,18 @@ As a user, I want to open my scan in SolidCraft with one click, so that I can tu
 ### H-01 🔨 P3: Start Full-field HD
 As a user, I want dense depth without laser lines, with and without the turntable.
 - [x] One frame arrives over USB without sending any setting (`scanner depth-frame`). On 2026-12-23 the first came after 14.4 seconds, then about two per second. All three had infrared images but **no depth**. The images show no light pattern, which is the likely reason.
-- [x] The direct USB start-up sequence gives depth every time, at 800x600 (`scanner depth-frame --small`). On 2026-12-23 all 9 small starts at exposure 1500 or more gave depth, about 8 frames per second, once the first frame was skipped. The sequence is in [SCAN_MODES.md](SCAN_MODES.md), section 5a. The user approved `0x483` (pause) and `0x481 1` (resume) that day. We did not test the small size without them, so we don't know whether they are needed.
-- [x] The same at 1600x1200, with a trigger for each shot (`0x484 1`, approved by the user on 2026-12-23). That day five fresh starts of 20 shots each gave depth in all 100 shots, about 0.7 seconds apart (`h1-shot-retry`, `-b1`, `-b4`, `-b7`, `-b10`). A few triggers get no answer: 3 in those runs, and one before the app asked again by itself, which ended that run (`h1-shot-b2`). Continuous video at this size lost its depth: only 3 of 8 starts gave any, and in one it stopped after 11 frames. Share of pixels with depth, last 8 shots of each start:
-
-  | Step | White bust | Black plate, front part |
-  |---|---|---|
-  | 1 | 93% | 2% |
-  | 2 | 93% | 2% |
-  | 4 | 94% | 44% |
-  | 7 | 94% | 87% |
-  | 10 | 93% | 96% |
-
-  So a high step gives a white and a black object in one shot, which 800x600 did not: there, the bust got holes at step 10. Repeated shots differ by 0.01 to 0.02 mm on the bust and about 0.1 mm on the plate.
+- [x] The direct USB start-up sequence gives depth every time, at 800x600 (`scanner depth-frame --small`). On 2026-12-23 all 9 small starts at exposure 1500 or more gave depth, about 8 frames per second, once the first frame was skipped. The sequence is in [METROY_ULTRA.md](devices/METROY_ULTRA.md), section 5a. The user approved `0x483` (pause) and `0x481 1` (resume) that day. We did not test the small size without them, so we don't know whether they are needed.
+- [x] The same at 1600x1200, with a trigger for each shot (`0x484 1`, approved by the user on 2026-12-23). That day five fresh starts of 20 shots each gave depth in all 100 shots, about 0.7 seconds apart (`h1-shot-retry`, `-b1`, `-b4`, `-b7`, `-b10`). A few triggers get no answer: 3 in those runs, and one before the app asked again by itself, which ended that run (`h1-shot-b2`). Continuous video at this size lost its depth: only 3 of 8 starts gave any, and in one it stopped after 11 frames. At step 10, 93% of the white bust and 96% of the black plate had depth, so one shot shows both. At 800x600 the bust got holes at that step. The numbers are in [METROY_ULTRA.md](devices/METROY_ULTRA.md), section 12.
 - [ ] The first frame after the light goes on is left out. It has mixed settings and often no depth.
 - [ ] The light is seen to go off at the end. The usual off commands were sent; the user has not confirmed it for this mode.
-- [x] The brightness suits the object (`--brightness`, 1 to 10). These are the steps of "Exposure" in Revo Scan, which changes gain, `0xb07` and `0x488`, and leaves the real exposure at 3000. We pressed its buttons on 2026-12-23 and read each command in its log. Our start never sent the gain, so an old value stayed in the scanner. That is the likely reason why the white bust stayed mostly empty in our earlier tests; Revo Scan shows the same striped holes at step 10. Measured with our app at 800x600 (`h1-bright-*`), share of pixels with depth:
-
-  | Step | White bust | Black plate, front part |
-  |---|---|---|
-  | 1 | 92% | 0% |
-  | 2 | 94% | 0% |
-  | 4 | 95% | 4% |
-  | 7 | 92% | 25% |
-  | 10 | 60% | 38% |
-
-  Away from its edges, the bust is 99 to 100% filled at steps 1 to 4, and repeated frames differ by about 0.02 mm. The earlier tests with `--exposure` (`h1-small-exp-*`, `h1-still-*`) had an unknown gain, so they can't be compared.
+- [x] The brightness suits the object (`--brightness`, 1 to 10). These are the steps of "Exposure" in Revo Scan, which changes gain, `0xb07` and `0x488`, and leaves the real exposure at 3000. We pressed its buttons on 2026-12-23 and read each command in its log. Our start never sent the gain, so an old value stayed in the scanner. That is the likely reason why the white bust stayed mostly empty in our earlier tests; Revo Scan shows the same striped holes at step 10. Measured with our app at 800x600 (`h1-bright-*`): away from its edges, the bust is 99 to 100% filled at steps 1 to 4. The earlier tests with `--exposure` (`h1-small-exp-*`, `h1-still-*`) had an unknown gain, so they can't be compared.
 - [x] Single shots can be triggered. See 1600x1200 above.
 - [ ] Several shots are joined by markers, with the scanner or object moved between them.
 - [ ] The turntable turns a step, stops and waits for the shot, for one full turn.
 - [ ] Later: shots are joined without markers, by their shape and the turntable's angle (T-08). Decided on 2026-12-23: markers come first.
 - [ ] **Fallback:** load `3DCamera.dll` from the user's own Revo Scan installation, for this mode only.
 
-What Revo Scan's log shows:
-- There are two kinds of HD, both with format `0x109`:
-  - **Continuous:** 800x600, about 7.8 frames per second, no trigger (9 sessions). This is probably the normal Full-field HD.
-  - **Single shots:** 1600x1200, with a trigger command (`0x484 1`) about once per second (13 sessions). Only two of these sessions (29 November and 1 December) are still covered by Revo Scan's app logs, and both used the turntable. On 1 December it took three shots per position, and colour video stopped meanwhile.
-- Continuous start, after the first frame: `0x707 200 600` → `0x483` → `0x904 0` → `0x702 800 600` → `0x481 1` → `0x488 0` → `0x483` → `0xa05 1` → `0x481 1` → `0xb07 14` → `0xb01 0` → `0xb05 0` → `0xb01 1` → `0x910 7000` → `0x911 3000` → `0xb07 14` → `0x707 200 400` → `0x705 5` → `0xa04 0` → `0xb04 1`. `0x702`, `0xa05`, `0x705` and `0xa04` go to `/dev/rk_preisp_1` and then `/dev/rk_preisp_2`. The gain `0x903 0x10` is set too. `0x702 800 600` is also sent in the 1600x1200 sessions, so it does not choose the image size. The video format opened at the start does that.
-- The first frame often takes 13 to 15 seconds after the video starts. In all but one of 22 starts, no register was set before it.
+What Revo Scan's log shows about both kinds of HD is in [METROY_ULTRA.md](devices/METROY_ULTRA.md), sections 5b and 5c.
 
 ### H-02 🔨 P3: Decode the depth image
 As a developer, I want depth in millimetres from format `0x109`. *Needs H-01.*
@@ -614,13 +567,13 @@ As a developer, I want depth in millimetres from format `0x109`. *Needs H-01.*
 ### H-03 🔨 P3: Add colour
 As a user, I want colour from the RGB camera on my model.
 
-Revo Scan 6.4.5 offers colour only in its turntable mode (tried on 2026-12-23). Our app doesn't need the table for it. Details: [SCAN_MODES.md](SCAN_MODES.md), section 8.
+Revo Scan 6.4.5 offers colour only in its turntable mode (tried on 2026-12-23). Our app doesn't need the table for it. Details: [METROY_ULTRA.md](devices/METROY_ULTRA.md), section 8.
 - [x] The app reads the colour camera's calibration: `Prgb.bin`, `Distort.bin` and `LC_RT.bin`, approved by the user on 2026-12-23. The layout is confirmed: markers placed by depth were 0.6 pixels from the same markers in the photo (middle value of 25).
 - [x] The photo has natural colours: the light goes off for it, without any new command.
 - [x] One HD view is saved as a PLY file with a colour for each point (`scanner depth-frame --color`). Points that the colour camera can't see are left out: about 1,200 of 716,000.
 - [x] The same for a full turn of the table, with all views joined (`scanner turn-scan`). On the white bust with 24 stops and brightness 7, all 24 found their place (`h3-turn-full-1`, 2026-12-23). Each view differs from all views together by typically 0.011 mm, and 95% by less than 0.034 mm. A second turn at brightness 1 also placed all 24, with 0.017 and 0.050 mm (`h3-turn-full-2`). That shows how well the views fit, not whether the size is true. Small gaps stay under the chin and at one eye, which the scanner can't see from its place.
 - [x] A dark object works too: on a black aluminium profile at brightness 10, all 24 stops found their place (`h3-black-hd`, 2026-12-23).
-- [x] A laser scan gets its colours from the photos of a turn-scan (`scanner scan --photos`). On the black profile, all 30 markers of both turns matched within 0.031 mm and 99.94% of the points got a colour (`h3-black-laser`, 2026-12-23). Details: [SCAN_MODES.md](SCAN_MODES.md), section 8.
+- [x] A laser scan gets its colours from the photos of a turn-scan (`scanner scan --photos`). On the black profile, all 30 markers of both turns matched within 0.031 mm and 99.94% of the points got a colour (`h3-black-laser`, 2026-12-23). Details: [METROY_ULTRA.md](devices/METROY_ULTRA.md), section 8.
 - [ ] The size is checked on an object with known measures.
 - [ ] The app's window shows the colours.
 - [ ] The model gets an image texture. *Needs a mesh, M-03.*
@@ -739,8 +692,6 @@ As a user, I want the merged part to stand straight on zero, so that its origin 
 | Question | Affects | How we answer it |
 |---|---|---|
 | What accuracy do you need? | L-05, C-04 | Your decision, after the first real data |
-| What video format does Windows offer? | V-01 | Test on the scanner |
-| What does each direction value mean? | V-03, X-02, T-01 | Record real frames |
 | Does the laser stay on if the app crashes? | D-05 | Controlled test |
 | Can we choose or combine near points for a more precise scan? See below | U-04, M-01, M-02 | At the end of the project, with the tests below |
 

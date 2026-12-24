@@ -5,11 +5,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use calibration::Rectifier;
-use device::{RawFrame, ReadableFile, StereoFrame};
+use device::{RawFrame, StereoFrame};
 use nalgebra::{Isometry3, Point3};
 use recon::DotKind;
 use recording::{Pace, SessionReader};
-use scanning::{dots, load_rectifier};
+use scanning::{dots, recorded_rectifier};
 use tracking::{MarkerMap, MarkerSettings, locate_markers};
 
 use crate::dots::root_mean_square;
@@ -30,8 +30,8 @@ fn see_markers(
     rectifier: &Rectifier,
     settings: &MarkerSettings,
 ) -> Result<Vec<Point3<f64>>> {
-    let left = dots(frame.left(), DotKind::Bright)?;
-    let right = dots(frame.right(), DotKind::Bright)?;
+    let left = dots(frame.left, frame.width, DotKind::Bright)?;
+    let right = dots(frame.right, frame.width, DotKind::Bright)?;
     let markers = locate_markers(&left, &right, rectifier, settings);
     Ok(markers.iter().map(|m| m.position).collect())
 }
@@ -39,8 +39,8 @@ fn see_markers(
 pub fn follow(folder: &Path, settings: &MarkerSettings, save: Option<&Path>) -> Result<()> {
     let mut table = String::from(TABLE_HEADER);
     let mut reader = SessionReader::open(folder, Pace::OnRequest)?;
-    let file = reader.calibration_file(ReadableFile::StereoCalibration.file_name())?;
-    let rectifier = load_rectifier(&file)?;
+    let model = reader.model();
+    let rectifier = recorded_rectifier(&reader)?;
 
     let mut map: Option<MarkerMap> = None;
     let mut last = Isometry3::identity();
@@ -51,7 +51,7 @@ pub fn follow(folder: &Path, settings: &MarkerSettings, save: Option<&Path>) -> 
     let (mut errors, mut finding, mut tracking) = (Vec::new(), Duration::ZERO, Duration::ZERO);
     let look = |raw: &RawFrame| {
         let start = Instant::now();
-        let points = see_markers(&StereoFrame::new(raw)?, &rectifier, settings)?;
+        let points = see_markers(&model.stereo_frame(raw)?, &rectifier, settings)?;
         Ok((raw.time.as_secs_f64(), points, start.elapsed()))
     };
     process_all(&mut reader, look, |(time, points, elapsed)| {

@@ -4,6 +4,7 @@
 use std::ops::RangeInclusive;
 
 use calibration::Rectifier;
+use device::Model;
 use nalgebra::Point3;
 
 use crate::View;
@@ -24,7 +25,8 @@ pub struct DistanceRange {
 }
 
 impl DistanceRange {
-    /// Points are only searched for here, in millimetres.
+    /// Points are only searched for here, in millimetres. The working distance
+    /// of every supported scanner must lie inside.
     pub const LIMITS: RangeInclusive<f64> = 150.0..=600.0;
     /// Nearest and farthest stay at least this far apart.
     const MIN_WIDTH: f64 = 10.0;
@@ -39,6 +41,12 @@ impl DistanceRange {
         }
     }
 
+    /// Where this scanner is meant to be used.
+    pub fn working(model: Model) -> Self {
+        let range = model.working_distance().range;
+        Self::new(*range.start(), *range.end())
+    }
+
     pub fn near(&self) -> f64 {
         self.near
     }
@@ -49,13 +57,6 @@ impl DistanceRange {
 
     fn contains(&self, millimetres: f64) -> bool {
         (self.near..=self.far).contains(&millimetres)
-    }
-}
-
-impl Default for DistanceRange {
-    /// The scanner's working distance according to Revopoint.
-    fn default() -> Self {
-        Self::new(200.0, 400.0)
     }
 }
 
@@ -189,6 +190,15 @@ mod tests {
     }
 
     #[test]
+    fn every_scanner_can_use_its_whole_working_distance() {
+        for model in device::MODELS {
+            let range = DistanceRange::working(*model);
+            let working = model.working_distance().range;
+            assert_eq!(range.near()..=range.far(), working, "{}", model.name());
+        }
+    }
+
+    #[test]
     fn a_range_is_always_possible() {
         let is = |near, far, expected| {
             let range = DistanceRange::new(near, far);
@@ -202,7 +212,7 @@ mod tests {
 
     #[test]
     fn only_the_object_counts_and_not_the_table_behind_it() {
-        let range = DistanceRange::default();
+        let range = DistanceRange::working(device::default_model());
         let is_object = |p: &Point3<f64>| p.z < 300.0;
         let seen = sight(&[(280.0, 40), (420.0, 400)]).glimpse(&range, is_object);
         let expected = Glimpse {

@@ -154,12 +154,7 @@ mod tests {
     use nalgebra::{Translation3, UnitQuaternion};
 
     use super::*;
-    use crate::{Scan, View, load_rectifier};
-
-    fn rectifier() -> calibration::Rectifier {
-        let text = include_bytes!("../../calibration/testdata/example-camparam.yaml");
-        load_rectifier(text).unwrap()
-    }
+    use crate::{Scan, View, test_rectifier};
 
     /// Irregular places on a plate, and the top of an object 20 mm high.
     fn plate_and_object() -> (Vec<Point3<f64>>, Vec<Point3<f64>>) {
@@ -234,7 +229,7 @@ mod tests {
             assert_eq!(drawn, preview.shown(), "the picture misses something");
         }
         assert!(redraws < 30, "{redraws} full redraws");
-        let finished = scan.finish(&rectifier()).unwrap();
+        let finished = scan.finish(&test_rectifier()).unwrap();
         assert_eq!(finished.markers.len(), 30);
         assert!(finished.markers.iter().all(|m| m.z.abs() < 0.01));
         let finished = finished.object(&settings);
@@ -277,7 +272,7 @@ mod tests {
                 preview.add(&laser, frame, &pose.motion, scan.markers(), &settings);
             }
         }
-        let finished = scan.finish(&rectifier()).unwrap();
+        let finished = scan.finish(&test_rectifier()).unwrap();
         assert_eq!(finished.tracked, 80);
         let object = finished.object(&settings);
         assert_eq!((object.len(), preview.shown().len()), (80 * 20, 80 * 20));
@@ -302,7 +297,7 @@ mod tests {
             let pose = scan.add(view).expect("every frame shows enough markers");
             preview.add(&laser, frame, &pose.motion, scan.markers(), &settings);
         }
-        let finished = scan.finish(&rectifier()).unwrap().object(&settings);
+        let finished = scan.finish(&test_rectifier()).unwrap().object(&settings);
         // 200 places, seen 14 times each. A place on the edge of a small cube
         // can end up in several of them.
         for count in [finished.len(), preview.shown().len()] {

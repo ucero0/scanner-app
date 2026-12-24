@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
+use device::Button;
 use eframe::egui::{self, Align2, Id, Rect, Ui, vec2};
 use eframe::egui_wgpu::{RenderState, depth_format_from_bits};
 use scanning::Progress;
@@ -12,7 +13,7 @@ use solidcraft_ui_kit::{self as ui_kit, SHELL_GAP, window_chrome};
 use crate::browser_panel::{
     Action, BrowserPanel, Choice, Feature, Item, Line, Owner, bodies_line, origin_lines,
 };
-use crate::buttons::{Button, Remote};
+use crate::buttons::Remote;
 use crate::camera::{Camera, Side};
 use crate::camera_panel::CameraPanel;
 use crate::cloud_view::Uploader;
@@ -43,7 +44,7 @@ pub struct Viewer {
     controller: Controller,
     turntable: TurntablePanel,
     part: PartPanel,
-    /// For the simulated buttons, and later for the scanner's own.
+    /// For the simulated buttons. The controller has one for the real ones.
     remote: Remote,
     presses: Receiver<Button>,
     scan: ScanScene,
@@ -84,7 +85,7 @@ impl Viewer {
             recordings: Vec::new(),
             parts: Vec::new(),
             path: None,
-            controller: Controller::new(context.egui_ctx.clone()),
+            controller: Controller::new(context.egui_ctx.clone(), remote.clone()),
             turntable: TurntablePanel::new(context.egui_ctx.clone()),
             part: PartPanel::new(context.egui_ctx.clone()),
             remote,
@@ -168,6 +169,7 @@ impl Viewer {
 
     fn choose(&mut self, source: Source) {
         if self.controller.choose(source) {
+            self.controller.stand_by();
             self.make_room();
         }
     }
@@ -773,7 +775,8 @@ impl Viewer {
                     view.max - vec2(0.0, navigation::bar_room()),
                 );
                 let range = self.controller.range();
-                distance_gauge::draw(ui.painter(), free, progress, &range);
+                let working = self.controller.model().working_distance();
+                distance_gauge::draw(ui.painter(), free, progress, &range, &working);
                 tracking_warning::draw(ui.painter(), free, progress);
             }
         }
@@ -796,6 +799,9 @@ impl Viewer {
             (Phase::Paused, _) => "Paused before the first points",
             (Phase::Finishing, _) => "Finishing...",
             (Phase::Ready, _) if self.controller.is_loading() => "Loading...",
+            (Phase::Ready, Some(_)) if self.controller.is_on_standby() => {
+                "Press Start here, or Play on the scanner"
+            }
             (Phase::Ready, Some(_)) => "Press Start to scan",
             (Phase::Ready, None) if self.path.is_some() => "There are no points to show",
             (Phase::Ready, None) => "Press New Scan above, or open something in the Browser",
@@ -806,7 +812,7 @@ impl Viewer {
         let notices = self.controller.notice().into_iter();
         Strip {
             phase: self.controller.phase(),
-            is_laser_on: self.controller.is_laser_on(),
+            laser: self.controller.laser_light(),
             is_table_moving: self.turntable.is_moving(),
             notices: notices.chain(self.part.notice()).collect(),
         }
@@ -881,6 +887,7 @@ impl eframe::App for Viewer {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.react_to_buttons();
         self.receive(ui.ctx());
+        self.controller.check_standby();
         self.part.receive(&self.uploader);
         match self.part.take_added() {
             // The part can be a new one.

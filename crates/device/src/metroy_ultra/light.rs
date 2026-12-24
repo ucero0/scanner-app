@@ -9,12 +9,10 @@
 use std::thread;
 use std::time::Duration;
 
-use thiserror::Error;
-
-use crate::protocol::register_command;
-use crate::reader::{Link, ReadError};
-use crate::settings::{PAUSE_DEPTH, RESUME_DEPTH, TAKE_SHOT};
-use crate::{DepthSize, LaserPattern, RegisterWrite, Scanner, Setting, SettingError};
+use super::protocol::register_command;
+use super::settings::{PAUSE_DEPTH, RESUME_DEPTH, RegisterWrite, Setting, TAKE_SHOT};
+use crate::usb::{HidLink, Link};
+use crate::{CommandError, DepthSize, FullFieldBrightness, LaserSetup, ScannerLight, Surface};
 
 /// Revo Scan leaves about this much time between commands.
 const PAUSE: Duration = Duration::from_millis(150);
@@ -22,26 +20,14 @@ const PAUSE: Duration = Duration::from_millis(150);
 /// seconds. Counted in [`PAUSE`].
 const DEPTH_VIDEO_PAUSES: u32 = 5;
 
-#[derive(Debug, Error)]
-pub enum CommandError {
-    #[error(transparent)]
-    Setting(#[from] SettingError),
-    #[error(transparent)]
-    Link(#[from] ReadError),
-}
-
-/// What is being scanned. Each kind has the settings that Revo Scan uses for
-/// it with cross lines on a MetroY Ultra (its logs of November and December
-/// 2026), except the laser brightness for dark objects. Revo Scan has other
-/// values for single and parallel lines, but they were not better (story D-07).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Surface {
-    #[default]
-    Normal,
-    /// Dark or black: sends little light back.
-    Dark,
-    /// Shiny metal: sends most light away from the cameras.
-    Shiny,
+/// The laser brightness to start with. Revo Scan uses 193 for dark objects,
+/// but 255 showed more of a black profile with every pattern (story D-07).
+pub(super) fn laser_brightness(surface: Surface) -> u32 {
+    match surface {
+        Surface::Normal => 44,
+        Surface::Dark => 255,
+        Surface::Shiny => 90,
+    }
 }
 
 /// Camera settings that belong together.
@@ -52,130 +38,89 @@ struct CameraLevels {
     level_b07: u32,
 }
 
-impl Surface {
-    pub const ALL: [Self; 3] = [Self::Normal, Self::Dark, Self::Shiny];
-
-    /// The laser brightness to start with. Revo Scan uses 193 for dark objects,
-    /// but 255 showed more of a black profile with every pattern (story D-07).
-    pub fn brightness(self) -> u32 {
-        match self {
-            Self::Normal => 44,
-            Self::Dark => 255,
-            Self::Shiny => 90,
-        }
-    }
-
-    fn camera_levels(self) -> CameraLevels {
-        let (gain, exposure, level_b07) = match self {
-            Self::Normal => (0x10, 200, 42),
-            Self::Dark => (0x20, 1_000, 4),
-            Self::Shiny => (0x10, 800, 10),
-        };
-        CameraLevels {
-            gain,
-            exposure,
-            level_b07,
-        }
+/// What Revo Scan uses with cross lines on a MetroY Ultra (its logs of November
+/// and December 2026). It has other values for single and parallel lines, but
+/// they were not better (story D-07).
+fn camera_levels(surface: Surface) -> CameraLevels {
+    let (gain, exposure, level_b07) = match surface {
+        Surface::Normal => (0x10, 200, 42),
+        Surface::Dark => (0x20, 1_000, 4),
+        Surface::Shiny => (0x10, 800, 10),
+    };
+    CameraLevels {
+        gain,
+        exposure,
+        level_b07,
     }
 }
 
-/// How to start laser mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LaserSetup {
-    pub pattern: LaserPattern,
-    pub surface: Surface,
-    /// From 1 to 255.
-    pub brightness: u32,
-}
-
-impl LaserSetup {
-    pub fn new(pattern: LaserPattern, surface: Surface) -> Self {
-        Self {
-            pattern,
-            surface,
-            brightness: surface.brightness(),
-        }
-    }
-}
-
-/// How bright Full-field HD pictures are, from 1 to 10 (story H-01). These are
-/// the steps of the "Exposure" setting in Revo Scan, which changes the gain and
+/// The steps of the "Exposure" setting in Revo Scan, which changes the gain and
 /// never the exposure. Read from its log while pressing the buttons on
-/// 2026-12-23.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FullFieldBrightness(u8);
-
-impl FullFieldBrightness {
-    pub const LIMITS: std::ops::RangeInclusive<u8> = 1..=10;
-
-    /// `None` outside the limits.
-    pub fn new(step: u8) -> Option<Self> {
-        Self::LIMITS.contains(&step).then_some(Self(step))
-    }
-
-    /// Steps 1 and 2 both have a gain of 1x and differ only in `0x488`.
-    fn settings(self) -> [Setting; 3] {
-        let (gain, level_b07) = match self.0 {
-            ..=2 => (0x10, 14),
-            3 => (0x18, 9),
-            4 => (0x20, 6),
-            5 => (0x28, 5),
-            6 => (0x30, 4),
-            7 => (0x38, 3),
-            8 => (0x40, 3),
-            9 => (0x48, 2),
-            10.. => (0x50, 1),
-        };
-        [
-            Setting::ReturnScan(self.0 > 1),
-            Setting::Gain(gain),
-            Setting::LevelB07(level_b07),
-        ]
-    }
+/// 2026-12-23. Steps 1 and 2 both have a gain of 1x and differ only in `0x488`.
+fn brightness_settings(brightness: FullFieldBrightness) -> [Setting; 3] {
+    let (gain, level_b07) = match brightness.step() {
+        ..=2 => (0x10, 14),
+        3 => (0x18, 9),
+        4 => (0x20, 6),
+        5 => (0x28, 5),
+        6 => (0x30, 4),
+        7 => (0x38, 3),
+        8 => (0x40, 3),
+        9 => (0x48, 2),
+        10.. => (0x50, 1),
+    };
+    [
+        Setting::ReturnScan(brightness.step() > 1),
+        Setting::Gain(gain),
+        Setting::LevelB07(level_b07),
+    ]
 }
 
-/// The scanner's light with its settings. Dropping it turns the light off.
-pub struct LaserMode(Guard<Scanner>);
+/// The light of the MetroY Ultra. Dropping it turns the light off.
+pub(super) struct Light(Guard<HidLink>);
 
-impl LaserMode {
-    /// Turns the laser on. Start the stereo video first, as Revo Scan does.
-    pub fn start(scanner: Scanner, setup: LaserSetup) -> Result<Self, CommandError> {
-        Guard::start(scanner, on_sequence(setup), PAUSE).map(Self)
+impl Light {
+    pub fn start_laser(link: HidLink, setup: LaserSetup) -> Result<Self, CommandError> {
+        Guard::start(link, on_sequence(setup), PAUSE).map(Self)
     }
 
-    /// Turns on the light for Full-field HD (story H-01). Start the depth video
-    /// first, as Revo Scan does.
     pub fn start_full_field(
-        scanner: Scanner,
+        link: HidLink,
         size: DepthSize,
         brightness: FullFieldBrightness,
     ) -> Result<Self, CommandError> {
-        Guard::start(scanner, full_field_sequence(size, brightness), PAUSE).map(Self)
+        Guard::start(link, full_field_sequence(size, brightness), PAUSE).map(Self)
     }
 
-    /// Asks for one 1600x1200 Full-field HD frame.
-    pub fn take_shot(&mut self) -> Result<(), CommandError> {
-        self.0.apply(Setting::TakeShot)
+    pub fn without_setup(link: HidLink) -> Self {
+        Self(Guard {
+            link,
+            pause: PAUSE,
+            sent: Vec::new(),
+        })
     }
+}
 
-    /// From 1 to 255. Changes the running laser.
-    pub fn set_brightness(&mut self, level: u32) -> Result<(), CommandError> {
-        self.0.apply(Setting::LaserBrightness(level))
-    }
-
-    /// Switches only the light. The other settings stay as they are.
-    pub fn set_power(&mut self, is_on: bool) -> Result<(), CommandError> {
+impl ScannerLight for Light {
+    fn set_power(&mut self, is_on: bool) -> Result<(), CommandError> {
         self.0.apply(Setting::LaserPower(is_on))
     }
 
-    /// Switches the other light, probably the blue one around the cameras.
-    pub fn set_lamp(&mut self, is_on: bool) -> Result<(), CommandError> {
+    /// Probably the blue light around the cameras.
+    fn set_lamp(&mut self, is_on: bool) -> Result<(), CommandError> {
         self.0.apply(Setting::SwitchB01(is_on))
     }
 
-    /// Every command sent so far, to keep with a recording.
-    pub fn sent(&self) -> &[RegisterWrite] {
-        &self.0.sent
+    fn set_brightness(&mut self, level: u32) -> Result<(), CommandError> {
+        self.0.apply(Setting::LaserBrightness(level))
+    }
+
+    fn take_shot(&mut self) -> Result<(), CommandError> {
+        self.0.apply(Setting::TakeShot)
+    }
+
+    fn sent(&self) -> Vec<String> {
+        self.0.sent.iter().map(ToString::to_string).collect()
     }
 }
 
@@ -236,7 +181,7 @@ impl<L: Link> Drop for Guard<L> {
 }
 
 fn on_sequence(setup: LaserSetup) -> [Setting; 14] {
-    let levels = setup.surface.camera_levels();
+    let levels = camera_levels(setup.surface);
     [
         Setting::DepthRange {
             near: 200,
@@ -295,7 +240,10 @@ fn full_field_sequence(
         },
         Setting::LaserPower(true),
     ];
-    start.into_iter().chain(brightness.settings()).chain(end)
+    start
+        .into_iter()
+        .chain(brightness_settings(brightness))
+        .chain(end)
 }
 
 /// Everything that pauses or continues the depth video.
@@ -313,6 +261,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
+    use crate::{LaserPattern, ReadError};
 
     const ON: &str = "0x707 200 600|0x3001 7|0xb01 0|0xb05 0|0x488 0|0x903 16|0xb07 42|0xb01 1|\
                       0xb04 1|0x910 7000|0x911 200|0x48d 255|0xb08 218|0xb07 42|0xb04 1";
@@ -342,7 +291,7 @@ mod tests {
     }
 
     fn setup(pattern: LaserPattern) -> LaserSetup {
-        LaserSetup::new(pattern, Surface::Normal)
+        LaserSetup::new(&crate::metroy_ultra::MetroYUltra, pattern, Surface::Normal)
     }
 
     fn run(pattern: LaserPattern, fail_at: Option<usize>) -> (bool, String) {
@@ -421,7 +370,7 @@ mod tests {
             "0x488 1|0x903 80|0xb07 1",
         ];
         for (step, expected) in (1..).zip(logged) {
-            let settings = FullFieldBrightness::new(step).unwrap().settings();
+            let settings = brightness_settings(FullFieldBrightness::new(step).unwrap());
             let writes = settings.iter().flat_map(|s| s.writes().unwrap());
             let text: Vec<_> = writes.map(|w| w.to_string()).collect();
             assert_eq!(text.join("|"), expected);
@@ -447,7 +396,11 @@ mod tests {
                 "0x903 16|0xb07 10|0x910 7000|0x911 800|0xb08 398|0xb07 10",
             ),
         ] {
-            let setup = LaserSetup::new(LaserPattern::Single, surface);
+            let setup = LaserSetup::new(
+                &crate::metroy_ultra::MetroYUltra,
+                LaserPattern::Single,
+                surface,
+            );
             let writes = on_sequence(setup)
                 .into_iter()
                 .flat_map(|s| s.writes().unwrap());
@@ -465,7 +418,7 @@ mod tests {
             commands: commands.clone(),
             fail_at: None,
         };
-        // `LaserMode` only opens real scanners, so this tests what it calls.
+        // `Light` only takes real scanners, so this tests what it calls.
         let mut guard = Guard::start(link, [], Duration::ZERO).unwrap();
         commands.borrow_mut().clear();
         guard.apply(Setting::LaserBrightness(25)).unwrap();

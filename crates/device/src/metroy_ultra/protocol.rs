@@ -1,15 +1,16 @@
 //! Byte layout of the HID messages (reference section 17.1, and the SDK's
 //! `hidReadFile`, `hidReadHead` and `hidExecuteCommand`).
 
-use crate::RegisterWrite;
+use super::files::ReadableFile;
+use super::settings::RegisterWrite;
 
-pub(crate) const REPORT_SIZE: usize = 1024;
-pub(crate) const HEADER_SIZE: usize = 44;
+pub(super) const REPORT_SIZE: usize = 1024;
+pub(super) const HEADER_SIZE: usize = 44;
 const MAGIC: [u8; 4] = [0x5A; 4];
 /// Which request a report belongs to.
-pub(crate) type Kind = [u8; 2];
-pub(crate) const READ_FILE: Kind = [0x00, 0x05];
-pub(crate) const READ_PROPERTY: Kind = [0x06, 0x05];
+pub(super) type Kind = [u8; 2];
+pub(super) const READ_FILE: Kind = [0x00, 0x05];
+pub(super) const READ_PROPERTY: Kind = [0x06, 0x05];
 /// Runs a command without a reply, as the SDK does on this scanner.
 const RUN_COMMAND: [u8; 4] = [0x01, 0x01, 0x00, 0x10];
 const PATH_FIELD: usize = 256;
@@ -21,7 +22,7 @@ const TEMPERATURES: [u32; 2] = [0x13, 1];
 const PROPERTY_REQUEST_SIZE: usize = 300;
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Reply {
+pub(super) enum Reply {
     /// The contents start right after the header.
     Found {
         length: usize,
@@ -31,7 +32,7 @@ pub(crate) enum Reply {
 }
 
 /// Builds a file-read request, including the leading HID report ID (0).
-pub(crate) fn read_request(file: crate::ReadableFile) -> Vec<u8> {
+pub(super) fn read_request(file: ReadableFile) -> Vec<u8> {
     let path = file.device_path().as_bytes();
     assert!(path.len() < PATH_FIELD, "path must leave room for a NUL");
     let mut out = vec![0; 1 + HEADER_SIZE + PATH_FIELD];
@@ -45,7 +46,7 @@ pub(crate) fn read_request(file: crate::ReadableFile) -> Vec<u8> {
 
 /// Builds the request for the temperatures, including the leading HID report
 /// ID (0). It only asks for values and changes nothing.
-pub(crate) fn temperature_request() -> Vec<u8> {
+pub(super) fn temperature_request() -> Vec<u8> {
     let mut out = vec![0; PROPERTY_REQUEST_SIZE];
     let message = &mut out[1..];
     message[..4].copy_from_slice(&MAGIC);
@@ -58,7 +59,7 @@ pub(crate) fn temperature_request() -> Vec<u8> {
 
 /// Reads the values after the header, in thousandths of a degree Celsius.
 /// `None` means the report holds something else.
-pub(crate) fn parse_temperatures(body: &[u8]) -> Option<Vec<i32>> {
+pub(super) fn parse_temperatures(body: &[u8]) -> Option<Vec<i32>> {
     let (words, _) = body.as_chunks::<4>();
     let mut words = words.iter().map(|w| u32::from_le_bytes(*w));
     if [words.next()?, words.next()?] != TEMPERATURES {
@@ -72,7 +73,7 @@ pub(crate) fn parse_temperatures(body: &[u8]) -> Option<Vec<i32>> {
 /// Builds the command for one approved register write, including the leading
 /// HID report ID (0). The scanner runs it in a shell with full rights, so the
 /// text must never come from anywhere but a [`RegisterWrite`].
-pub(crate) fn register_command(write: &RegisterWrite) -> Vec<u8> {
+pub(super) fn register_command(write: &RegisterWrite) -> Vec<u8> {
     let text = format!("echo s {write} > /dev/rk_preisp\0");
     let mut out = vec![0; 1 + HEADER_SIZE];
     let message = &mut out[1..];
@@ -84,7 +85,7 @@ pub(crate) fn register_command(write: &RegisterWrite) -> Vec<u8> {
 }
 
 /// Reads a reply header. `None` means the report answers something else.
-pub(crate) fn parse_reply(report: &[u8], kind: Kind) -> Option<Reply> {
+pub(super) fn parse_reply(report: &[u8], kind: Kind) -> Option<Reply> {
     if report.len() < HEADER_SIZE || report[..4] != MAGIC || report[4..6] != kind {
         return None;
     }
@@ -101,7 +102,8 @@ pub(crate) fn parse_reply(report: &[u8], kind: Kind) -> Option<Reply> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{LaserPattern, ReadableFile, Setting};
+    use crate::LaserPattern;
+    use crate::metroy_ultra::settings::Setting;
 
     #[test]
     fn request_matches_the_layout_used_by_the_sdk() {

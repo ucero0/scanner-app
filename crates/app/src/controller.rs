@@ -6,19 +6,17 @@ use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 
 use anyhow::{Context, Result};
-use device::{LaserPattern, LaserSetup, Surface};
+use device::{Button, LaserPattern, LaserSetup, Model, Surface, connected_model, default_model};
 use eframe::egui;
 use fusion::CloudPoint;
 use nalgebra::Point3;
-use scanning::{CameraImages, DistanceRange};
+use scanning::{CameraImages, DistanceRange, Light, Standby};
 
-use crate::buttons::{Button, Dial};
+use crate::buttons::{Dial, Remote};
 use crate::library::free_name;
 use crate::loading::{Job, Message, Source};
 use crate::notice::Notice;
 
-/// Laser brightness goes from 1 to this, as in Revo Scan.
-pub const BRIGHTEST: u32 = 255;
 /// How much one press of + or - changes it.
 const BRIGHTNESS_STEP: i32 = 15;
 
@@ -34,16 +32,12 @@ pub enum Phase {
 /// Needs a second press before it happens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Question {
-    LaserOn,
     DiscardScan,
 }
 
 impl Question {
     fn text(self) -> &'static str {
         match self {
-            Self::LaserOn => {
-                "The laser will turn on. Point the scanner away from eyes, then press Start again."
-            }
             Self::DiscardScan => {
                 "The last scan is not saved. Save it, or do the same again to discard it."
             }
@@ -64,10 +58,13 @@ pub struct Controller {
     source: Option<Source>,
     phase: Phase,
     job: Option<Job>,
+    /// Has the scanner between scans. The job must be dropped before it.
+    standby: Arc<Standby>,
     unsaved: Option<Unsaved>,
     asked: Option<Question>,
-    is_laser_accepted: bool,
     dial: Dial,
+    /// The connected scanner, as far as known.
+    model: Model,
     surface: Surface,
     pattern: LaserPattern,
     brightness: u32,
@@ -76,20 +73,22 @@ pub struct Controller {
 }
 
 impl Controller {
-    pub fn new(context: egui::Context) -> Self {
+    pub fn new(context: egui::Context, remote: Remote) -> Self {
+        let model = default_model();
         Self {
             context,
             source: None,
             phase: Phase::Ready,
             job: None,
+            standby: Arc::new(Standby::new(move |button| remote.press(button))),
             unsaved: None,
             asked: None,
-            is_laser_accepted: false,
             dial: Dial::Zoom,
+            model,
             surface: Surface::Normal,
             pattern: LaserPattern::Single,
-            brightness: Surface::Normal.brightness(),
-            range: DistanceRange::default(),
+            brightness: model.brightness(Surface::Normal),
+            range: DistanceRange::working(model),
             notice: None,
         }
     }
@@ -112,6 +111,10 @@ impl Controller {
 
     pub fn brightness(&self) -> u32 {
         self.brightness
+    }
+
+    pub fn model(&self) -> Model {
+        self.model
     }
 
     /// Which distances are added to the scan.
@@ -138,10 +141,12 @@ impl Controller {
         self.notice = Some(Notice::Problem(problem));
     }
 
-    /// Stays `true` until the camera has really closed.
-    pub fn is_laser_on(&self) -> bool {
-        let is_on = self.control().is_some_and(scanning::Control::is_source_on);
-        is_on && self.source == Some(Source::Scanner)
+    /// Stays [`Light::On`] until the laser was really switched off.
+    pub fn laser_light(&self) -> Light {
+        match self.control() {
+            Some(control) if self.source == Some(Source::Scanner) => control.light(),
+            _ => self.standby.light(),
+        }
     }
 
     pub fn can_save(&self) -> bool {
@@ -153,10 +158,53 @@ impl Controller {
         if self.phase != Phase::Ready || !self.may_discard() {
             return false;
         }
+        if source != Source::Scanner {
+            self.standby.close();
+        }
         self.source = Some(source);
         self.job = None;
         self.forget_question();
         true
+    }
+
+    /// Opens the scanner's camera if the scanner is chosen, so that its Play
+    /// button can start a scan. **The laser lights up** for a moment.
+    pub fn stand_by(&mut self) {
+        if self.source == Some(Source::Scanner) {
+            self.recognise_scanner();
+            self.standby.open(self.model);
+        }
+    }
+
+    /// Changes to the model of the connected scanner. Sends it no command.
+    fn recognise_scanner(&mut self) {
+        // One on standby is known already. If there is none, connecting to it
+        // tells the user.
+        if !self.standby.is_ready()
+            && let Ok(model) = connected_model()
+            && model.id() != self.model.id()
+        {
+            self.model = model;
+            self.set_brightness(model.brightness(self.surface));
+            self.set_range(DistanceRange::working(model));
+        }
+    }
+
+    /// Whether the buttons on the scanner work between scans.
+    pub fn is_on_standby(&self) -> bool {
+        self.phase == Phase::Ready && self.standby.is_ready()
+    }
+
+    /// Tells the user when the buttons on the scanner stopped working.
+    pub fn check_standby(&mut self) {
+        if let Some(problem) = self.standby.take_problem()
+            && self.phase == Phase::Ready
+        {
+            self.warn(format!(
+                "The buttons on the scanner don't work now: {problem}. Press New Scan to try \
+                 again, or Start to scan."
+            ));
+        }
     }
 
     /// Opens a finished scan. Returns whether it started.
@@ -165,12 +213,14 @@ impl Controller {
             return false;
         }
         self.source = None;
+        self.standby.close();
         self.forget_question();
         self.job = Some(Job::open(path, self.context.clone()));
         true
     }
 
-    /// Returns whether a new scan started.
+    /// **Turns the laser on** if the source is the scanner. Returns whether a new
+    /// scan started.
     pub fn start(&mut self) -> bool {
         if self.phase != Phase::Ready {
             return false;
@@ -182,20 +232,20 @@ impl Controller {
         if !self.may_discard() {
             return false;
         }
-        if source == Source::Scanner && !self.is_laser_accepted {
-            if !self.confirm(Question::LaserOn) {
-                return false;
-            }
-            self.is_laser_accepted = true;
-        }
         // The old job must be gone before the camera opens again.
         self.job = None;
+        if source == Source::Scanner {
+            self.recognise_scanner();
+        }
         let laser = LaserSetup {
             pattern: self.pattern,
             surface: self.surface,
             brightness: self.brightness,
         };
-        self.job = Some(Job::scan(source, laser, self.range, self.context.clone()));
+        let (standby, context) = (self.standby.clone(), self.context.clone());
+        self.job = Some(Job::scan(
+            source, self.model, laser, self.range, standby, context,
+        ));
         self.phase = Phase::Scanning;
         true
     }
@@ -226,7 +276,7 @@ impl Controller {
     }
 
     pub fn set_brightness(&mut self, level: u32) {
-        self.brightness = level.clamp(1, BRIGHTEST);
+        self.brightness = level.clamp(1, self.model.brightest());
         if let Some(control) = self.control() {
             control.set_brightness(self.brightness);
         }
@@ -244,7 +294,7 @@ impl Controller {
     pub fn set_surface(&mut self, surface: Surface) {
         if self.phase == Phase::Ready {
             self.surface = surface;
-            self.set_brightness(surface.brightness());
+            self.set_brightness(self.model.brightness(surface));
         }
     }
 
@@ -377,9 +427,7 @@ impl Controller {
             return false;
         }
         self.unsaved = None;
-        if self.asked != Some(Question::LaserOn) {
-            self.notice = None;
-        }
+        self.notice = None;
         true
     }
 
@@ -434,14 +482,14 @@ mod tests {
     use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
 
-    use device::{RawFrame, STEREO_HEIGHT, STEREO_WIDTH};
+    use device::{CalibrationFiles, RawFrame};
     use nalgebra::Point3;
     use recording::SessionWriter;
     use scanning::{Progress, Target};
 
     use super::*;
     use crate::fake_scanner::{
-        CALIBRATION, Desk, FakeScanner, LINE_LENGTH, OBJECT_HEIGHT, PLATE_DISTANCE,
+        Desk, FRAME_BYTES, FakeScanner, LINE_LENGTH, OBJECT_HEIGHT, PLATE_DISTANCE, rectifier,
     };
 
     const FRAMES: u64 = 40;
@@ -450,13 +498,14 @@ mod tests {
     fn recording(folder: &Path) -> PathBuf {
         let folder = folder.join("dark");
         let text = include_bytes!("../../calibration/testdata/example-camparam.yaml");
-        let files = [("camparam.yaml", &text[..])];
-        let mut writer = SessionWriter::create(&folder, Vec::new(), None, &files).unwrap();
+        let files = CalibrationFiles::from_iter([("camparam.yaml", text.to_vec())]);
+        let model = default_model();
+        let mut writer = SessionWriter::create(&folder, model, Vec::new(), None, &files).unwrap();
         for number in 0..FRAMES {
             let frame = RawFrame {
                 number,
                 time: Duration::from_millis(number * 11),
-                data: vec![0; 2 * STEREO_WIDTH * STEREO_HEIGHT],
+                data: vec![0; FRAME_BYTES],
             };
             writer.write(&frame).unwrap();
         }
@@ -464,8 +513,14 @@ mod tests {
         folder
     }
 
+    fn new_controller() -> Controller {
+        let context = egui::Context::default();
+        let (remote, _) = Remote::new(context.clone());
+        Controller::new(context, remote)
+    }
+
     fn controller(source: Source) -> Controller {
-        let mut controller = Controller::new(egui::Context::default());
+        let mut controller = new_controller();
         assert!(controller.choose(source));
         controller
     }
@@ -551,7 +606,7 @@ mod tests {
 
     #[test]
     fn m_chooses_what_plus_and_minus_change() {
-        let mut controller = Controller::new(egui::Context::default());
+        let mut controller = new_controller();
         assert_eq!(controller.press(Button::Plus), Reaction::Zoom(1));
         assert_eq!(controller.press(Button::Minus), Reaction::Zoom(-1));
         controller.press(Button::Mode);
@@ -586,19 +641,6 @@ mod tests {
     }
 
     #[test]
-    fn one_press_never_turns_the_laser_on() {
-        // Only the first press: a second one would use a connected scanner.
-        let mut controller = controller(Source::Scanner);
-        assert_eq!(controller.press(Button::Play), Reaction::None);
-        assert_eq!(controller.phase(), Phase::Ready);
-        assert!(controller.notice().unwrap().text().contains("laser"));
-        // Choosing again forgets the first press.
-        assert!(controller.choose(Source::Scanner));
-        assert!(!controller.start());
-        assert!(!controller.is_loading() && !controller.is_laser_on());
-    }
-
-    #[test]
     fn an_unsaved_scan_needs_a_second_press_to_be_lost() {
         let mut controller = controller(Source::Scanner);
         controller.unsaved = unsaved(true);
@@ -620,7 +662,7 @@ mod tests {
         let scanner = FakeScanner::new(desk.clone());
         controller.job = Some(Job::scan_with(
             scanner,
-            CALIBRATION,
+            rectifier(),
             controller.range(),
             egui::Context::default(),
         ));
@@ -650,7 +692,7 @@ mod tests {
     fn save_and_check(mut controller: Controller) -> usize {
         controller.stop();
         read_until(&mut controller, |c, _| c.phase() == Phase::Ready);
-        assert!(controller.can_save() && !controller.is_laser_on());
+        assert!(controller.can_save() && controller.laser_light() == Light::Off);
         let folder = tempfile::tempdir().unwrap();
         let points = fusion::read_ply(&controller.save(folder.path()).unwrap())
             .unwrap()
@@ -689,7 +731,7 @@ mod tests {
                 .text()
                 .contains("the video stopped")
         );
-        assert!(!controller.is_laser_on());
+        assert_eq!(controller.laser_light(), Light::Off);
 
         // Too early: the scan must survive this as well.
         controller.press(Button::Play);
@@ -721,7 +763,7 @@ mod tests {
             read_until(&mut controller, |_, p| p.tracked >= 10);
             if is_paused_first {
                 controller.pause();
-                read_until(&mut controller, |c, _| !c.is_laser_on());
+                read_until(&mut controller, |c, _| c.laser_light() == Light::Off);
             }
             desk.is_unplugged.store(true, Ordering::SeqCst);
             read_until(&mut controller, |c, _| c.notice().is_some());
@@ -762,7 +804,7 @@ mod tests {
     #[test]
     fn saving_never_replaces_a_file() {
         let folder = tempfile::tempdir().unwrap();
-        let mut controller = Controller::new(egui::Context::default());
+        let mut controller = new_controller();
         assert!(controller.save(folder.path()).is_err());
         for name in ["scan.ply", "scan-2.ply"] {
             controller.unsaved = unsaved(true);

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use device::RawFrame;
+use device::{CalibrationFiles, CalibrationPart, Model, RawFrame, recorded_model};
 
 use crate::{
     CALIBRATION_FOLDER, FRAMES_FILE, FRAMES_MAGIC, FrameSource, INFO_FILE, MAX_FRAME_BYTES,
@@ -23,6 +23,7 @@ pub enum Pace {
 pub struct SessionReader {
     folder: PathBuf,
     info: SessionInfo,
+    model: Model,
     frames: BufReader<File>,
     pace: Pace,
     /// When playback started, and the time of its first frame.
@@ -37,6 +38,9 @@ impl SessionReader {
         if info.version != VERSION {
             return Err(RecordingError::Version(info.version));
         }
+        let id = info.scanner.as_deref();
+        let unknown = || RecordingError::UnknownScanner(id.unwrap_or_default().to_owned());
+        let model = recorded_model(id).ok_or_else(unknown)?;
         let mut frames = BufReader::new(File::open(folder.join(FRAMES_FILE))?);
         let mut magic = [0; FRAMES_MAGIC.len()];
         if !fill(&mut frames, &mut magic)? || &magic != FRAMES_MAGIC {
@@ -45,6 +49,7 @@ impl SessionReader {
         Ok(Self {
             folder: folder.to_owned(),
             info,
+            model,
             frames,
             pace,
             started: None,
@@ -60,9 +65,19 @@ impl SessionReader {
         self.started = None;
     }
 
-    /// Reads one of the calibration files saved with the session.
-    pub fn calibration_file(&self, name: &str) -> Result<Vec<u8>, RecordingError> {
-        Ok(fs::read(self.folder.join(CALIBRATION_FOLDER).join(name))?)
+    /// The scanner that the frames come from.
+    pub fn model(&self) -> Model {
+        self.model
+    }
+
+    /// Reads calibration files that were saved with the session.
+    pub fn calibration(
+        &self,
+        parts: &[CalibrationPart],
+    ) -> Result<CalibrationFiles, RecordingError> {
+        let folder = self.folder.join(CALIBRATION_FOLDER);
+        self.model
+            .collect_files(parts, |name| Ok(fs::read(folder.join(name))?))
     }
 
     fn read_record(&mut self) -> Result<Option<RawFrame>, RecordingError> {

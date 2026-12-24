@@ -2,10 +2,12 @@ use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use device::{RawFrame, ReadableFile};
+use device::RawFrame;
 use fusion::write_colored_ply;
 use recording::{Pace, SessionReader};
-use scanning::{Lines, Scan, ScanSettings, View, color_with_photos, laser_sheet, load_rectifier};
+use scanning::{
+    Lines, Scan, ScanSettings, View, color_with_photos, laser_sheet, recorded_rectifier,
+};
 
 use crate::frames::process_all;
 use crate::points::{print_error, save_cloud};
@@ -26,15 +28,15 @@ pub fn build_cloud(
     // Read first, so that a wrong folder shows at once.
     let photos = photos.map(read_shots).transpose()?;
     let mut reader = SessionReader::open(folder, Pace::OnRequest)?;
-    let file = reader.calibration_file(ReadableFile::StereoCalibration.file_name())?;
-    let rectifier = load_rectifier(&file)?;
+    let model = reader.model();
+    let rectifier = recorded_rectifier(&reader)?;
     settings.lines = Lines::of_recording(&reader)?;
     if let Some(board) = board {
-        settings.laser.sheet = Some(laser_sheet(board, &rectifier)?);
+        settings.laser.sheet = Some(laser_sheet(board, model, &rectifier)?);
     }
 
     let mut scan = Scan::default();
-    let look = |raw: &RawFrame| Ok(View::new(raw, &rectifier, &settings)?);
+    let look = |raw: &RawFrame| Ok(View::new(&model.stereo_frame(raw)?, &rectifier, &settings)?);
     process_all(&mut reader, look, |view| {
         scan.add(view);
         Ok(())

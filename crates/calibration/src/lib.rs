@@ -22,6 +22,8 @@ pub enum CalibrationError {
     Missing(&'static str),
     #[error("the calibration value \"{0}\" is not valid")]
     Invalid(&'static str),
+    #[error("the calibration is not text")]
+    NotText,
     #[error("this calibration belongs to a different scanner")]
     WrongScanner,
 }

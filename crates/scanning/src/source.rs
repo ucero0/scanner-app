@@ -1,17 +1,21 @@
 //! Where the frames of a running scan come from.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use device::{
-    DepthSize, FullFieldBrightness, LaserMode, LaserSetup, RawFrame, Scanner, StereoFrame,
-    VideoCamera, VideoError, VideoFormat, VideoStream, video_formats,
+    Button, ButtonWatcher, CalibrationFiles, CalibrationPart, CommandError, DepthSize,
+    FullFieldBrightness, LaserPattern, LaserSetup, Model, RawFrame, ScannerLight, Surface,
+    VideoError, VideoFormat, VideoStream, video_formats,
 };
 use recording::{FrameSource, RecordingError, SessionReader};
 
 use crate::ScanError;
+use crate::control::Light;
+use crate::depth_scan::full_field;
 use crate::laser_check::{self, Laser, skip_waiting};
+use crate::{Lines, Rectifier, load_rectifier};
 
 /// Windows needs a moment before the first frame.
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
@@ -26,7 +30,7 @@ static CLOSED: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Waits until the scanner had time to rest since the camera closed. Call it
 /// before anything else is sent to the scanner.
-pub fn let_scanner_rest() {
+fn let_scanner_rest() {
     let closed = *CLOSED.lock().unwrap_or_else(PoisonError::into_inner);
     let left = rest_left(closed.map(|time| time.elapsed()));
     if !left.is_zero() {
@@ -51,22 +55,34 @@ impl Drop for Closed {
 
 /// A source that can be paused. After an error it must be closed.
 pub trait LiveSource: FrameSource + Send {
-    /// Turns the laser off.
-    fn pause(&mut self) -> Result<(), ScanError>;
+    /// Knows how to read the frames.
+    fn model(&self) -> Model;
+    /// Turns the laser off, and tells whether that was confirmed.
+    fn pause(&mut self) -> Result<Light, ScanError>;
     /// Called again and again during a pause. Returns `false` when the laser
     /// may be on, and then the source must be closed.
     fn is_still_off(&mut self) -> Result<bool, ScanError>;
     /// **Turns the laser on.** After a close it starts everything again.
     fn resume(&mut self) -> Result<(), ScanError>;
     fn set_brightness(&mut self, level: u32) -> Result<(), ScanError>;
-    /// Turns everything off. Called at the end of every scan.
+    /// Turns the laser off after the user ended the scan. The source may stay
+    /// open for the next one.
+    fn finish(&mut self) -> Result<Light, ScanError> {
+        self.close();
+        Ok(Light::Off)
+    }
+    /// Turns everything off.
     fn close(&mut self);
 }
 
 impl LiveSource for SessionReader {
-    fn pause(&mut self) -> Result<(), ScanError> {
+    fn model(&self) -> Model {
+        SessionReader::model(self)
+    }
+
+    fn pause(&mut self) -> Result<Light, ScanError> {
         self.restart_clock();
-        Ok(())
+        Ok(Light::Off)
     }
 
     fn is_still_off(&mut self) -> Result<bool, ScanError> {
@@ -88,7 +104,8 @@ impl LiveSource for SessionReader {
 /// The stereo camera with the laser on. Fields drop in order: laser off, then
 /// camera off, then the note about it.
 pub struct LaserCamera {
-    laser: Option<LaserMode>,
+    light: Option<Box<dyn ScannerLight>>,
+    model: Model,
     stream: VideoStream,
     _closed: Closed,
 }
@@ -96,12 +113,12 @@ pub struct LaserCamera {
 impl LaserCamera {
     /// **Turns the laser on**, even without a setup. A setup also changes
     /// the scanner's settings.
-    pub fn start(setup: Option<LaserSetup>) -> Result<Self, ScanError> {
-        let mut camera = Self::open(StereoFrame::is_format)?;
+    pub fn start(model: Model, setup: Option<LaserSetup>) -> Result<Self, ScanError> {
+        let mut camera = Self::open(model, |format| model.is_stereo_format(format))?;
         camera.stream.next_frame(FIRST_FRAME_TIMEOUT)?;
         tracing::info!("the first frame arrived");
         if let Some(setup) = setup {
-            camera.laser = Some(LaserMode::start(Scanner::connect()?, setup)?);
+            camera.light = Some(model.connect()?.start_laser(setup)?);
             camera.skip_waiting_frames();
         }
         Ok(camera)
@@ -109,9 +126,10 @@ impl LaserCamera {
 
     /// Opens Full-field HD video without sending any setting (story H-01).
     /// **The laser may light up**, as it does for stereo video. The first frame
-    /// is not awaited, because it often takes 13 to 15 seconds.
-    pub fn open_depth(size: DepthSize) -> Result<Self, ScanError> {
-        Self::open(|format| size.is_format(format))
+    /// is not awaited, because it can take long.
+    pub fn open_depth(model: Model, size: DepthSize) -> Result<Self, ScanError> {
+        let full_field = full_field(model)?;
+        Self::open(model, |format| full_field.is_depth_format(size, format))
     }
 
     /// **Turns the light on** for Full-field HD. Call it after the first frame.
@@ -120,27 +138,22 @@ impl LaserCamera {
         size: DepthSize,
         brightness: FullFieldBrightness,
     ) -> Result<(), ScanError> {
-        self.laser = Some(LaserMode::start_full_field(
-            Scanner::connect()?,
-            size,
-            brightness,
-        )?);
+        let scanner = self.model.connect()?;
+        self.light = Some(scanner.start_full_field(size, brightness)?);
         self.skip_waiting_frames();
         Ok(())
     }
 
-    /// Asks for one 1600x1200 frame. Call it after
+    /// Asks for one [`DepthSize::Full`] frame. Call it after
     /// [`light_full_field`](Self::light_full_field).
     pub fn take_shot(&mut self) -> Result<(), ScanError> {
         self.skip_waiting_frames();
-        let laser = self.laser.as_mut();
-        Ok(laser.map_or(Ok(()), LaserMode::take_shot)?)
+        self.change_light(|light| light.take_shot())
     }
 
     /// Switches only the light. The other settings stay as they are.
     pub fn set_light(&mut self, is_on: bool) -> Result<(), ScanError> {
-        let laser = self.laser.as_mut();
-        Ok(laser.map_or(Ok(()), |laser| laser.set_power(is_on))?)
+        self.change_light(|light| light.set_power(is_on))
     }
 
     /// Frames that arrived during set-up have mixed settings.
@@ -148,18 +161,20 @@ impl LaserCamera {
         while self.stream.next_frame(Duration::ZERO).is_ok() {}
     }
 
-    fn open(is_format: impl Fn(&VideoFormat) -> bool) -> Result<Self, ScanError> {
+    fn open(model: Model, is_format: impl Fn(&VideoFormat) -> bool) -> Result<Self, ScanError> {
         let_scanner_rest();
         tracing::info!("opening the camera");
-        let format = video_formats(VideoCamera::Stereo)?
+        let camera = model.stereo_camera();
+        let format = video_formats(camera)?
             .into_iter()
             .find(is_format)
             .ok_or(VideoError::UnsupportedFormat)?;
         // Made first, so that the scanner also rests after a failed start.
         let closed = Closed;
         Ok(Self {
-            laser: None,
-            stream: VideoStream::start(VideoCamera::Stereo, &format)?,
+            light: None,
+            model,
+            stream: VideoStream::start(camera, &format)?,
             _closed: closed,
         })
     }
@@ -169,59 +184,175 @@ impl LaserCamera {
     }
 
     fn set_lamp(&mut self, is_on: bool) -> Result<(), ScanError> {
-        let laser = self.laser.as_mut();
-        Ok(laser.map_or(Ok(()), |laser| laser.set_lamp(is_on))?)
+        self.change_light(|light| light.set_lamp(is_on))
+    }
+
+    /// Does nothing without a connection to the light.
+    fn change_light(
+        &mut self,
+        change: impl FnOnce(&mut (dyn ScannerLight + 'static)) -> Result<(), CommandError>,
+    ) -> Result<(), ScanError> {
+        let light = self.light.as_deref_mut();
+        Ok(light.map_or(Ok(()), change)?)
     }
 
     /// Every setting sent so far, to keep with a recording.
     pub fn settings(&self) -> Vec<String> {
-        let sent = self.laser.iter().flat_map(LaserMode::sent);
-        sent.map(ToString::to_string).collect()
+        self.light.as_ref().map_or(Vec::new(), |light| light.sent())
     }
 }
 
-impl Laser for LaserCamera {
+/// Learns of every press of a button on the scanner.
+pub(crate) type OnPress = Arc<dyn Fn(Button) + Send + Sync>;
+
+/// The camera of a scan. Its frames also tell about the buttons, so all of
+/// them must be taken here, even during a pause.
+struct ButtonCamera {
+    camera: LaserCamera,
+    buttons: Box<dyn ButtonWatcher>,
+    on_press: OnPress,
+}
+
+impl ButtonCamera {
+    fn new(camera: LaserCamera, on_press: OnPress) -> Self {
+        Self {
+            buttons: camera.model.button_watcher(),
+            camera,
+            on_press,
+        }
+    }
+
+    /// Presses in the frames that waited while nobody read them came at a time
+    /// when they should do nothing.
+    fn forget_presses(&mut self) {
+        while let Ok(raw) = self.camera.next_frame(Duration::ZERO) {
+            self.buttons.new_press(&raw);
+        }
+    }
+}
+
+impl Laser for ButtonCamera {
+    fn model(&self) -> Model {
+        self.camera.model
+    }
+
     fn switch(&mut self, is_on: bool) -> Result<(), ScanError> {
-        self.set_light(is_on)
+        self.camera.set_light(is_on)
     }
 
     fn next_frame(&mut self, timeout: Duration) -> Result<RawFrame, VideoError> {
-        self.stream.next_frame(timeout)
+        let raw = self.camera.next_frame(timeout)?;
+        if let Some(button) = self.buttons.new_press(&raw) {
+            (self.on_press)(button);
+        }
+        Ok(raw)
     }
 }
 
-/// The scanner during a scan. A pause keeps the camera open if the pictures
-/// show that the laser went off, because opening it again takes seconds.
-/// Otherwise the camera is closed, which is known to turn the laser off.
+/// The scanner during a scan. A pause keeps the camera open, because the
+/// buttons need it and opening it again takes seconds. Twice, opening it again
+/// also came together with a failure of the computer's USB controller. Only
+/// when a picture shows the laser after the command to go off, the camera is
+/// closed, which is known to turn the laser off.
 /// Markers let the scan continue later, from wherever the scanner is then.
 pub struct LiveScanner {
-    camera: Option<LaserCamera>,
+    model: Model,
+    camera: Option<ButtonCamera>,
+    light: Light,
     setup: LaserSetup,
+    on_press: OnPress,
+    calibration: CalibrationFiles,
 }
 
 impl LiveScanner {
-    /// **Turns the laser on.**
-    pub fn start(setup: LaserSetup) -> Result<Self, ScanError> {
-        let mut scanner = Self {
+    /// Reads the calibration. The camera stays closed and the laser off.
+    pub(crate) fn connect(model: Model, on_press: OnPress) -> Result<Self, ScanError> {
+        let_scanner_rest();
+        let parts = [CalibrationPart::Stereo, CalibrationPart::LaserLines];
+        // The laser commands need this connection again, so it closes here.
+        let calibration = model.connect()?.read_calibration(&parts)?;
+        Ok(Self {
+            model,
             camera: None,
-            setup,
+            light: Light::Off,
+            setup: LaserSetup::new(model, LaserPattern::Single, Surface::Normal),
+            on_press,
+            calibration,
+        })
+    }
+
+    pub fn rectifier(&self) -> Result<Rectifier, ScanError> {
+        load_rectifier(self.model, &self.calibration)
+    }
+
+    pub fn lines(&self, pattern: LaserPattern) -> Result<Lines, ScanError> {
+        Lines::new(self.model, pattern, || Ok(self.calibration.clone()))
+    }
+
+    pub(crate) fn is_open(&self) -> bool {
+        self.camera.is_some()
+    }
+
+    /// **Turns the laser on** for a new scan, and opens the camera if it is
+    /// closed.
+    pub fn start(&mut self, setup: LaserSetup) -> Result<(), ScanError> {
+        self.setup = setup;
+        let Some(camera) = &mut self.camera else {
+            return self.resume();
         };
-        scanner.resume()?;
-        Ok(scanner)
+        self.light = Light::On;
+        // The connection from before must close first. This also switches off.
+        camera.camera.light = None;
+        let scanner = self.model.connect().map_err(ScanError::from);
+        match scanner.and_then(|scanner| Ok(scanner.start_laser(setup)?)) {
+            Ok(light) => camera.camera.light = Some(light),
+            Err(error) => {
+                self.close();
+                return Err(error);
+            }
+        }
+        // Frames that arrived during set-up have mixed settings.
+        skip_waiting(camera);
+        Ok(())
+    }
+
+    /// Waits for the next scan with the camera open and the laser off, except
+    /// when the result is [`Light::On`]. **Opening the camera lights the
+    /// laser** for a moment.
+    pub(crate) fn stand_by(&mut self) -> Result<Light, ScanError> {
+        if let Some(camera) = &mut self.camera {
+            camera.forget_presses();
+        } else {
+            let mut camera = LaserCamera::start(self.model, None)?;
+            camera.light = Some(self.model.connect()?.light_without_setup());
+            self.camera = Some(ButtonCamera::new(camera, self.on_press.clone()));
+            self.light = Light::On;
+        }
+        self.switch_off()
+    }
+
+    /// Leaves the camera open, whatever the pictures show.
+    fn switch_off(&mut self) -> Result<Light, ScanError> {
+        if let (Light::On, Some(camera)) = (self.light, &mut self.camera) {
+            // The laser comes first, because the lamp is harmless.
+            self.light = laser_check::switch_off(camera)?;
+            camera.camera.set_lamp(false)?;
+        }
+        Ok(self.light)
     }
 }
 
 impl FrameSource for LiveScanner {
     fn next_frame(&mut self, timeout: Duration) -> Result<Option<RawFrame>, RecordingError> {
-        let camera = self.camera.as_ref().ok_or(VideoError::Ended)?;
-        Ok(Some(whole(camera.next_frame(timeout)?)?))
+        let camera = self.camera.as_mut().ok_or(VideoError::Ended)?;
+        Ok(Some(whole(self.model, camera.next_frame(timeout)?)?))
     }
 }
 
 /// A failing connection can cut an image short. That must not reach the
 /// calculations, because an error there ends the scan.
-fn whole(frame: RawFrame) -> Result<RawFrame, VideoError> {
-    match StereoFrame::new(&frame) {
+fn whole(model: Model, frame: RawFrame) -> Result<RawFrame, VideoError> {
+    match model.stereo_frame(&frame) {
         Ok(_) => Ok(frame),
         Err(error) => {
             tracing::warn!(%error, "incomplete image");
@@ -231,17 +362,20 @@ fn whole(frame: RawFrame) -> Result<RawFrame, VideoError> {
 }
 
 impl LiveSource for LiveScanner {
-    fn pause(&mut self) -> Result<(), ScanError> {
-        let Some(camera) = &mut self.camera else {
-            return Ok(());
-        };
-        // The laser comes first, because the lamp is harmless.
-        if laser_check::switch_off(camera)? {
-            camera.set_lamp(false)
-        } else {
+    fn model(&self) -> Model {
+        self.model
+    }
+
+    fn pause(&mut self) -> Result<Light, ScanError> {
+        if self.switch_off()? == Light::On {
             self.close();
-            Ok(())
         }
+        Ok(self.light)
+    }
+
+    /// The camera stays open for the next scan.
+    fn finish(&mut self) -> Result<Light, ScanError> {
+        self.pause()
     }
 
     fn is_still_off(&mut self) -> Result<bool, ScanError> {
@@ -252,28 +386,31 @@ impl LiveSource for LiveScanner {
 
     fn resume(&mut self) -> Result<(), ScanError> {
         if let Some(camera) = &mut self.camera {
-            camera.set_lamp(true)?;
+            camera.camera.set_lamp(true)?;
             camera.switch(true)?;
             // Frames that arrived until now can be dark.
             skip_waiting(camera);
             tracing::info!("the laser is on again");
         } else {
-            self.camera = Some(LaserCamera::start(Some(self.setup))?);
+            let camera = LaserCamera::start(self.model, Some(self.setup))?;
+            self.camera = Some(ButtonCamera::new(camera, self.on_press.clone()));
         }
+        self.light = Light::On;
         Ok(())
     }
 
     fn close(&mut self) {
         self.camera = None;
+        self.light = Light::Off;
     }
 
     fn set_brightness(&mut self, level: u32) -> Result<(), ScanError> {
         if level == self.setup.brightness {
             return Ok(());
         }
-        let laser = self.camera.as_mut().and_then(|c| c.laser.as_mut());
-        if let Some(laser) = laser {
-            laser.set_brightness(level)?;
+        if let Some(camera) = &mut self.camera {
+            let change = |light: &mut (dyn ScannerLight + 'static)| light.set_brightness(level);
+            camera.camera.change_light(change)?;
         }
         self.setup.brightness = level;
         Ok(())
@@ -282,21 +419,23 @@ impl LiveSource for LiveScanner {
 
 #[cfg(test)]
 mod tests {
-    use device::{STEREO_HEIGHT, STEREO_WIDTH};
-
     use super::*;
+    use crate::other_scanner::{OtherScanner, SIZE};
 
     #[test]
     fn an_incomplete_image_counts_as_a_video_failure() {
-        let complete = 2 * STEREO_WIDTH * STEREO_HEIGHT;
+        let complete = 2 * SIZE[0] * SIZE[1];
         let frame = |bytes| RawFrame {
             number: 0,
             time: Duration::ZERO,
             data: vec![0; bytes],
         };
-        assert!(whole(frame(complete)).is_ok());
+        assert!(whole(&OtherScanner, frame(complete)).is_ok());
         for bytes in [0, complete - 1] {
-            assert!(matches!(whole(frame(bytes)), Err(VideoError::Incomplete)));
+            assert!(matches!(
+                whole(&OtherScanner, frame(bytes)),
+                Err(VideoError::Incomplete)
+            ));
         }
     }
 

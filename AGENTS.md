@@ -4,7 +4,7 @@ Instructions for any AI agent working on this project. Claude Code loads this fi
 
 ## The project
 
-We are building our own 3D scanning app in **Rust** for the **Revopoint MetroY Ultra** (USB `2207:110C`). It talks **directly to the scanner over USB**, without Revopoint's `3DCamera.dll`. It will support turntable scanning first, then handheld.
+We are building our own 3D scanning app in **Rust**. It talks **directly to the scanner over USB**, without the maker's software. The first supported scanner is the **Revopoint MetroY Ultra**; others can be added. It will support turntable scanning first, then handheld.
 
 **This is the single project folder:** app, plan and research. Milestone M1 is reached; see the user stories for what comes next.
 
@@ -16,36 +16,25 @@ The `research/` folder is **not in Git**, because it holds decompiled code and t
 |---|---|
 | What to build, order, status, open questions | [docs/USER_STORIES.md](docs/USER_STORIES.md) |
 | Libraries, versions, project layout, technical rules | [docs/TECH_STACK.md](docs/TECH_STACK.md) |
-| Workflow, commands and data of each scan mode | [docs/SCAN_MODES.md](docs/SCAN_MODES.md) |
+| Everything about the MetroY Ultra: commands, scan modes, data, calibration, results | [docs/devices/METROY_ULTRA.md](docs/devices/METROY_ULTRA.md) |
+| How to support another scanner | [docs/ADDING_A_SCANNER.md](docs/ADDING_A_SCANNER.md) |
 | Optics, tracking and surface algorithms | [docs/ALGORITHMS.md](docs/ALGORITHMS.md) |
 | Everything known about the SDK and scanner | [research/RevoScan_SDK_Reference.md](research/RevoScan_SDK_Reference.md) (long: use the sections below) |
-| The turntable's Bluetooth protocol | [revoturntable](https://github.com/ucero0/revoturntable), `spec/protocol.yaml` |
+| The turntable's commands | [docs/devices/TURNTABLE.md](docs/devices/TURNTABLE.md) |
+| Its full Bluetooth protocol | [revoturntable](https://github.com/ucero0/revoturntable), `spec/protocol.yaml` |
 | Extension setting IDs | [research/RevoScan_Extension_IDs.md](research/RevoScan_Extension_IDs.md) |
 | SolidCraft's interface kit, which our window uses (don't change it) | [vendor/README.md](vendor/README.md) |
 | Raw evidence: decompiled code, extracted tables | `research/re-work/` (over 7,000 files: search it, don't read it whole) |
 
-Useful sections of the SDK reference:
-
-| Topic | Section |
-|---|---|
-| USB/HID commands and registers | 17, and `research/re-work/dll-hid-commands.txt` |
-| Image formats and calibration files | 14 |
-| Laser scanning steps, from capture to mesh | 15 |
-| Frame metadata and direction tag | 21.3, 21.4 |
-| Laser processing and calibration needs | 21.5, 21.6 |
-| Dangerous functions | 10, 17.3, 19.5 |
-
-Where sections disagree, **16–21 (from code) win over 1–15** (from names and logs).
-
-On this PC, Revo Scan's data is in `%LOCALAPPDATA%\Revopoint\RevoScan6\`: `logs\sdk.log` for real command sequences, `cameraparam\` and `calibration\` for calibration. **Treat it as read-only.**
+Which sections of the SDK reference are useful, and where Revo Scan keeps its data on this PC, is in [METROY_ULTRA.md](docs/devices/METROY_ULTRA.md), sections 14 and 16. **Treat Revo Scan's data as read-only.**
 
 ## Scanner safety
 
-The HID command channel runs commands with **full rights on the scanner**. A mistake can permanently damage it.
+The MetroY Ultra's HID command channel runs commands with **full rights on the scanner**. A mistake can permanently damage it. Treat every other scanner the same way until its own document says otherwise.
 
 - **Never** send firmware, recovery, network, region-code or file-write commands.
 - **Never** add a function that sends free-form shell text. Only approved registers with checked values (story D-03).
-- The approved settings and limits are in `crates/device/src/settings.rs`. **Don't add a register or widen a limit without evidence and the user's OK.** `LaserMode` in `laser.rs` sends them; all three patterns have run on the real scanner. Reading approved files and temperatures is fine: neither changes anything.
+- The approved settings and limits are in `crates/device/src/metroy_ultra/settings.rs`. **Don't add a register or widen a limit without evidence and the user's OK.** `Light` in `light.rs` beside it sends them; all three patterns have run on the real scanner. Reading approved files and temperatures is fine: neither changes anything.
 - Send one register per command, about 150 ms apart. Always set `0x910` and `0x911` together.
 - **Opening the stereo camera turns on the laser**, even if no command is sent. Never add `--allow-laser` without the user's OK for that test.
 - Ask the user before the first run of anything that changes a setting or turns on the laser.
@@ -59,7 +48,8 @@ The turntable moves real objects:
 ## Working rules
 
 - **Work by story.** Name the story ID, meet its checks, then update its status in `docs/USER_STORIES.md`. Mark it ✅ only when every check has passed.
-- **Separate facts from guesses.** Almost nothing in the reference has been tested on hardware. When a test confirms or disproves something, correct the reference and say how it was tested.
+- **Keep device facts in one place.** What is only true for one scanner belongs in its document in `docs/devices/` and its folder in `crates/device/src/`, not in general code or documents.
+- **Separate facts from guesses.** Almost nothing in the SDK reference has been tested on hardware. When a test confirms or disproves something, correct the device's document and the reference, and say how it was tested.
 - **Don't guess unknowns** such as unconfirmed direction values. Test them, or list them as open.
 - **Keep versions as listed** in `docs/TECH_STACK.md`. In particular `wgpu` stays at 30, as `eframe` 0.38 requires it. Update the doc if a version changes.
 - **Keep code origin clean.** No Revopoint DLLs or pasted decompiled code. No code from CloudClean, which has no licence; its protocol facts are fine. SolidCraft's code is fine, but not its icons, logo or name.

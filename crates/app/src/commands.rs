@@ -1,6 +1,7 @@
 //! Everything the ribbon, the bars and the Browser can ask the window to do.
 
-use crate::buttons::Button;
+use device::Button;
+
 use crate::camera::Side;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

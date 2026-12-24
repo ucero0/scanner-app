@@ -28,8 +28,7 @@ impl Temperatures {
         &self.sensors
     }
 
-    /// Average of the sensors. Revo Scan stores this same value when it
-    /// calibrates, so the two can be compared.
+    /// Average of the sensors.
     pub fn inside(&self) -> f64 {
         self.sensors.iter().sum::<f64>() / self.sensors.len() as f64
     }

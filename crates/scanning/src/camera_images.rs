@@ -1,7 +1,7 @@
 //! What the two cameras see, with the lines and markers found in each image
 //! (story U-02).
 
-use device::{RawFrame, STEREO_HEIGHT, STEREO_WIDTH, StereoFrame};
+use device::StereoFrame;
 use recon::{Dot, DotKind, LineSettings, Stroke, erase_dots};
 use tracking::locate_markers;
 
@@ -24,20 +24,25 @@ pub(crate) struct Detections {
 }
 
 impl Detections {
-    pub fn new(raw: &RawFrame, settings: &LineSettings) -> Result<Self, ScanError> {
-        let frame = StereoFrame::new(raw)?;
-        let (mut left, mut right) = (frame.left().to_vec(), frame.right().to_vec());
+    pub fn new(frame: &StereoFrame, settings: &LineSettings) -> Result<Self, ScanError> {
+        let (mut left, mut right) = (frame.left.to_vec(), frame.right.to_vec());
+        let width = frame.width;
         let dots = [
-            dots(&left, DotKind::Bright)?,
-            dots(&right, DotKind::Bright)?,
+            dots(&left, width, DotKind::Bright)?,
+            dots(&right, width, DotKind::Bright)?,
         ];
-        erase_dots(&mut left, STEREO_WIDTH, &dots[0]);
-        erase_dots(&mut right, STEREO_WIDTH, &dots[1]);
-        let strokes = laser_strokes(&left, &right, settings)?;
+        erase_dots(&mut left, width, &dots[0]);
+        erase_dots(&mut right, width, &dots[1]);
+        let without_dots = StereoFrame {
+            left: &left,
+            right: &right,
+            ..*frame
+        };
+        let strokes = laser_strokes(&without_dots, settings)?;
         Ok(Self {
             dots,
             strokes,
-            direction: frame.direction(),
+            direction: frame.direction,
         })
     }
 
@@ -63,19 +68,18 @@ impl Detections {
     }
 }
 
-/// One camera's picture. Lines and markers are in pixels of the full image,
-/// which has `STEREO_WIDTH` x `STEREO_HEIGHT` pixels.
+/// One camera's picture.
 #[derive(Debug, Clone)]
 pub struct CameraImage {
-    /// Grey levels of the smaller picture, row by row.
+    /// Grey levels of a smaller picture, row by row.
     pub pixels: Vec<u8>,
+    /// Width and height of the smaller picture.
+    pub size: [usize; 2],
+    /// Width and height of the full image, to which the lines and markers
+    /// belong.
+    pub full_size: [usize; 2],
     pub lines: Vec<Stroke>,
     pub markers: Vec<Dot>,
-}
-
-impl CameraImage {
-    /// Width and height of the smaller picture.
-    pub const SIZE: [usize; 2] = [STEREO_WIDTH / SHRINK, STEREO_HEIGHT / SHRINK];
 }
 
 #[derive(Debug, Clone)]
@@ -85,27 +89,29 @@ pub struct CameraImages {
 }
 
 impl CameraImages {
-    pub(crate) fn new(raw: &RawFrame, found: Detections) -> Result<Self, ScanError> {
-        let frame = StereoFrame::new(raw)?;
+    pub(crate) fn new(frame: &StereoFrame, found: Detections) -> Self {
+        let full_size = [frame.width, frame.height()];
         let [left_dots, right_dots] = found.dots;
         let [left_lines, right_lines] = found.strokes;
         let image = |pixels, lines, markers| CameraImage {
-            pixels: shrink(pixels),
+            pixels: shrink(pixels, frame.width),
+            size: full_size.map(|length| length / SHRINK),
+            full_size,
             lines,
             markers,
         };
-        Ok(Self {
-            left: image(frame.left(), left_lines, left_dots),
-            right: image(frame.right(), right_lines, right_dots),
-        })
+        Self {
+            left: image(frame.left, left_lines, left_dots),
+            right: image(frame.right, right_lines, right_dots),
+        }
     }
 }
 
 /// Averages blocks of pixels, so that thin lines don't disappear.
-fn shrink(pixels: &[u8]) -> Vec<u8> {
+fn shrink(pixels: &[u8], width: usize) -> Vec<u8> {
     let mut small = Vec::with_capacity(pixels.len() / (SHRINK * SHRINK));
-    for rows in pixels.as_chunks::<{ STEREO_WIDTH * SHRINK }>().0 {
-        let (upper, lower) = rows.split_at(STEREO_WIDTH);
+    for rows in pixels.chunks_exact(width * SHRINK) {
+        let (upper, lower) = rows.split_at(width);
         let blocks = upper
             .as_chunks::<SHRINK>()
             .0
@@ -123,38 +129,46 @@ fn shrink(pixels: &[u8]) -> Vec<u8> {
 mod tests {
     use std::time::Duration;
 
-    use super::*;
+    use device::{Model, RawFrame, default_model};
 
-    /// A marker and an upright laser line, at different places in each image.
-    fn frame(marker: [(usize, usize); 2], line: [usize; 2]) -> RawFrame {
-        let mut data = Vec::new();
-        for ((marker_x, marker_y), line) in marker.into_iter().zip(line) {
-            data.extend((0..STEREO_WIDTH * STEREO_HEIGHT).map(|i| {
-                let (x, y) = (i % STEREO_WIDTH, i / STEREO_WIDTH);
-                let is_marker = x.abs_diff(marker_x).pow(2) + y.abs_diff(marker_y).pow(2) <= 81;
-                if is_marker || x.abs_diff(line) <= 2 {
-                    200
-                } else {
-                    20
-                }
-            }));
-        }
-        RawFrame {
-            number: 0,
-            time: Duration::ZERO,
-            data,
-        }
+    use super::*;
+    use crate::other_scanner::{self, OtherScanner};
+
+    type Place = (usize, usize);
+
+    /// A marker and an upright laser line, at a different place in each image.
+    fn picture([width, height]: [usize; 2], marker: Place, line: usize) -> Vec<u8> {
+        let pixel = |i: usize| {
+            let (x, y) = (i % width, i / width);
+            let is_marker = x.abs_diff(marker.0).pow(2) + y.abs_diff(marker.1).pow(2) <= 81;
+            if is_marker || x.abs_diff(line) <= 2 {
+                200
+            } else {
+                20
+            }
+        };
+        (0..width * height).map(pixel).collect()
     }
 
-    #[test]
-    fn each_image_shows_its_own_line_and_marker() {
-        let (markers, lines) = ([(400, 300), (240, 310)], [1000, 840]);
-        let raw = frame(markers, lines);
-        let images = CameraImages::new(
-            &raw,
-            Detections::new(&raw, &LineSettings::default()).unwrap(),
-        )
-        .unwrap();
+    /// `join` puts the left and the right image together as the scanner does.
+    fn check(
+        model: Model,
+        size: [usize; 2],
+        join: fn(Vec<u8>, Vec<u8>) -> Vec<u8>,
+        markers: [Place; 2],
+        lines: [usize; 2],
+    ) {
+        let raw = RawFrame {
+            number: 0,
+            time: Duration::ZERO,
+            data: join(
+                picture(size, markers[0], lines[0]),
+                picture(size, markers[1], lines[1]),
+            ),
+        };
+        let frame = model.stereo_frame(&raw).unwrap();
+        let found = Detections::new(&frame, &LineSettings::default()).unwrap();
+        let images = CameraImages::new(&frame, found);
         for (image, (marker, line)) in [images.left, images.right]
             .iter()
             .zip(markers.into_iter().zip(lines))
@@ -164,7 +178,7 @@ mod tests {
             assert!((center.x - marker.0 as f64).abs() < 0.1, "{center}");
             assert!((center.y - marker.1 as f64).abs() < 0.1, "{center}");
             assert_eq!(image.lines.len(), 1, "the marker is not a line");
-            assert!(image.lines[0].len() > STEREO_HEIGHT - 5);
+            assert!(image.lines[0].len() > size[1] - 5);
             assert!(
                 image.lines[0]
                     .iter()
@@ -172,12 +186,39 @@ mod tests {
             );
 
             // The smaller picture shows them at the same places.
-            let [width, height] = CameraImage::SIZE;
+            assert_eq!(image.full_size, size);
+            let [width, height] = image.size;
             assert_eq!(image.pixels.len(), width * height);
             let at = |x: usize, y: usize| image.pixels[y / SHRINK * width + x / SHRINK];
             assert_eq!(at(marker.0, marker.1), 200);
-            assert_eq!(at(line, 900), 200);
-            assert_eq!(at(line + 40, 900), 20);
+            assert_eq!(at(line, size[1] - 100), 200);
+            assert_eq!(at(line + 40, size[1] - 100), 20);
         }
+    }
+
+    #[test]
+    fn each_image_shows_its_own_line_and_marker() {
+        let left_first = |left, right| [left, right].concat();
+        let markers = [(400, 300), (240, 310)];
+        check(
+            default_model(),
+            [1600, 1200],
+            left_first,
+            markers,
+            [1000, 840],
+        );
+    }
+
+    #[test]
+    fn a_scanner_with_other_images_works_too() {
+        let markers = [(200, 100), (140, 110)];
+        let size = other_scanner::SIZE;
+        check(
+            &OtherScanner,
+            size,
+            other_scanner::join,
+            markers,
+            [400, 300],
+        );
     }
 }

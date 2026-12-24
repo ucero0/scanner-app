@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use calibration::{LaserLine, LaserLines};
-use device::{LaserPattern, ReadableFile};
+use device::{CalibrationFiles, CalibrationPart, LaserPattern, Model};
 use recon::LineSettings;
 use recording::SessionReader;
 
@@ -34,25 +34,27 @@ pub enum Lines {
 }
 
 impl Lines {
-    /// `file` is only needed for patterns with many lines.
+    /// `files` is only called for patterns with many lines. They must have
+    /// [`CalibrationPart::LaserLines`].
     pub fn new(
+        model: Model,
         pattern: LaserPattern,
-        file: impl FnOnce() -> Result<Vec<u8>, ScanError>,
+        files: impl FnOnce() -> Result<CalibrationFiles, ScanError>,
     ) -> Result<Self, ScanError> {
         let many = match pattern {
             LaserPattern::Single => return Ok(Self::Single),
             LaserPattern::Cross => Self::Cross,
             LaserPattern::Parallel => Self::Parallel,
         };
-        Ok(many(Arc::new(LaserLines::from_bytes(&file()?)?)))
+        Ok(many(Arc::new(model.laser_lines(&files()?)?)))
     }
 
     /// The pattern that was on during a recording.
     pub fn of_recording(reader: &SessionReader) -> Result<Self, ScanError> {
-        let pattern = LaserPattern::from_sent(&reader.info().settings);
-        Self::new(pattern.unwrap_or(LaserPattern::Single), || {
-            let name = ReadableFile::LaserCalibration.file_name();
-            Ok(reader.calibration_file(name)?)
+        let model = reader.model();
+        let pattern = model.sent_pattern(&reader.info().settings);
+        Self::new(model, pattern.unwrap_or(LaserPattern::Single), || {
+            Ok(reader.calibration(&[CalibrationPart::LaserLines])?)
         })
     }
 
@@ -119,12 +121,16 @@ mod tests {
     #[test]
     fn a_single_line_needs_no_laser_calibration() {
         let missing = || Err(ScanError::NoLaserSheet);
+        let model = device::default_model();
         assert_eq!(
-            Lines::new(LaserPattern::Single, missing).unwrap(),
+            Lines::new(model, LaserPattern::Single, missing).unwrap(),
             Lines::Single
         );
-        assert!(Lines::new(LaserPattern::Cross, missing).is_err());
-        let damaged = Lines::new(LaserPattern::Parallel, || Ok(vec![0; 100]));
+        assert!(Lines::new(model, LaserPattern::Cross, missing).is_err());
+        let damaged = Lines::new(model, LaserPattern::Parallel, || {
+            let names = model.file_names(CalibrationPart::LaserLines).into_iter();
+            Ok(names.map(|name| (name, vec![0; 100])).collect())
+        });
         assert!(matches!(damaged, Err(ScanError::Calibration(_))));
     }
 }

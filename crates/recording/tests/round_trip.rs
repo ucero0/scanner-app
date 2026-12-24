@@ -4,7 +4,7 @@ use std::fs::OpenOptions;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use device::RawFrame;
+use device::{CalibrationFiles, CalibrationPart, RawFrame, default_model};
 use recording::{FrameSource, Pace, RecordingError, SessionReader, SessionWriter};
 
 fn frames() -> Vec<RawFrame> {
@@ -19,9 +19,11 @@ fn frames() -> Vec<RawFrame> {
 }
 
 fn record(folder: &Path) {
-    let calibration: [(&str, &[u8]); 1] = [("camparam.yaml", b"test")];
+    let calibration = CalibrationFiles::from_iter([("camparam.yaml", b"test".to_vec())]);
+    let settings = vec!["0x3001 9".into()];
+    let model = default_model();
     let mut writer =
-        SessionWriter::create(folder, vec!["0x3001 9".into()], Some(28.9), &calibration).unwrap();
+        SessionWriter::create(folder, model, settings, Some(28.9), &calibration).unwrap();
     for frame in frames() {
         writer.write(&frame).unwrap();
     }
@@ -43,18 +45,35 @@ fn replays_exactly_what_was_recorded() {
     let reader = SessionReader::open(folder.path(), Pace::OnRequest).unwrap();
     assert_eq!(reader.info().settings, ["0x3001 9"]);
     assert_eq!(reader.info().temperature, Some(28.9));
-    assert_eq!(reader.calibration_file("camparam.yaml").unwrap(), b"test");
+    assert_eq!(reader.model().id(), default_model().id());
+    let files = reader.calibration(&[CalibrationPart::Stereo]).unwrap();
+    assert_eq!(files.get("camparam.yaml").unwrap(), b"test");
+    assert!(reader.calibration(&[CalibrationPart::LaserLines]).is_err());
 }
 
-#[test]
-fn recordings_without_a_temperature_still_open() {
+/// Replaces one line of `session.toml`, then opens the session.
+fn open_changed(line: &str, by: &str) -> Result<SessionReader, RecordingError> {
     let folder = tempfile::tempdir().unwrap();
     record(folder.path());
     let path = folder.path().join("session.toml");
     let text = std::fs::read_to_string(&path).unwrap();
-    std::fs::write(&path, text.replace("temperature = 28.9\n", "")).unwrap();
-    let reader = SessionReader::open(folder.path(), Pace::OnRequest).unwrap();
+    assert!(text.contains(line), "{text}");
+    std::fs::write(&path, text.replace(line, by)).unwrap();
+    SessionReader::open(folder.path(), Pace::OnRequest)
+}
+
+#[test]
+fn older_recordings_still_open() {
+    let reader = open_changed("temperature = 28.9\n", "").unwrap();
     assert_eq!(reader.info().temperature, None);
+    let reader = open_changed("scanner = \"metroy-ultra\"\n", "").unwrap();
+    assert_eq!(reader.model().id(), "metroy-ultra");
+}
+
+#[test]
+fn a_recording_of_an_unknown_scanner_is_refused() {
+    let result = open_changed("metroy-ultra", "another-one");
+    assert!(matches!(result, Err(RecordingError::UnknownScanner(id)) if id == "another-one"));
 }
 
 #[test]

@@ -771,7 +771,6 @@ dependencies = [
  "recon",
  "recording",
  "scanning",
- "serde_json",
  "tempfile",
  "tracing-subscriber",
  "tracking",
@@ -932,8 +931,10 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 name = "device"
 version = "0.1.0"
 dependencies = [
+ "calibration",
  "crossbeam-channel",
  "hidapi",
+ "serde_json",
  "thiserror 2.0.21",
  "tracing",
  "windows 0.101.0",
