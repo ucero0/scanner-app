@@ -25,7 +25,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | L-01 to L-04 done; L-05, L-06 in progress |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | X-01, X-04 done; X-02, X-03 in progress |
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-05, T-07, T-10 in progress |
-| [9. App interface](#epic-9-app-interface) | U-01 to U-11 | U-09 to U-11 done, U-01 to U-06 in progress |
+| [9. App interface](#epic-9-app-interface) | U-01 to U-12 | U-09 to U-11 done, U-01 to U-06 in progress, **U-12 is next** |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | M-01, M-02 in progress |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-04 | H-01 to H-03 in progress, H-04 ⬜ |
 | [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
@@ -415,14 +415,15 @@ As a user, I want to flip the object or change the scanner angle, so that I can 
 - [ ] Separate scans are aligned using shared markers or shared shape. *Split into the stories of [epic 13](#epic-13-several-positions).*
 
 ### T-10 🔨 P3: Control the turntable
-As a user, I want the app to turn the table and stop after a full turn. The turntable is Revopoint's dual-axis one (`REVO_DUAL_AXIS_TABLE`, Bluetooth). Its protocol is in [revoturntable](https://github.com/ucero0/revoturntable), `spec/protocol.yaml`.
+As a user, I want the app to turn the table and stop it after a full turn. The turntable is Revopoint's dual-axis one (`REVO_DUAL_AXIS_TABLE`, Bluetooth). Its protocol is in [revoturntable](https://github.com/ucero0/revoturntable), `spec/protocol.yaml`.
 - [x] The app finds it, connects, and reads its version and position. Tested on the real one on 2026-12-23, from the command line and in the window; connecting takes 4 to 8 s.
 - [x] A table that is already turning when the app connects is noticed, and can be stopped. It happened in the first test: the table was turning by itself, 42 s per turn. The real one stopped at once and reported its angle.
 - [x] Turning and tilting work on the real one from the command line (2026-12-23, empty plate). Turns of 10° and −10° at 60 s per turn took 1.7 s each and ended within 0.01° of their targets, by the table's own report. A tilt to 5° ended at 4.7°, and level at 0.7°.
 - [x] Start, stop, speed and angle work from the buttons in the window. The user tested them on the real table on 2026-12-23, and saw Stop turntable stop it at once.
 - [x] The direction is known: positive angles turn the table clockwise, seen from above. Watched by the user on 2026-12-23.
 - [x] The checkbox "Use turntable" next to the scan buttons decides whether Start, Pause, Resume and Stop count for the table too. It is off by default. Ticking it connects the table without moving it (tried with the real table on 2026-12-23).
-- [x] A scan with the scanner turns the table once and then stops. The table waits until the scanner knows its position, stops during a pause and then does the rest of the turn. *Tried twice on the real ones on 2026-12-23, each time with one pause; every frame was tracked. In the first scan 1.5 degrees were missing at the pause, because the table rolls on for 0.25 s after the laser goes off. Now it goes back a little before the rest: in the second scan no step without a frame was larger than 0.15 degrees.*
+- [x] A scan with the scanner turns the table once and then stops it. The table waits until the scanner knows its position, stops during a pause and then does the rest of the turn. *Tried twice on the real ones on 2026-12-23, each time with one pause; every frame was tracked. In the first scan 1.5 degrees were missing at the pause, because the table rolls on for 0.25 s after the laser goes off. Now it goes back a little before the rest: in the second scan no step without a frame was larger than 0.15 degrees.*
+- [ ] After a full turn the scan is paused instead of ended, so that another turn can complete it: with a tilted table, another object type or another method, laser or HD. Resume begins the next turn, and Stop joins everything into one scan. *Asked for by the user and built on 2026-12-24. Tested without the scanner: a second turn after a pause with simulated devices, and joining with recordings. Two turns in HD (`h3-turn-full-1` and `-2`) placed all 48 stops, the worst within 0.084 mm. A laser scan and a turn in HD of the same black profile (`h3-black-laser`, `h3-black-hd`) shared all 30 markers; laser points are typically 0.10 mm from the nearest HD point, whose own spacing is 0.15 mm. Not yet tried on the scanner, nor with a tilted table. Going from HD to the laser in one scan is the change after which USB has failed before, see D-06; if the laser is lost, the scan is paused again and keeps its parts.*
 - [x] The table stops when the app closes. Tested by the user on the real table on 2026-12-23; afterwards it stood still.
 
 The app never uses the turntable's continuous mode, because the table would go on turning if the connection broke.
@@ -532,6 +533,14 @@ As a user, I want the same mouse controls as in SolidCraft.
 - [x] The compass turns the view, looks along an axis, and at a second click from the other side. The bar at the bottom has orbit, pan, zoom, fit and home.
 - [x] The preset, theme and grid are remembered, in `logs/window.toml`.
 - [x] The controls work with a real mouse. *Tried by the user on 2026-12-23.*
+
+### U-12 ⬜ P1: Follow the scanner's view
+As a user, I want the 3D view to show the scan from where the scanner is, so that I see what it sees while I scan. *Asked for by the user on 2026-12-24, as the next story after pausing between turns (T-10).*
+- [ ] While scanning, the 3D view looks from the place and in the direction of the scanner, and moves along with it. This works with laser scans and with turns in HD.
+- [ ] Dragging, turning or zooming the view switches it off at once, and the view stays where the user put it.
+- [ ] A button switches it on and off with one click, and shows which it is.
+- [ ] The view moves smoothly, and stays where it is while the scanner's position is unknown.
+- [ ] It is tried with the scanner itself.
 
 ## Epic 10: Fusion and mesh
 

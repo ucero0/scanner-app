@@ -1,5 +1,6 @@
 //! Pauses and stops a running scan from another thread.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -33,7 +34,12 @@ pub struct Control {
     laser: Mutex<LaserSetup>,
     range: Mutex<DistanceRange>,
     light: Mutex<Light>,
+    /// Something else waits for the scanner.
+    is_camera_wanted: AtomicBool,
 }
+
+/// Time between two looks at whether the camera is closed.
+const CLOSING_CHECK: Duration = Duration::from_millis(10);
 
 impl Control {
     /// The source must start with this laser.
@@ -44,6 +50,7 @@ impl Control {
             laser: Mutex::new(laser),
             range: Mutex::new(range),
             light: Mutex::new(Light::On),
+            is_camera_wanted: AtomicBool::new(false),
         }
     }
 
@@ -57,6 +64,25 @@ impl Control {
 
     pub fn is_paused(&self) -> bool {
         self.state() == State::Paused
+    }
+
+    /// Closes the camera during a pause and waits for that, so that something
+    /// else can use the scanner. Resuming opens it again.
+    pub fn let_go_of_camera(&self) {
+        self.is_camera_wanted.store(true, Ordering::SeqCst);
+        // The source closes at the end of a scan anyway.
+        while self.is_camera_wanted() && self.is_paused() {
+            std::thread::sleep(CLOSING_CHECK);
+        }
+        self.camera_closed();
+    }
+
+    pub(crate) fn is_camera_wanted(&self) -> bool {
+        self.is_camera_wanted.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn camera_closed(&self) {
+        self.is_camera_wanted.store(false, Ordering::SeqCst);
     }
 
     pub fn stop(&self) {

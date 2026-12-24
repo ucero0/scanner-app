@@ -39,6 +39,11 @@ impl CameraPanel {
         self.cameras.is_none()
     }
 
+    /// A laser scan has no photo and no depth.
+    pub fn forget_shot(&mut self) {
+        self.pictures = None;
+    }
+
     pub fn clear(&mut self) {
         self.cameras = None;
         self.pictures = None;

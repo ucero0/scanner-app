@@ -54,7 +54,24 @@ pub fn turn(
         brightness,
         above,
     };
-    run(front, ScanCommand::HdTurn(turn), allow_laser)
+    let start = Instant::now();
+    let mut result = Ok(());
+    front.run(ScanCommand::HdTurn(turn), allow_laser, |event| {
+        match event {
+            Event::TurnEnded(ended) => {
+                result = ended;
+                return Ok(true);
+            }
+            Event::Join(news) => show(news, &start),
+            _ => {}
+        }
+        Ok(false)
+    })?;
+    // This is the only part of the scan. The stops of an unfinished turn count too.
+    if front.has_open_scan() {
+        run(front, ScanCommand::Stop, false)?;
+    }
+    Ok(result?)
 }
 
 /// Joins shots that were taken before.
@@ -132,7 +149,7 @@ fn show(news: JoinNews, start: &Instant) {
             println!("Left out {strays} stray points and {unseen} that no photo shows");
         }
         JoinNews::Saved { path, points } => saved(&path, points),
-        JoinNews::StopSeen(_) | JoinNews::ShotsTaken | JoinNews::Done(_) => {}
+        JoinNews::StopSeen(_) | JoinNews::Complete { .. } | JoinNews::Done(_) => {}
     }
 }
 

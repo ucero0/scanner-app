@@ -16,7 +16,7 @@ pub fn rows(ui: &mut Ui, session: &Session, hd: &mut HdPanel, commands: &mut Vec
     if let Some(Source::Recording(_)) = controller.source() {
         forms::note(ui, "The object and the laser are as recorded.");
     } else {
-        let can_change = controller.phase() != Phase::Finishing && !hd.is_running();
+        let can_change = !matches!(controller.phase(), Phase::HdTurn | Phase::Finishing);
         ui.add_enabled_ui(can_change, |ui| scanner(ui, session, hd, commands));
         if controller.method() == Method::HdTurn {
             return;
@@ -43,16 +43,30 @@ fn scanner(ui: &mut Ui, session: &Session, hd: &mut HdPanel, commands: &mut Vec<
     if let Some(method) = forms::choice(ui, "Method", current, &methods, method_name) {
         commands.push(ScanCommand::SetMethod(method).into());
     }
-    let is_connected = session.table().is_connected();
-    if matches!(controller.phase(), Phase::Scanning | Phase::Paused) {
+    let (table, phase) = (session.table(), controller.phase());
+    let is_connected = table.is_connected();
+    if phase == Phase::Scanning {
         forms::note(
             ui,
-            "Another object or method interrupts the scan for about 3 seconds. The scan stays one.",
+            "Another object or method interrupts the scan for about 3 seconds. The scan stays one. \
+             HD Turn can be chosen during a pause.",
         );
-    } else if !is_connected && current == Method::HdTurn && !hd.is_running() {
+    } else if is_connected || phase == Phase::HdTurn {
+        // During a turn in HD, that has the connection.
+    } else if current == Method::HdTurn {
         forms::warning(ui, "Connect the turntable first, under Move Table.");
-    } else if !is_connected && !hd.is_running() {
+    } else {
         forms::note(ui, "With a connected turntable, there is also HD Turn.");
+    }
+    if phase == Phase::Paused {
+        forms::note(
+            ui,
+            "Resume goes on with this object and method. Everything becomes one scan, as long as \
+             the object is not moved on the plate.",
+        );
+        if is_connected && !table.is_used() && current != Method::HdTurn {
+            forms::note(ui, "Resume turns the table only if Use Turntable is on.");
+        }
     }
     let mut brightness = controller.brightness();
     let whole = Slider {

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use device_api::Scanners;
-use engine::{Command, Event, ScanCommand, Session};
+use engine::{Command, Event, Phase, ScanCommand, Session};
 use turntable::Connect;
 
 use crate::video::{check_laser_allowed, watch_for_interrupt};
@@ -37,6 +37,11 @@ impl Front {
     /// For a command without news.
     pub fn send(&mut self, command: impl Into<Command>) -> Result<()> {
         Ok(self.session.execute(command.into())?)
+    }
+
+    /// Whether a scan was begun and is not finished.
+    pub fn has_open_scan(&self) -> bool {
+        self.session.scan().phase() != Phase::Ready
     }
 
     /// Runs a command until `show` returns `true` for its last news. It is

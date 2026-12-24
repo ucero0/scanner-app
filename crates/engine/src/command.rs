@@ -42,8 +42,11 @@ pub enum ScanCommand {
         discards: bool,
     },
     Pause,
+    /// Goes on with the same scan. After a full turn of the table, this begins
+    /// another one.
     Resume,
-    /// Ends the scan and keeps what it has so far. Always works.
+    /// Ends the scan, joins all its parts and keeps what it has so far. Always
+    /// works.
     Stop,
     /// Writes the scan to a new file in `folder`.
     Save {
@@ -56,8 +59,9 @@ pub enum ScanCommand {
         path: PathBuf,
         discards: bool,
     },
-    /// Scans a turn in Full-field HD, saves its shots and joins them.
-    /// [`Self::Stop`] keeps the shots, to join them later.
+    /// Scans a turn in Full-field HD and saves its shots. It begins a new scan, or
+    /// belongs to the paused one. After it the scan is paused, for more turns.
+    /// [`Self::Stop`] joins everything.
     HdTurn(HdTurn),
     /// Joins the shots of an earlier turn again.
     JoinShots {

@@ -383,6 +383,7 @@ fn main() -> Result<()> {
                 lines: Lines::Single,
                 above,
                 keep_all,
+                ..ScanSettings::default()
             };
             let work = RecordingToJoin {
                 recording: folder,

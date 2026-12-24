@@ -40,6 +40,23 @@ pub struct Cloud {
     pub markers: Vec<Point3<f32>>,
 }
 
+impl Cloud {
+    /// What comes back from a file with these points.
+    pub fn colored(points: &[ColoredPoint], markers: Vec<Point3<f32>>) -> Self {
+        let point = |p: &ColoredPoint| CloudPoint {
+            position: p.position,
+            frame: 0,
+            distance: 0.0,
+            to_scanner: p.to_scanner,
+        };
+        Self {
+            points: points.iter().map(point).collect(),
+            colors: Some(points.iter().map(|p| p.color).collect()),
+            markers,
+        }
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum PlyError {
     #[error(transparent)]
@@ -105,6 +122,20 @@ pub fn write_colored_ply(
         write_floats(&mut file, &point.to_scanner)?;
     }
     Ok(file.flush()?)
+}
+
+/// With the colours, if it has some.
+pub fn write_cloud(path: &Path, cloud: &Cloud) -> Result<(), PlyError> {
+    let Some(colors) = &cloud.colors else {
+        return write_ply(path, &cloud.points, &cloud.markers);
+    };
+    let point = |(p, &color): (&CloudPoint, &[u8; 3])| ColoredPoint {
+        position: p.position,
+        color,
+        to_scanner: p.to_scanner,
+    };
+    let points: Vec<_> = cloud.points.iter().zip(colors).map(point).collect();
+    write_colored_ply(path, &points, &cloud.markers)
 }
 
 fn marker_comments(markers: &[Point3<f32>]) -> String {
@@ -329,6 +360,11 @@ mod tests {
         assert_eq!(read.points[1].to_scanner, Vector3::x());
         assert_eq!(read.colors, Some(vec![[1, 20, 30], [2, 20, 30]]));
         assert_eq!(read.markers, [Point3::new(7.0, 8.0, 9.0)]);
+        let same = Cloud::colored(&[point(1), point(2)], read.markers.clone());
+        assert_eq!(read, same);
+        let copy = folder.path().join("copy.ply");
+        write_cloud(&copy, &same).unwrap();
+        assert_eq!(fs::read(&copy).unwrap(), fs::read(&path).unwrap());
         let file = fs::read(&path).unwrap();
         assert!(file[..file.len() - 12].ends_with(&[2, 20, 30]));
     }

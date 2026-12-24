@@ -49,6 +49,8 @@ impl Table {
     /// Lets go of the table, so that something else can connect to it.
     pub(crate) fn lend(&mut self) -> Connect {
         self.is_lent = self.remote.take().is_some();
+        // The rest of a turn is worth nothing after someone else moved the table.
+        self.scan = None;
         self.connect
     }
 
@@ -145,9 +147,28 @@ impl Table {
     /// Call it for every new scan. Playing a recording needs no turntable.
     pub(crate) fn scan_started(&mut self, source: Option<&Source>) {
         let is_wanted = self.is_used && source == Some(&Source::Scanner);
-        self.scan = is_wanted.then(|| TableScan::new(self.turn_speed.seconds_per_turn()));
+        self.scan = is_wanted.then(|| TableScan::new(self.turn_speed.seconds_per_turn(), 0));
         if is_wanted {
             self.connect_if_needed();
+        }
+    }
+
+    /// Whether the table begins another full turn when the paused scan goes on.
+    /// Not if it was lost: that scan goes on without it.
+    pub(crate) fn turns_again(&self, source: Option<&Source>) -> bool {
+        let is_there = matches!(
+            self.status(),
+            Some(Status::Connecting | Status::Connected(_))
+        );
+        self.scan.is_none() && self.is_used && is_there && source == Some(&Source::Scanner)
+    }
+
+    /// Call it when a paused scan goes on. The rest of a turn just follows, but
+    /// after a full one another begins.
+    pub(crate) fn scan_resumed(&mut self, source: Option<&Source>, tracked: usize) {
+        if self.turns_again(source) {
+            let seconds = self.turn_speed.seconds_per_turn();
+            self.scan = Some(TableScan::new(seconds, tracked));
         }
     }
 
@@ -220,8 +241,8 @@ impl Table {
                     "Scan paused ({reason}). Press Resume to scan the rest of the turn."
                 ));
             }
-            Step::FinishScan => {
-                controller.stop();
+            Step::EndTurn => {
+                controller.end_turn();
                 self.scan = None;
             }
         }

@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Mesh, Rect, Sense, Shape, Stroke, Ui, pos2};
 use eframe::egui_wgpu;
-use fusion::Extent;
+use fusion::{Extent, NO_COLOR};
 use nalgebra::{Isometry3, Matrix4, Point3, Vector2, Vector4};
 use rayon::prelude::*;
 use solidcraft_theme::Tokens;
@@ -13,8 +13,6 @@ use crate::cloud_view::{Cloud, Dot, MarkerDot, Picture, Place, TooManyPoints, Up
 use crate::mouse::Mouse;
 use crate::origin::{self, OriginEyes};
 
-/// For points without a colour of their own.
-const NO_COLOR: [u8; 3] = [200; 3];
 /// Diameter in millimetres.
 const MARKER_SIZE: f32 = 6.0;
 /// Lines of the grid on each side of the middle.

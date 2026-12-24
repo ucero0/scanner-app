@@ -21,6 +21,9 @@ pub struct ScanSettings {
     /// Points lower than this over the plate are removed, in millimetres.
     pub above: f64,
     pub keep_all: bool,
+    /// Markers that an earlier part of the same scan found, as it showed them, or
+    /// nothing. A live scan then appears in the same place.
+    pub known: Vec<Point3<f64>>,
 }
 
 impl Default for ScanSettings {
@@ -36,6 +39,7 @@ impl Default for ScanSettings {
             lines: Lines::Single,
             above: 1.0,
             keep_all: false,
+            known: Vec::new(),
         }
     }
 }
@@ -79,9 +83,27 @@ impl Scan {
     /// For shots from clearly different places, such as the stops of a
     /// turntable.
     pub fn of_shots(views: Vec<View>) -> Self {
+        Self::of_more_shots(&[], views)
+    }
+
+    /// As [`Self::of_shots`]. If markers are known already, everything is placed
+    /// by them.
+    pub(crate) fn of_more_shots(known: &[Point3<f64>], views: Vec<View>) -> Self {
         let shots: Vec<_> = views.iter().map(|v| v.markers.as_slice()).collect();
-        let map = MarkerMap::from_shots(&shots);
+        let map = if known.is_empty() {
+            MarkerMap::from_shots(&shots)
+        } else {
+            MarkerMap::from_known(known, &shots)
+        };
         Self { map, views }
+    }
+
+    /// Goes on where another scan of the same plate found these markers.
+    pub(crate) fn among(known: &[Point3<f64>]) -> Self {
+        Self {
+            map: MarkerMap::start(known),
+            views: Vec::new(),
+        }
     }
 
     /// Adds the next frame. Returns its place in the marker map, or `None` when

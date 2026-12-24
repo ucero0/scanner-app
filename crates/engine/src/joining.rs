@@ -9,11 +9,12 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread::{self, JoinHandle};
 
 use device_api::{RawFrame, Scanners};
-use fusion::{write_colored_ply, write_ply};
+use fusion::{Cloud, read_ply, write_colored_ply, write_ply};
 use recording::{Pace, SessionReader, ShotReader, Stop};
 use scanning::{
-    DepthCalibration, Finished, Lines, Scan, ScanError, ScanSettings, ShotNews, ShotUpdate, View,
-    Watcher, color_with_photos, join_shots, laser_sheet, process_all, recorded_rectifier,
+    DepthCalibration, Finished, JoinedShots, Lines, Scan, ScanError, ScanSettings, ShotNews,
+    ShotUpdate, View, Watcher, color_with_photos, join_shots, join_with_laser, laser_sheet,
+    process_all, recorded_rectifier,
 };
 
 use crate::hd_turn::{self, Devices};
@@ -34,8 +35,6 @@ pub enum JoinNews {
     /// The cloud, markers and camera images with the newest stop. It comes a
     /// little later than [`Self::StopTaken`].
     StopSeen(Box<ShotUpdate>),
-    /// The light is off and the table stands still. Joining them comes next.
-    ShotsTaken,
     ShotsJoined {
         /// How well each stop fits, in millimetres. `None` with too few known
         /// markers.
@@ -58,7 +57,15 @@ pub enum JoinNews {
         path: PathBuf,
         points: usize,
     },
-    /// The last news.
+    /// All parts of the scan are in one cloud.
+    Complete {
+        cloud: Arc<Cloud>,
+        /// The file that already has it.
+        file: Option<PathBuf>,
+        /// Why something is missing.
+        problem: Option<String>,
+    },
+    /// The last news. The light is off and the table stands still.
     Done(Result<(), EngineError>),
 }
 
@@ -66,6 +73,16 @@ pub(crate) enum Work {
     HdTurn(HdTurn, Devices),
     Shots { folder: PathBuf, above: f64 },
     Recording(Box<RecordingToJoin>),
+    Parts(Parts),
+}
+
+/// A scan that ended and has at least one turn in HD.
+pub(crate) struct Parts {
+    pub laser: Option<Arc<Cloud>>,
+    /// Their folders.
+    pub turns: Vec<PathBuf>,
+    /// As in [`HdTurn::above`].
+    pub above: f64,
 }
 
 /// Work on another thread. Dropping it cancels the work, and waits until the
@@ -148,11 +165,10 @@ fn perform(
                 is_wanted,
                 report: &|news| report(JoinNews::Shot(news)),
             };
-            hd_turn::take(turn, devices, watcher, report)?;
-            report(JoinNews::ShotsTaken);
-            join_turn(&turn.folder, turn.above, scanners, report)
+            hd_turn::take(turn, devices, watcher, report)
         }
-        Work::Shots { folder, above } => join_turn(folder, *above, scanners, report),
+        Work::Shots { folder, above } => join_turn(folder, *above, scanners, report).map(drop),
+        Work::Parts(parts) => join_parts(parts, scanners, report),
         Work::Recording(work) => join_recording(work, scanners, is_wanted, report),
     }
 }
@@ -168,27 +184,97 @@ fn read_turn(
     Ok((reader, calibration, stops))
 }
 
+fn join_stops(
+    stops: &[Stop],
+    calibration: &DepthCalibration,
+    above: f64,
+    report: Report,
+) -> Result<JoinedShots, EngineError> {
+    let markers = ScanSettings::default().markers;
+    let joined = join_shots(stops, calibration, &markers, above)?;
+    report(JoinNews::ShotsJoined {
+        marker_errors: joined.placement.marker_errors.clone(),
+        markers: joined.markers.len(),
+    });
+    Ok(joined)
+}
+
+/// Returns the new file in the folder of the turn.
 fn join_turn(
     folder: &Path,
     above: f64,
     scanners: &dyn Scanners,
     report: Report,
-) -> Result<(), EngineError> {
+) -> Result<PathBuf, EngineError> {
     let (reader, calibration, stops) = read_turn(folder, scanners)?;
-    let markers = ScanSettings::default().markers;
-    let joined = join_shots(&stops, &calibration, &markers, above)?;
-    report(JoinNews::ShotsJoined {
-        marker_errors: joined.placement.marker_errors,
-        markers: joined.markers.len(),
-    });
+    let joined = join_stops(&stops, &calibration, above, report)?;
     let path = reader.result_path();
     let markers: Vec<_> = joined.markers.iter().map(|m| m.cast()).collect();
     write_colored_ply(&path, &joined.points, &markers).map_err(EngineError::Save)?;
     report(JoinNews::Saved {
-        path,
+        path: path.clone(),
         points: joined.points.len(),
     });
+    Ok(path)
+}
+
+/// A single turn is joined in its folder, as ever. Several parts make a new cloud
+/// that is not saved yet.
+fn join_parts(parts: &Parts, scanners: &dyn Scanners, report: Report) -> Result<(), EngineError> {
+    if let (None, [turn]) = (&parts.laser, &*parts.turns) {
+        let path = join_turn(turn, parts.above, scanners, report)?;
+        let cloud = read_ply(&path).map_err(|source| EngineError::Cloud {
+            path: path.clone(),
+            source,
+        })?;
+        report(JoinNews::Complete {
+            cloud: Arc::new(cloud),
+            file: Some(path),
+            problem: None,
+        });
+        return Ok(());
+    }
+    let (cloud, problem) = match (join_all_turns(parts, scanners, report), &parts.laser) {
+        (Ok(cloud), _) => (Arc::new(cloud), None),
+        (Err(error), Some(laser)) => {
+            tracing::warn!("only the laser scan is left: {}", error.whole_text());
+            let problem = format!(
+                "The turns in HD are missing here: {}. Their shots are still in the recordings \
+                 folder.",
+                error.whole_text()
+            );
+            (laser.clone(), Some(problem))
+        }
+        (Err(error), None) => return Err(error),
+    };
+    report(JoinNews::Complete {
+        cloud,
+        file: None,
+        problem,
+    });
     Ok(())
+}
+
+fn join_all_turns(
+    parts: &Parts,
+    scanners: &dyn Scanners,
+    report: Report,
+) -> Result<Cloud, EngineError> {
+    let mut calibration = None;
+    let mut stops = Vec::new();
+    for turn in &parts.turns {
+        // They all come from the scanner of this scan.
+        let (_, same, more) = read_turn(turn, scanners)?;
+        calibration.get_or_insert(same);
+        stops.extend(more);
+    }
+    let calibration = calibration.ok_or(EngineError::StoppedEarly)?;
+    let joined = join_stops(&stops, &calibration, parts.above, report)?;
+    if let Some(laser) = &parts.laser {
+        return Ok(join_with_laser(laser, &joined, &stops, &calibration)?);
+    }
+    let markers = joined.markers.iter().map(|m| m.cast()).collect();
+    Ok(Cloud::colored(&joined.points, markers))
 }
 
 fn join_recording(

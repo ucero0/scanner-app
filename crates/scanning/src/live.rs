@@ -229,6 +229,11 @@ fn sit_out_pause(
             source.close();
             control.set_light(Light::Off);
         }
+        if control.is_camera_wanted() {
+            source.close();
+            control.set_light(Light::Off);
+            control.camera_closed();
+        }
     }
     if control.state() == State::Running {
         control.set_light(Light::On);
@@ -252,8 +257,12 @@ fn calculate(
     control: &Control,
     report: &mut impl FnMut(News) -> bool,
 ) -> Result<Outcome, ScanError> {
-    let mut scan = Scan::default();
-    let mut preview = Preview::default();
+    let known = &settings.known;
+    let (mut scan, mut preview) = if known.is_empty() {
+        (Scan::default(), Preview::default())
+    } else {
+        (Scan::among(known), Preview::in_place())
+    };
     let mut progress = Progress::default();
     let mut guide = Guide::default();
     let mut newest_pose = None;
@@ -707,6 +716,24 @@ mod tests {
             assert!(matches!(result, Err(ScanError::Cancelled)));
         });
         assert_eq!(*events.lock().unwrap(), ["pause", "close", "close"]);
+    }
+
+    #[test]
+    fn something_else_gets_the_scanner_during_a_pause() {
+        let control = control();
+        let events = events_with_user(dark(usize::MAX), &control, |_, _| {
+            thread::sleep(Duration::from_millis(50));
+            control.pause();
+            control.let_go_of_camera();
+            assert!(control.is_paused() && control.light() == Light::Off);
+            control.resume();
+            thread::sleep(Duration::from_millis(100));
+            assert_eq!(control.light(), Light::On);
+        });
+        let expected = ["Normal 255", "pause", "close", "restart", "finish"];
+        assert_eq!(events, expected);
+        // It must not wait for ever when the scan is over.
+        control.let_go_of_camera();
     }
 
     #[test]

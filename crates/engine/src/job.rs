@@ -8,6 +8,7 @@ use std::thread::{self, JoinHandle};
 
 use device_api::{LaserSetup, Model, Scanners};
 use fusion::Cloud;
+use nalgebra::Point3;
 use recording::{Pace, SessionReader};
 use scanning::{
     CameraImages, Control, DistanceRange, Lines, LiveSource, News, Outcome, Rectifier,
@@ -24,6 +25,17 @@ type Result<T> = std::result::Result<T, EngineError>;
 pub enum Source {
     Scanner,
     Recording(PathBuf),
+}
+
+/// What a new laser scan starts with.
+pub struct ScanPlan {
+    pub source: Source,
+    /// The connected scanner's.
+    pub model: Model,
+    pub laser: LaserSetup,
+    pub range: DistanceRange,
+    /// From earlier parts of the same scan, see [`ScanSettings::known`].
+    pub known: Vec<Point3<f64>>,
 }
 
 pub enum Message {
@@ -83,21 +95,24 @@ impl Job {
         }
     }
 
-    /// **Turns the laser on** when the source is the scanner, which is of this
-    /// model. It comes from `standby` and goes back there.
+    /// **Turns the laser on** when the source is the scanner. It comes from
+    /// `standby` and goes back there.
     pub fn scan(
-        source: Source,
-        model: Model,
-        laser: LaserSetup,
-        range: DistanceRange,
+        plan: ScanPlan,
         scanners: Arc<dyn Scanners>,
         standby: Arc<Standby>,
         wake: Wake,
     ) -> Self {
-        let control = Control::new(laser, range);
+        let control = Control::new(plan.laser, plan.range);
         Self::run_scan(control, wake, move |control, report| {
+            let ScanPlan {
+                source,
+                laser,
+                range,
+                ..
+            } = &plan;
             tracing::info!(?source, ?laser, ?range, "scan started");
-            scan(&source, model, laser, &*scanners, &standby, control, report)
+            scan(plan, &*scanners, &standby, control, report)
         })
     }
 
@@ -143,7 +158,10 @@ impl Job {
                     }
                     report(news)
                 };
-                match work(&control, report) {
+                let result = work(&control, report);
+                // Nothing may wait for this scan any more.
+                control.cancel();
+                match result {
                     Ok(scanned) => {
                         let (points, problem) = (scanned.cloud.points.len(), &scanned.problem);
                         let range = control.range();
@@ -175,8 +193,8 @@ impl Job {
     }
 
     /// `None` when this only opens a file.
-    pub fn control(&self) -> Option<&Control> {
-        self.scan.as_ref().map(|s| &*s.control)
+    pub fn control(&self) -> Option<&Arc<Control>> {
+        self.scan.as_ref().map(|s| &s.control)
     }
 }
 
@@ -218,19 +236,20 @@ struct Scanned {
 }
 
 fn scan(
-    source: &Source,
-    model: Model,
-    laser: LaserSetup,
+    plan: ScanPlan,
     scanners: &dyn Scanners,
     standby: &Standby,
     control: &Control,
     report: Report,
 ) -> Result<Scanned> {
-    let mut settings = ScanSettings::default();
-    match source {
+    let mut settings = ScanSettings {
+        known: plan.known,
+        ..ScanSettings::default()
+    };
+    match plan.source {
         Source::Recording(folder) => {
             let mut reader =
-                SessionReader::open(folder, Pace::RealTime, |id| scanners.recorded_model(id))?;
+                SessionReader::open(&folder, Pace::RealTime, |id| scanners.recorded_model(id))?;
             let rectifier = recorded_rectifier(&reader)?;
             settings.lines = Lines::of_recording(&reader)?;
             let neighbours = folder.parent();
@@ -246,12 +265,12 @@ fn scan(
             )
         }
         Source::Scanner => {
-            let mut scanner = standby.take(model)?;
+            let mut scanner = standby.take(plan.model)?;
             let rectifier = scanner.rectifier()?;
-            settings.lines = scanner.lines(laser.pattern)?;
+            settings.lines = scanner.lines(plan.laser.pattern)?;
             let result = calculate(
                 &mut scanner,
-                |scanner| Ok(scanner.start(laser)?),
+                |scanner| Ok(scanner.start(plan.laser)?),
                 &rectifier,
                 find_folder(Kind::Recording).as_deref(),
                 settings,

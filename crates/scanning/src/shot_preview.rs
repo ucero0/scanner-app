@@ -49,14 +49,16 @@ pub struct ShotPreview<'a> {
 }
 
 impl<'a> ShotPreview<'a> {
-    pub fn new(calibration: &'a DepthCalibration, above: f64) -> Self {
+    /// `known` are markers that an earlier part of the same scan found, as it
+    /// showed them, or nothing. This turn then appears in the same place.
+    pub fn new(calibration: &'a DepthCalibration, above: f64, known: Vec<Point3<f64>>) -> Self {
         Self {
             calibration,
             settings: ScanSettings {
                 above,
                 ..ScanSettings::default()
             },
-            joiner: Joiner::default(),
+            joiner: Joiner::among(known),
         }
     }
 
@@ -142,6 +144,8 @@ fn depth_picture(frame: &DepthFrame, range: &RangeInclusive<f64>) -> Picture {
 /// Joins what the stops show, without knowing the scanner.
 #[derive(Default)]
 struct Joiner {
+    /// From an earlier part of the scan.
+    known: Vec<Point3<f64>>,
     markers: Vec<Vec<Point3<f64>>>,
     /// Seen from the scanner.
     points: Vec<Vec<ColoredPoint>>,
@@ -159,6 +163,14 @@ struct Joined {
 }
 
 impl Joiner {
+    fn among(known: Vec<Point3<f64>>) -> Self {
+        Self {
+            to_picture: (!known.is_empty()).then(Isometry3::identity),
+            known,
+            ..Self::default()
+        }
+    }
+
     fn add(&mut self, markers: Vec<Point3<f64>>, points: Vec<ColoredPoint>) {
         self.markers.push(markers);
         self.points.push(points);
@@ -170,7 +182,7 @@ impl Joiner {
             markers: markers.clone(),
             ..View::default()
         });
-        let scan = Scan::of_shots(views.collect());
+        let scan = Scan::of_more_shots(&self.known, views.collect());
         let Ok(placement) = scan.placement() else {
             return Joined::default();
         };
@@ -274,6 +286,28 @@ mod tests {
             found = picture.markers.len();
         }
         assert_eq!(found, 30);
+    }
+
+    #[test]
+    fn another_turn_appears_in_the_place_of_the_first() {
+        let full_turn = |mut joiner: Joiner| {
+            (0..STOPS).for_each(|number| {
+                let (markers, points) = stop(number);
+                joiner.add(markers, points);
+            });
+            joiner.join(1.0)
+        };
+        let first = full_turn(Joiner::default());
+        // As shown on screen, turned and moved like nothing else.
+        let place = Translation3::new(7.0, -4.0, 0.0)
+            * UnitQuaternion::from_axis_angle(&Vector3::z_axis(), 1.0);
+        let known = first.markers.iter().map(|m| place * m.position.cast());
+        let second = full_turn(Joiner::among(known.collect()));
+        assert_eq!(second.placed, STOPS);
+        assert_eq!(second.markers.len(), first.markers.len());
+        let expected = place * center(&first.points).cast::<f64>();
+        let middle = center(&second.points).cast::<f64>();
+        assert!((middle - expected).norm() < 0.05, "{middle} {expected}");
     }
 
     #[test]

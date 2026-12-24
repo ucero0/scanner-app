@@ -7,8 +7,11 @@ use std::thread;
 use std::time::Duration;
 
 use device_api::{DepthSize, Scanners};
+use nalgebra::Point3;
 use recording::{ShotWriter, Stop};
-use scanning::{DepthCalibration, ScanError, ShotCamera, ShotPreview, Shots, Standby, Watcher};
+use scanning::{
+    Control, DepthCalibration, ScanError, ShotCamera, ShotPreview, Shots, Standby, Watcher,
+};
 use turntable::{Connect, Link, TurnSpeed, Turntable};
 
 use crate::joining::JoinNews;
@@ -23,6 +26,10 @@ pub(crate) struct Devices {
     pub scanners: Arc<dyn Scanners>,
     /// Has the scanner between scans, and must let it go first.
     pub standby: Arc<Standby>,
+    /// A paused laser scan that this turn belongs to. It has the scanner too.
+    pub laser_scan: Option<Arc<Control>>,
+    /// Markers from earlier parts of the same scan, as shown on screen.
+    pub known: Vec<Point3<f64>>,
     pub connect_table: Connect,
     pub speed: TurnSpeed,
 }
@@ -37,6 +44,9 @@ pub(crate) fn take(
 ) -> Result<(), EngineError> {
     // Before anything starts, so that a bad folder never costs a scan.
     let writer = ShotWriter::create(&turn.folder)?;
+    if let Some(scan) = &devices.laser_scan {
+        scan.let_go_of_camera();
+    }
     devices.standby.release();
     let model = devices.scanners.connected_model();
     let model = model.map_err(ScanError::from)?;
@@ -54,7 +64,8 @@ pub(crate) fn take(
     thread::scope(|scope| {
         // The preview has its own thread, so that the turn never waits for it.
         let (stops, taken) = channel();
-        scope.spawn(move || show_stops(&taken, &calibration, turn.above, report));
+        let preview = (turn.above, devices.known.clone());
+        scope.spawn(move || show_stops(&taken, &calibration, preview, report));
         // These are dropped before the scope waits for that thread: first the
         // light goes off, then the table stops.
         let mut table = table;
@@ -92,10 +103,10 @@ pub(crate) fn take(
 fn show_stops(
     taken: &Receiver<Stop>,
     calibration: &DepthCalibration,
-    above: f64,
+    (above, known): (f64, Vec<Point3<f64>>),
     report: &dyn Fn(JoinNews),
 ) {
-    let mut preview = ShotPreview::new(calibration, above);
+    let mut preview = ShotPreview::new(calibration, above, known);
     for stop in taken {
         match preview.add(&stop) {
             Ok(update) => report(JoinNews::StopSeen(Box::new(update))),
@@ -245,6 +256,8 @@ mod tests {
         let devices = Devices {
             standby: Arc::new(Standby::new(scanners.clone(), |_| {})),
             scanners,
+            laser_scan: None,
+            known: Vec::new(),
             connect_table: |_| -> Result<_, TurntableError> { panic!("too early") },
             speed: TurnSpeed::default(),
         };

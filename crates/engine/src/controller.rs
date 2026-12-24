@@ -7,18 +7,23 @@ use std::sync::mpsc::TryRecvError;
 
 use device_api::{Button, FullFieldBrightness, LaserPattern, LaserSetup, Model, Scanners, Surface};
 use fusion::{Cloud, PlyError};
+use nalgebra::Point3;
 use recording::turn_of_result;
-use scanning::{CameraImages, DistanceRange, Light, Standby};
+use scanning::{CameraImages, Control, DistanceRange, Light, MapMarker, Standby};
 
-use crate::job::{Job, Message, Source};
+use crate::job::{Job, Message, ScanPlan, Source};
+use crate::joining::Parts;
 use crate::library::free_name;
-use crate::{EngineError, Method, Refusal, ScanCommand, Wake};
+use crate::{EngineError, HdTurn, Method, Refusal, ScanCommand, Wake};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     Ready,
     Scanning,
+    /// Between two parts of a scan too, for example turns of the table.
     Paused,
+    /// Taking the shots of a turn in HD, which is a part of the scan.
+    HdTurn,
     /// Calculating the final cloud.
     Finishing,
 }
@@ -35,6 +40,14 @@ enum Points {
     Calculated(Arc<Cloud>),
     /// They are saved as an exact copy, so their colours stay.
     InFile(PathBuf),
+}
+
+/// The turn in HD that is being taken.
+struct RunningTurn {
+    turn: HdTurn,
+    stops: u32,
+    /// The user wants no other part after it.
+    ends_scan: bool,
 }
 
 pub struct Controller {
@@ -56,6 +69,16 @@ pub struct Controller {
     hd_brightness: FullFieldBrightness,
     range: DistanceRange,
     warnings: VecDeque<String>,
+    running_turn: Option<RunningTurn>,
+    /// The turns in HD that belong to the current scan.
+    turns: Vec<HdTurn>,
+    /// The markers of the current scan as shown on screen, so that its next part
+    /// appears in the same place.
+    known: Vec<Point3<f64>>,
+    /// The scan ended, and the session has to join these.
+    parts: Option<Parts>,
+    /// The table ended a turn of the laser scan.
+    has_turn_ended: bool,
 }
 
 impl Controller {
@@ -84,6 +107,11 @@ impl Controller {
             hd_brightness: hd_brightness(model, Surface::Normal),
             range: DistanceRange::working(model),
             warnings: VecDeque::new(),
+            running_turn: None,
+            turns: Vec::new(),
+            known: Vec::new(),
+            parts: None,
+            has_turn_ended: false,
         }
     }
 
@@ -175,6 +203,10 @@ impl Controller {
 
     pub(crate) fn check(&self, command: &ScanCommand) -> Result<(), Refusal> {
         let is_ready = self.phase == Phase::Ready;
+        let is_scanner = self.source == Some(Source::Scanner);
+        let is_hd = is_scanner && self.method == Method::HdTurn;
+        // It begins a scan or adds to one.
+        let can_turn = is_ready || (self.phase == Phase::Paused && is_scanner);
         let require = |is_met: bool, refusal| if is_met { Ok(()) } else { Err(refusal) };
         match command {
             ScanCommand::New { discards, .. } | ScanCommand::Open { discards, .. } => {
@@ -184,17 +216,21 @@ impl Controller {
             ScanCommand::Start { discards } => {
                 require(is_ready, Refusal::ScanRunning)?;
                 require(self.source.is_some(), Refusal::NothingChosen)?;
-                let is_hd = self.source == Some(Source::Scanner) && self.method == Method::HdTurn;
                 require(!is_hd, Refusal::HdChosen)?;
                 require(*discards || !self.has_unique_scan(), Refusal::UnsavedScan)
             }
-            ScanCommand::HdTurn(_)
-            | ScanCommand::JoinShots { .. }
-            | ScanCommand::JoinRecording(_) => require(is_ready, Refusal::ScanRunning),
+            ScanCommand::HdTurn(_) | ScanCommand::SetMethod(Method::HdTurn) => {
+                require(can_turn, Refusal::ScanRunning)
+            }
+            ScanCommand::JoinShots { .. } | ScanCommand::JoinRecording(_) => {
+                require(is_ready, Refusal::ScanRunning)
+            }
             ScanCommand::Pause => require(self.phase == Phase::Scanning, Refusal::NotScanning),
-            ScanCommand::Resume => require(self.phase == Phase::Paused, Refusal::NotPaused),
+            ScanCommand::Resume => {
+                require(self.phase == Phase::Paused, Refusal::NotPaused)?;
+                require(!is_hd, Refusal::HdChosen)
+            }
             ScanCommand::Save { .. } => require(self.can_save(), Refusal::NothingToSave),
-            ScanCommand::SetMethod(Method::HdTurn) => require(is_ready, Refusal::ScanRunning),
             ScanCommand::SetMethod(Method::Laser(_)) | ScanCommand::SetSurface(_) => {
                 let is_recorded = matches!(self.source, Some(Source::Recording(_)));
                 require(is_ready || !is_recorded, Refusal::Recorded)
@@ -211,7 +247,10 @@ impl Controller {
                 self.choose(source);
                 self.stand_by();
             }
-            ScanCommand::Start { .. } => self.start(),
+            ScanCommand::Start { .. } => {
+                self.forget_scan();
+                self.start();
+            }
             ScanCommand::Pause => self.pause(),
             ScanCommand::Resume => self.resume(),
             ScanCommand::Stop => self.stop(),
@@ -237,10 +276,17 @@ impl Controller {
         if source != Source::Scanner {
             self.standby.close();
         }
-        self.unsaved = None;
-        self.opening_turn = None;
+        self.forget_scan();
         self.source = Some(source);
         self.job = None;
+    }
+
+    /// Makes room for another one.
+    fn forget_scan(&mut self) {
+        self.unsaved = None;
+        self.opening_turn = None;
+        self.turns.clear();
+        self.known.clear();
     }
 
     /// Opens the scanner's camera if the scanner is chosen, so that its Play
@@ -288,7 +334,7 @@ impl Controller {
 
     /// Opens a finished scan.
     fn open(&mut self, path: PathBuf) {
-        self.unsaved = None;
+        self.forget_scan();
         self.source = None;
         self.standby.close();
         self.opening_turn = turn_of_result(&path).map(|turn| Unsaved {
@@ -299,22 +345,25 @@ impl Controller {
         self.job = Some(Job::open(path, self.wake.clone()));
     }
 
-    /// **Turns the laser on** if the source is the scanner.
+    /// Begins the laser scan. **Turns the laser on** if the source is the scanner.
     fn start(&mut self) {
         let Some(source) = self.source.clone() else {
             return;
         };
-        self.unsaved = None;
         // The old job must be gone before the camera opens again.
         self.job = None;
         if source == Source::Scanner {
             self.recognise_scanner();
         }
-        self.job = Some(Job::scan(
+        let plan = ScanPlan {
             source,
-            self.model,
-            self.laser(),
-            self.range,
+            model: self.model,
+            laser: self.laser(),
+            range: self.range,
+            known: self.known.clone(),
+        };
+        self.job = Some(Job::scan(
+            plan,
             self.scanners.clone(),
             self.standby.clone(),
             self.wake.clone(),
@@ -330,18 +379,139 @@ impl Controller {
     }
 
     pub(crate) fn resume(&mut self) {
-        if let (Phase::Paused, Some(control)) = (self.phase, self.control()) {
+        if self.phase != Phase::Paused {
+            return;
+        }
+        if let Some(control) = self.control() {
             control.resume();
             self.phase = Phase::Scanning;
+        } else {
+            // So far it only has turns in HD.
+            self.start();
         }
     }
 
     /// Ends the scan and keeps what it has so far.
     pub(crate) fn stop(&mut self) {
-        let is_active = matches!(self.phase, Phase::Scanning | Phase::Paused);
-        if let (true, Some(control)) = (is_active, self.control()) {
-            control.stop();
-            self.phase = Phase::Finishing;
+        match self.phase {
+            Phase::Scanning | Phase::Paused => {
+                if let Some(control) = self.control() {
+                    control.stop();
+                } else {
+                    self.join_parts(None);
+                }
+                self.phase = Phase::Finishing;
+            }
+            Phase::HdTurn => {
+                if let Some(running) = &mut self.running_turn {
+                    running.ends_scan = true;
+                }
+            }
+            Phase::Ready | Phase::Finishing => {}
+        }
+    }
+
+    /// The table did a full turn. The user decides what comes next.
+    pub(crate) fn end_turn(&mut self) {
+        self.pause();
+        self.has_turn_ended = true;
+    }
+
+    /// Whether the table ended a turn since the last question.
+    pub(crate) fn take_turn_end(&mut self) -> bool {
+        std::mem::take(&mut self.has_turn_ended)
+    }
+
+    /// Whether the scan has a laser scan, which can be paused.
+    pub(crate) fn has_laser_scan(&self) -> bool {
+        self.control().is_some()
+    }
+
+    /// Returns the paused laser scan, which has to let go of the scanner first.
+    pub(crate) fn begin_hd_turn(&mut self, turn: HdTurn) -> Option<Arc<Control>> {
+        if self.phase == Phase::Ready {
+            self.choose(Source::Scanner);
+        }
+        self.phase = Phase::HdTurn;
+        self.running_turn = Some(RunningTurn {
+            turn,
+            stops: 0,
+            ends_scan: false,
+        });
+        self.control().cloned()
+    }
+
+    pub(crate) fn stop_taken(&mut self) {
+        if let Some(running) = &mut self.running_turn {
+            running.stops += 1;
+        }
+    }
+
+    /// The markers of the current scan, as shown on screen.
+    pub(crate) fn known(&self) -> Vec<Point3<f64>> {
+        self.known.clone()
+    }
+
+    pub(crate) fn show_markers(&mut self, markers: &[MapMarker]) {
+        self.known = markers.iter().map(|m| m.position.cast()).collect();
+    }
+
+    /// The light is off and the table stands still.
+    pub(crate) fn hd_turn_ended(&mut self) {
+        let Some(running) = self.running_turn.take() else {
+            return;
+        };
+        if running.stops > 0 {
+            self.turns.push(running.turn);
+        }
+        let is_begun = self.has_laser_scan() || !self.turns.is_empty();
+        self.phase = if is_begun {
+            Phase::Paused
+        } else {
+            Phase::Ready
+        };
+        if running.ends_scan {
+            self.stop();
+        }
+    }
+
+    fn join_parts(&mut self, laser: Option<Arc<Cloud>>) {
+        self.parts = self.turns.last().map(|last| Parts {
+            laser,
+            turns: self.turns.iter().map(|t| t.folder.clone()).collect(),
+            above: last.above,
+        });
+    }
+
+    pub(crate) fn take_parts(&mut self) -> Option<Parts> {
+        self.parts.take()
+    }
+
+    /// All parts are in this cloud, which can be in a file already.
+    pub(crate) fn parts_joined(&mut self, cloud: &Arc<Cloud>, file: Option<PathBuf>) {
+        if cloud.points.is_empty() {
+            return;
+        }
+        let turn = file.as_deref().and_then(turn_of_result).map(file_name);
+        self.unsaved = Some(Unsaved {
+            name: turn.unwrap_or_else(|| name(&Source::Scanner)),
+            is_unique: file.is_none(),
+            points: match file {
+                Some(file) => Points::InFile(file),
+                None => Points::Calculated(cloud.clone()),
+            },
+        });
+    }
+
+    pub(crate) fn parts_ended(&mut self, result: &Result<(), EngineError>) {
+        self.phase = Phase::Ready;
+        self.turns.clear();
+        if let Err(error) = result {
+            self.warn(format!(
+                "The turns in HD could not be joined: {}. Their shots are still in the recordings \
+                 folder.",
+                error.whole_text()
+            ));
         }
     }
 
@@ -367,7 +537,7 @@ impl Controller {
     fn laser(&self) -> LaserSetup {
         let pattern = match self.method {
             Method::Laser(pattern) => pattern,
-            // Only a recording can start now, and it has its own lines.
+            // Only a recording can start or go on now, and it has its own lines.
             Method::HdTurn => LaserPattern::Single,
         };
         LaserSetup {
@@ -398,7 +568,7 @@ impl Controller {
         let unsaved = self.unsaved.as_ref().ok_or(Refusal::NothingToSave)?;
         let path = free_name(folder, &unsaved.name);
         let write = |()| match &unsaved.points {
-            Points::Calculated(cloud) => fusion::write_ply(&path, &cloud.points, &cloud.markers),
+            Points::Calculated(cloud) => fusion::write_cloud(&path, cloud),
             Points::InFile(file) => Ok(std::fs::copy(file, &path).map(|_| ())?),
         };
         std::fs::create_dir_all(folder)
@@ -424,13 +594,27 @@ impl Controller {
             }
         };
         match &message {
-            Message::Growing(_) => return Some(message),
+            Message::Growing(update) => {
+                self.show_markers(&update.markers);
+                return Some(message);
+            }
             Message::Lost(problem) => {
                 // Not when the user ended the scan or continued meanwhile.
-                if self.control().is_some_and(scanning::Control::is_paused) {
+                let is_current = matches!(self.phase, Phase::Scanning | Phase::Paused);
+                if is_current && self.control().is_some_and(|control| control.is_paused()) {
                     self.phase = Phase::Paused;
                     self.warn(lost_text(problem));
                 }
+                return Some(message);
+            }
+            Message::Complete { cloud, problem } if !self.turns.is_empty() => {
+                if let Some(problem) = problem {
+                    self.warn(problem.clone());
+                }
+                let laser = Some(cloud.clone()).filter(|cloud| !cloud.points.is_empty());
+                self.job = None;
+                self.join_parts(laser);
+                self.phase = Phase::Finishing;
                 return Some(message);
             }
             Message::Complete { cloud, .. } => {
@@ -444,7 +628,23 @@ impl Controller {
                     self.unsaved = turn.or(scan);
                 }
             }
-            Message::Failed(problem) => self.warn(problem.clone()),
+            Message::Failed(problem) => {
+                self.warn(problem.clone());
+                if self.phase == Phase::HdTurn {
+                    self.job = None;
+                    return Some(message);
+                }
+                if !self.turns.is_empty() {
+                    // The turns in HD are still good.
+                    self.job = None;
+                    if self.phase == Phase::Finishing {
+                        self.join_parts(None);
+                    } else {
+                        self.phase = Phase::Paused;
+                    }
+                    return Some(message);
+                }
+            }
         }
         self.job = None;
         self.phase = Phase::Ready;
@@ -460,7 +660,7 @@ impl Controller {
         });
     }
 
-    fn control(&self) -> Option<&scanning::Control> {
+    fn control(&self) -> Option<&Arc<Control>> {
         self.job.as_ref()?.control()
     }
 }
@@ -504,7 +704,7 @@ mod tests {
     use recording::SessionWriter;
     use scanning::{Progress, Target};
     use turntable::simulator::Simulator;
-    use turntable::{Status, TurnSpeed, TurntableError};
+    use turntable::{Status, TiltAngle, TiltSpeed, TurnSpeed, TurntableError};
 
     use super::*;
     use crate::fake_scanner::{
@@ -929,7 +1129,7 @@ mod tests {
         table.execute_for_scan(&mut controller, dark, tracked);
         assert_eq!(controller.phase(), Phase::Scanning, "goes on by itself");
         follow_until(&mut controller, &mut table, &mut tracked, |c, _| {
-            c.phase() == Phase::Ready
+            c.phase() == Phase::Paused
         });
         assert_eq!(desk.laser.lock().unwrap().unwrap().surface, Surface::Dark);
         let sent = switches.sent();
@@ -939,7 +1139,7 @@ mod tests {
     }
 
     #[test]
-    fn a_scan_with_the_turntable_ends_after_one_full_turn_despite_a_pause() {
+    fn a_scan_is_paused_after_a_full_turn_and_can_have_another() {
         let (mut controller, _) = fake_scan();
         let mut table = Table::new(Arc::new(|| {}), |_| Ok(Box::new(Simulator::new().0)));
         // The stand-in is 100 times faster, so this takes a second.
@@ -961,16 +1161,123 @@ mod tests {
         assert!(table.is_scanning());
 
         controller.resume();
-        follow_until(&mut controller, &mut table, &mut tracked, |c, _| {
-            c.phase() == Phase::Ready
-        });
-        assert!(controller.can_save() && !table.is_moving() && !table.is_scanning());
+        let is_over = |c: &Controller, _: &Table| c.phase() == Phase::Paused;
+        follow_until(&mut controller, &mut table, &mut tracked, is_over);
+        assert!(controller.take_turn_end() && !controller.take_turn_end());
+        assert!(!table.is_moving() && !table.is_scanning());
         let Some(Status::Connected(state)) = table.status() else {
             panic!("not connected");
         };
         // One turn in all, so it is back where it began.
         let angle = state.turn_angle.rem_euclid(360.0);
         assert!(angle.min(360.0 - angle) < 0.5, "{angle}");
+
+        // The table is free for the user, until the next turn begins.
+        let speed = TiltSpeed::new(*TiltSpeed::LIMITS.start()).unwrap();
+        let tilt = TurntableCommand::Tilt(TiltAngle::new(5.0).unwrap(), speed);
+        assert_eq!(table.check(&tilt), Ok(()));
+        let before = tracked;
+        controller.resume();
+        table.scan_resumed(controller.source(), tracked);
+        assert_eq!(table.check(&tilt), Err(Refusal::TableScanning));
+        follow_until(&mut controller, &mut table, &mut tracked, is_over);
+        assert!(tracked > before, "the same scan goes on");
+        let Some(Status::Connected(state)) = table.status() else {
+            panic!("not connected");
+        };
+        assert_eq!(state.last_turn.unwrap().end.turned.round(), 360.0);
+        assert!(save_and_check(controller) > 0);
+    }
+
+    fn hd_turn(name: &str) -> HdTurn {
+        HdTurn {
+            folder: PathBuf::from(name),
+            step: HdTurn::step_of(24).unwrap(),
+            stops: 24,
+            brightness: FullFieldBrightness::DARKEST,
+            above: 1.0,
+        }
+    }
+
+    #[test]
+    fn a_turn_in_hd_belongs_to_the_paused_laser_scan() {
+        let (mut controller, desk) = fake_scan();
+        read_until(&mut controller, |_, p| p.tracked >= 10);
+        let hd = ScanCommand::SetMethod(Method::HdTurn);
+        assert_eq!(controller.check(&hd), Err(Refusal::ScanRunning));
+        controller.pause();
+        assert_eq!(controller.check(&hd), Ok(()));
+        controller.execute(hd);
+        assert_eq!(
+            controller.check(&ScanCommand::Resume),
+            Err(Refusal::HdChosen)
+        );
+        assert_eq!(controller.known().len(), 8, "the turn gets its markers");
+        let laser_scan = controller.begin_hd_turn(hd_turn("one")).unwrap();
+        laser_scan.let_go_of_camera();
+        assert_eq!(controller.phase(), Phase::HdTurn);
+        assert_eq!(controller.laser_light(), Light::Off);
+        controller.stop_taken();
+        controller.hd_turn_ended();
+        assert_eq!(controller.phase(), Phase::Paused);
+
+        // The laser scan goes on, with a new start of the camera.
+        controller.execute(ScanCommand::SetMethod(Method::Laser(LaserPattern::Cross)));
+        controller.resume();
+        let more = read_until(&mut controller, |_, p| p.tracked >= 10);
+        read_until(&mut controller, |_, p| p.tracked >= more.tracked + 30);
+        assert_eq!(desk.restarts.load(Ordering::SeqCst), 1);
+        controller.stop();
+        read_until(&mut controller, |c, _| !c.has_laser_scan());
+        assert_eq!(controller.phase(), Phase::Finishing);
+        let parts = controller.take_parts().unwrap();
+        assert!(!parts.laser.unwrap().points.is_empty());
+        assert_eq!(parts.turns, [PathBuf::from("one")]);
+        controller.parts_ended(&Ok(()));
+        assert_eq!(controller.phase(), Phase::Ready);
+    }
+
+    #[test]
+    fn a_scan_can_begin_with_turns_in_hd() {
+        let mut controller = new_controller();
+        let take = |controller: &mut Controller, name, stops| {
+            assert!(controller.begin_hd_turn(hd_turn(name)).is_none());
+            (0..stops).for_each(|_| controller.stop_taken());
+            controller.hd_turn_ended();
+        };
+        take(&mut controller, "nothing", 0);
+        assert_eq!(controller.phase(), Phase::Ready, "there is no scan yet");
+        take(&mut controller, "one", 24);
+        assert_eq!(controller.phase(), Phase::Paused);
+        take(&mut controller, "two", 3);
+        // The laser can't start here, but that must not lose the others.
+        controller.resume();
+        assert_eq!(controller.phase(), Phase::Scanning);
+        let start = Instant::now();
+        while controller.phase() == Phase::Scanning {
+            assert!(start.elapsed() < Duration::from_secs(20));
+            controller.next_message();
+        }
+        assert_eq!(controller.phase(), Phase::Paused);
+        assert!(controller.next_warning().is_some());
+
+        // Stop during a turn keeps its stops and ends the scan.
+        controller.begin_hd_turn(hd_turn("three"));
+        controller.stop_taken();
+        controller.stop();
+        assert_eq!(controller.phase(), Phase::HdTurn, "the light is still on");
+        controller.hd_turn_ended();
+        assert_eq!(controller.phase(), Phase::Finishing);
+        let parts = controller.take_parts().unwrap();
+        assert!(parts.laser.is_none());
+        assert_eq!(parts.turns, ["one", "two", "three"].map(PathBuf::from));
+
+        let Points::Calculated(cloud) = unsaved(true).unwrap().points else {
+            panic!("it is in memory");
+        };
+        controller.parts_joined(&cloud, None);
+        controller.parts_ended(&Ok(()));
+        assert!(controller.can_save() && controller.has_unique_scan());
     }
 
     #[test]

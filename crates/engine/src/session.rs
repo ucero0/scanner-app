@@ -48,6 +48,10 @@ pub enum Event {
     Part(News),
     /// About a turn in HD, or pictures that are joined.
     Join(JoinNews),
+    /// A turn of the table is over, with the laser or in HD, or it failed. The
+    /// light is off. Unless the user ended the scan or it has nothing yet, it is
+    /// paused for the next part.
+    TurnEnded(Result<(), EngineError>),
 }
 
 /// The scan, the turntable and the part. It belongs to one thread; the others
@@ -115,11 +119,20 @@ impl Session {
                 Err(Refusal::TableNotConnected)
             }
             Command::Scan(command) => self.scan.check(command),
-            Command::Turntable(TurntableCommand::Use(_)) if self.scan.phase() != Phase::Ready => {
+            Command::Turntable(TurntableCommand::Use(_)) if !self.is_between_turns() => {
                 Err(Refusal::ScanRunning)
             }
             Command::Turntable(command) => self.table.check(command),
             Command::Part(command) => self.part.check(command),
+        }
+    }
+
+    /// Whether no part of a scan depends on the table now.
+    fn is_between_turns(&self) -> bool {
+        match self.scan.phase() {
+            Phase::Ready => true,
+            Phase::Paused => !self.table.is_scanning(),
+            Phase::Scanning | Phase::HdTurn | Phase::Finishing => false,
         }
     }
 
@@ -142,7 +155,7 @@ impl Session {
             },
             Command::Scan(ScanCommand::Resume) => Effect {
                 lights_laser: is_scanner,
-                moves_table: self.table.is_scanning(),
+                moves_table: self.table.is_scanning() || self.table.turns_again(self.scan.source()),
             },
             Command::Scan(ScanCommand::SetMethod(_) | ScanCommand::SetSurface(_))
                 if self.scan.phase() == Phase::Scanning =>
@@ -185,7 +198,13 @@ impl Session {
                 (self.wake)();
             }
             Command::Scan(ScanCommand::HdTurn(turn)) => {
+                let known = match self.scan.phase() {
+                    Phase::Paused => self.scan.known(),
+                    _ => Vec::new(),
+                };
                 let devices = Devices {
+                    laser_scan: self.scan.begin_hd_turn(turn.clone()),
+                    known,
                     scanners: self.scan.scanners(),
                     standby: self.scan.standby(),
                     speed: self.table.turn_speed(),
@@ -202,12 +221,21 @@ impl Session {
                     joining.cancel();
                 }
                 let is_start = matches!(command, ScanCommand::Start { .. });
+                let is_resume = command == ScanCommand::Resume;
+                if is_resume && !self.scan.has_laser_scan() {
+                    // Its frames are counted from here.
+                    self.tracked = 0;
+                }
                 self.table
                     .execute_for_scan(&mut self.scan, command, self.tracked);
                 if is_start {
                     self.tracked = 0;
                     self.table.scan_started(self.scan.source());
                 }
+                if is_resume {
+                    self.table.scan_resumed(self.scan.source(), self.tracked);
+                }
+                self.join_ended_scan();
             }
             Command::Turntable(command) => {
                 if let (TurntableCommand::Stop, Some(joining)) = (&command, &self.joining)
@@ -220,6 +248,13 @@ impl Session {
             Command::Part(command) => self.part.execute(command),
         }
         Ok(())
+    }
+
+    /// Starts to join the parts of a scan as soon as it has ended.
+    fn join_ended_scan(&mut self) {
+        if let Some(parts) = self.scan.take_parts() {
+            self.join(Work::Parts(parts));
+        }
     }
 
     fn join(&mut self, work: Work) {
@@ -279,6 +314,8 @@ impl Session {
                     self.tracked = update.progress.tracked;
                     return Some(Event::Growing(update));
                 }
+                // It waits for the other parts.
+                Some(Message::Complete { .. }) if self.scan.phase() == Phase::Finishing => {}
                 Some(Message::Complete { cloud, problem }) => {
                     return Some(Event::Complete { cloud, problem });
                 }
@@ -286,19 +323,50 @@ impl Session {
                 None => break,
             }
         }
+        self.join_ended_scan();
+        if self.scan.take_turn_end() {
+            return Some(Event::TurnEnded(Ok(())));
+        }
         self.scan.check_standby();
         if let Some(problem) = self.scan.next_warning() {
             return Some(Event::Warning(problem));
         }
         if let Some(news) = self.joining.as_ref().and_then(Joining::next_news) {
-            if matches!(news, JoinNews::Done(_)) {
+            return Some(self.follow_joining(news));
+        }
+        self.part.next_news().map(Event::Part)
+    }
+
+    fn follow_joining(&mut self, news: JoinNews) -> Event {
+        match news {
+            JoinNews::StopTaken { .. } => self.scan.stop_taken(),
+            JoinNews::StopSeen(ref update) => self.scan.show_markers(&update.markers),
+            JoinNews::Complete {
+                cloud,
+                file,
+                problem,
+            } => {
+                self.scan.parts_joined(&cloud, file);
+                return Event::Complete { cloud, problem };
+            }
+            JoinNews::Done(result) => {
                 // This waits until it has let go of the table.
                 self.joining = None;
                 self.table.take_back();
+                match self.scan.phase() {
+                    Phase::HdTurn => {
+                        self.scan.hd_turn_ended();
+                        self.join_ended_scan();
+                        return Event::TurnEnded(result);
+                    }
+                    Phase::Finishing => self.scan.parts_ended(&result),
+                    Phase::Ready | Phase::Scanning | Phase::Paused => {}
+                }
+                return Event::Join(JoinNews::Done(result));
             }
-            return Some(Event::Join(news));
+            _ => {}
         }
-        self.part.next_news().map(Event::Part)
+        Event::Join(news)
     }
 }
 
@@ -330,6 +398,7 @@ mod tests {
     use turntable::{TiltAngle, TiltSpeed, TurnAngle};
 
     use super::*;
+    use crate::joining::Parts;
     use crate::{HdTurn, Notice};
 
     fn session() -> Session {
@@ -405,7 +474,7 @@ mod tests {
     fn join_error(session: &mut Session) -> EngineError {
         let mut error = None;
         wait_until(session, |_, event| {
-            if let Some(Event::Join(JoinNews::Done(result))) = event {
+            if let Some(Event::Join(JoinNews::Done(result)) | Event::TurnEnded(result)) = event {
                 error = result.err();
                 return true;
             }
@@ -499,6 +568,33 @@ mod tests {
         session.execute(choose(laser)).unwrap();
         assert_eq!(session.scan().method(), laser);
         assert_eq!(session.check(&start), Ok(()));
+    }
+
+    #[test]
+    fn a_laser_scan_is_kept_when_its_turns_in_hd_are_lost() {
+        let mut session = session();
+        let cloud = Arc::new(Cloud {
+            points: Vec::new(),
+            colors: None,
+            markers: Vec::new(),
+        });
+        for laser in [Some(cloud), None] {
+            let has_laser = laser.is_some();
+            session.join(Work::Parts(Parts {
+                laser,
+                turns: vec![PathBuf::from("missing"), PathBuf::from("gone")],
+                above: 1.0,
+            }));
+            let mut kept = None;
+            wait_until(&mut session, |_, event| {
+                if let Some(Event::Complete { problem, .. }) = &event {
+                    kept = problem.clone();
+                }
+                matches!(event, Some(Event::Join(JoinNews::Done(_))))
+            });
+            let is_told = kept.is_some_and(|text| text.contains("recordings folder"));
+            assert_eq!(is_told, has_laser);
+        }
     }
 
     #[test]

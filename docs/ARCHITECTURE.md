@@ -104,7 +104,7 @@ Rules:
 4. **`execute` returns at once.** Long work runs on another thread and reports through events.
 5. **A refused or failed command changes nothing**, and never leaves the laser on or the table turning.
 6. **`scan.stop` and `turntable.stop` always work**, whatever else is running.
-7. **Each command states its effect:** none, lights the laser, or moves the table. `cli` demands `--allow-laser` by that, and the log records it. `scan.new` counts as lighting the laser, because opening the camera does. `scan.start` also moves the table when the turntable is in use.
+7. **Each command states its effect:** none, lights the laser, or moves the table. `cli` demands `--allow-laser` by that, and the log records it. `scan.new` counts as lighting the laser, because opening the camera does. `scan.start` also moves the table when the turntable is in use, and so does `scan.resume` when a turn is left or another one begins.
 8. **What only changes the picture is not an engine command.** Camera, open cards, eyes, grid and theme stay in `app`, in a command enum of its own.
 
 ## Events and threads
@@ -126,6 +126,7 @@ sequenceDiagram
 - `Session` belongs to one thread, the one that calls `execute`. Threads report to it through queues.
 - Video queues have a fixed size, and capture never waits: when calculations are slow, frames are dropped and counted.
 - Events carry data, such as points and markers. `app` prepares them for the graphics card, on a thread of its own when that takes long.
+- A scan has parts: one laser scan, which can be paused, and any number of turns in HD. After each turn of the table it is paused (`TurnEnded`), and `scan.resume` or `scan.hd_turn` adds the next part. `scan.stop` joins them all by their markers into one cloud (`Complete`).
 - Dropping `Session` ends the scan, turns the laser off and stops the table, in that order.
 
 ## Where does new code go?

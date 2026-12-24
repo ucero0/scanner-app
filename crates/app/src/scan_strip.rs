@@ -17,18 +17,12 @@ pub const ROOM: f32 = 52.0;
 const UNCONFIRMED_CHECK: Duration = Duration::from_millis(200);
 const MARGIN: Margin = Margin::symmetric(10, 6);
 
-pub struct HdProgress {
-    pub text: String,
-    /// The light can be on, and the table can move.
-    pub is_active: bool,
-}
-
 pub struct Strip<'a> {
     pub phase: Phase,
     pub laser: Light,
     pub is_table_moving: bool,
-    /// A turn in HD, which has its own light and moves the table itself.
-    pub hd: Option<HdProgress>,
+    /// About a turn in HD, whose light can be on and which moves the table itself.
+    pub hd: Option<String>,
     pub notices: Vec<&'a Notice>,
 }
 
@@ -83,19 +77,17 @@ impl Strip<'_> {
                 clicked = Some(command);
             }
         };
-        if self.phase != Phase::Ready {
+        if !matches!(self.phase, Phase::Ready | Phase::HdTurn) {
             let font = type_face::semibold(tokens.font_body);
             ui.label(RichText::new(phase_name(self.phase)).font(font));
         }
         if let Some(hd) = &self.hd {
             let font = type_face::semibold(tokens.font_body);
-            ui.label(RichText::new(&hd.text).font(font));
-            if hd.is_active {
-                let font = type_face::bold(tokens.font_body);
-                let text = RichText::new("LIGHT ON").font(font).color(tokens.warning);
-                ui.label(text);
-                button(ui, "Stop", Button::Primary, ScanCommand::Stop.into());
-            }
+            ui.label(RichText::new(hd).font(font));
+            let font = type_face::bold(tokens.font_body);
+            let text = RichText::new("LIGHT ON").font(font).color(tokens.warning);
+            ui.label(text);
+            button(ui, "Stop", Button::Primary, ScanCommand::Stop.into());
         }
         let laser = match self.laser {
             Light::On => Some("LASER ON"),
@@ -123,7 +115,7 @@ impl Strip<'_> {
                 button(ui, "Resume", Button::Normal, Command::Start);
                 button(ui, "Stop", Button::Primary, ScanCommand::Stop.into());
             }
-            Phase::Ready | Phase::Finishing => {}
+            Phase::Ready | Phase::HdTurn | Phase::Finishing => {}
         }
         if self.is_table_moving {
             let stop = TurntableCommand::Stop.into();
@@ -138,6 +130,7 @@ fn phase_name(phase: Phase) -> &'static str {
         Phase::Ready => "Ready",
         Phase::Scanning => "Scanning",
         Phase::Paused => "Paused",
+        Phase::HdTurn => "HD Turn",
         Phase::Finishing => "Finishing",
     }
 }

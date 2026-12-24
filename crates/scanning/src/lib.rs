@@ -49,7 +49,7 @@ pub use images::{
 pub use lines::Lines;
 pub use live::{News, Outcome, Progress, Update, run_live};
 pub use meter::FrameRate;
-pub use photo_coloring::{PhotoColored, color_with_photos};
+pub use photo_coloring::{PhotoColored, color_with_photos, join_with_laser};
 pub use preview::MapMarker;
 pub use recon::{Dot, Stroke};
 pub use shot_preview::{Picture, ShotPreview, ShotUpdate};
@@ -93,7 +93,7 @@ pub enum ScanError {
     #[error("the markers are not on a plate")]
     NoPlate,
     #[error(
-        "the photos show other markers than the laser scan; use a turn-scan of the same marker plate"
+        "the turn in HD shows other markers than the laser scan; both need the same marker plate"
     )]
     DifferentMarkers,
     #[error("the pictures show that the laser is still on, so the camera was closed")]

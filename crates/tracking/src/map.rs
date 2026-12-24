@@ -57,14 +57,23 @@ impl MarkerMap {
     /// again after the others have added theirs.
     pub fn from_shots(shots: &[&[Point3<f64>]]) -> Option<Self> {
         let first = shots.iter().position(|seen| seen.len() >= MIN_MARKERS)?;
-        let mut map = Self::start(shots[first])?;
-        map.needed = MIN_SIGHTINGS_IN_SHOTS;
-        let mut waiting: Vec<_> = shots[first + 1..].to_vec();
+        Some(Self::start(shots[first])?.with_shots(&shots[first + 1..]))
+    }
+
+    /// As [`Self::from_shots`], but the map keeps the place of markers that are
+    /// known already.
+    pub fn from_known(known: &[Point3<f64>], shots: &[&[Point3<f64>]]) -> Option<Self> {
+        Some(Self::start(known)?.with_shots(shots))
+    }
+
+    fn with_shots(mut self, shots: &[&[Point3<f64>]]) -> Self {
+        self.needed = MIN_SIGHTINGS_IN_SHOTS;
+        let mut waiting = shots.to_vec();
         loop {
             let before = waiting.len();
-            waiting.retain(|seen| map.track(seen).is_none());
+            waiting.retain(|seen| self.track(seen).is_none());
             if waiting.len() == before {
-                return Some(map);
+                return self;
             }
         }
     }

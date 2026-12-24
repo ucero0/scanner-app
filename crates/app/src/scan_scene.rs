@@ -16,7 +16,12 @@ pub const IN_VIEW: Color32 = Color32::from_rgb(60, 225, 75);
 pub const OUT_OF_VIEW: Color32 = Color32::from_rgb(150, 155, 165);
 
 pub struct ScanScene {
-    pub shown: Option<Shown>,
+    /// The laser points of a running scan, or a finished cloud.
+    shown: Option<Shown>,
+    /// The turns in HD of a running scan.
+    turns: Vec<Shown>,
+    /// The next stop belongs to another turn.
+    is_new_turn: bool,
     pub markers: Vec<MapMarker>,
     pub is_cloud_visible: bool,
     /// The eye of the folder that the cloud is in.
@@ -31,6 +36,8 @@ impl ScanScene {
     pub fn new() -> Self {
         Self {
             shown: None,
+            turns: Vec::new(),
+            is_new_turn: true,
             markers: Vec::new(),
             is_cloud_visible: true,
             is_folder_visible: true,
@@ -43,6 +50,8 @@ impl ScanScene {
     /// Makes room for something new.
     pub fn clear(&mut self) {
         self.shown = None;
+        self.turns.clear();
+        self.is_new_turn = true;
         self.markers.clear();
         self.is_cloud_visible = true;
         self.is_folder_visible = true;
@@ -62,7 +71,7 @@ impl ScanScene {
                     extent: update.extent,
                     has_colors: false,
                 };
-                self.replace(uploader, drawing)?;
+                self.shown = Some(replacing(self.shown.take(), uploader, drawing)?);
             }
         }
         if self.follows {
@@ -71,7 +80,13 @@ impl ScanScene {
         Ok(())
     }
 
-    /// Shows the stops of a turn in HD so far, with their colours.
+    /// The stops from now on don't replace those of the turn before.
+    pub fn begin_turn(&mut self) {
+        self.is_new_turn = true;
+    }
+
+    /// Shows the stops of a turn in HD so far, with their colours, beside the
+    /// other parts of the scan.
     pub fn show_stops(
         &mut self,
         uploader: &Uploader,
@@ -84,19 +99,25 @@ impl ScanScene {
             has_colors: true,
         };
         self.markers = update.markers;
-        self.replace(uploader, drawing)?;
+        let before = if std::mem::take(&mut self.is_new_turn) {
+            None
+        } else {
+            self.turns.pop()
+        };
+        self.turns.push(replacing(before, uploader, drawing)?);
         if self.follows {
             self.show_all();
         }
         Ok(())
     }
 
-    fn replace(&mut self, uploader: &Uploader, drawing: Drawing) -> Result<(), TooManyPoints> {
-        let look = self.shown.take().map(|shown| shown.look);
-        let look =
-            look.unwrap_or_else(|| CloudLook::new(Shown::usual_coloring(drawing.has_colors)));
-        self.shown = Some(Shown::new(uploader, drawing, look)?);
-        Ok(())
+    /// The one whose look can be changed.
+    pub fn editable(&mut self) -> Option<&mut Shown> {
+        self.shown.as_mut().or(self.turns.last_mut())
+    }
+
+    fn parts(&self) -> impl Iterator<Item = &Shown> {
+        self.shown.iter().chain(&self.turns)
     }
 
     /// The finished cloud may be placed a little differently than its preview.
@@ -107,13 +128,16 @@ impl ScanScene {
         drawing: Drawing,
         markers: Vec<Point3<f32>>,
     ) -> Result<(), TooManyPoints> {
-        let look = if let Some(shown) = self.shown.take() {
-            let moved = drawing.extent.center - shown.drawing.extent.center;
-            self.camera.follow(moved);
-            shown.look
-        } else {
-            CloudLook::new(Shown::usual_coloring(drawing.has_colors))
-        };
+        if let Some(before) = extent(self.parts()) {
+            self.camera.follow(drawing.extent.center - before.center);
+        }
+        let mut parts = self.shown.take().into_iter().chain(self.turns.drain(..));
+        // Colours chosen for a laser scan don't suit one with turns in HD.
+        let look = parts.find(|part| part.drawing.has_colors == drawing.has_colors);
+        let look = look.map(|part| part.look);
+        drop(parts);
+        let look =
+            look.unwrap_or_else(|| CloudLook::new(Shown::usual_coloring(drawing.has_colors)));
         let markers = markers.into_iter().map(|position| MapMarker {
             position,
             is_in_view: false,
@@ -126,10 +150,10 @@ impl ScanScene {
         Ok(())
     }
 
-    fn visible_cloud(&self) -> Option<&Shown> {
+    fn visible_clouds(&self) -> impl Iterator<Item = &Shown> {
         let is_visible = self.is_cloud_visible && self.is_folder_visible;
-        let shown = self.shown.as_ref().filter(|_| is_visible);
-        shown.filter(|shown| !shown.cloud.is_empty())
+        let parts = self.parts().filter(move |_| is_visible);
+        parts.filter(|shown| !shown.cloud.is_empty())
     }
 
     fn visible_markers(&self) -> &[MapMarker] {
@@ -141,12 +165,12 @@ impl ScanScene {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.visible_cloud().is_none() && self.visible_markers().is_empty()
+        self.visible_clouds().next().is_none() && self.visible_markers().is_empty()
     }
 
     pub fn show_all(&mut self) {
         self.follows = true;
-        let cloud = self.visible_cloud().map(|shown| shown.drawing.extent);
+        let cloud = extent(self.visible_clouds());
         let markers = self.visible_markers();
         let markers = (!markers.is_empty())
             .then(|| Extent::new(markers.iter().map(|marker| &marker.position)));
@@ -170,7 +194,7 @@ impl ScanScene {
         let markers = self.visible_markers().iter();
         let scene = Scene {
             place: Place::Main,
-            clouds: self.visible_cloud().into_iter().collect(),
+            clouds: self.visible_clouds().collect(),
             markers: markers.map(|m| marker_dot(m, is_scanning)).collect(),
             placement: Isometry3::identity(),
             guides,
@@ -187,8 +211,26 @@ impl ScanScene {
     }
 
     pub fn len(&self) -> Option<usize> {
-        self.shown.as_ref().map(|shown| shown.cloud.len())
+        let counts = self.parts().map(|part| part.cloud.len());
+        counts.reduce(|all, count| all + count)
     }
+}
+
+/// All of them together.
+fn extent<'a>(parts: impl Iterator<Item = &'a Shown>) -> Option<Extent> {
+    let extents = parts.map(|part| part.drawing.extent);
+    extents.reduce(|all, part| all.including(&part))
+}
+
+/// Keeps the look of the cloud that it replaces.
+fn replacing(
+    before: Option<Shown>,
+    uploader: &Uploader,
+    drawing: Drawing,
+) -> Result<Shown, TooManyPoints> {
+    let look = before.map(|shown| shown.look);
+    let look = look.unwrap_or_else(|| CloudLook::new(Shown::usual_coloring(drawing.has_colors)));
+    Shown::new(uploader, drawing, look)
 }
 
 /// While paused or finished, the scanner sees nothing.
