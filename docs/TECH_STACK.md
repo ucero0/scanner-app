@@ -109,7 +109,8 @@ scanner-app/
 │  ├─ part/         the scans of one part, as a tree on disk
 │  ├─ fusion/       merging, mesh, export
 │  ├─ cli/          test and diagnostic commands
-│  └─ app/          windows and 3D view
+│  ├─ app/          windows and 3D view
+│  └─ layers/       checks which crate uses which
 ├─ vendor/          SolidCraft's interface kit with its egui, unchanged
 └─ testdata/        short recordings and synthetic images
 ```

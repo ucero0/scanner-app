@@ -44,6 +44,8 @@ Rules:
 5. **Each file format has one owner:** clouds and later meshes (PLY, STL, OBJ) `fusion`, parts `part`, recordings and turn-scan folders `recording`, window settings `app`. No other crate reads or writes that format.
 6. **Crates hide their insides.** Modules are private, and `lib.rs` lists what others may use.
 
+`check.ps1` enforces rules 1 to 3 with [layers.rs](../crates/layers/tests/layers.rs), which has the same table and a list of today's gaps. A new crate needs a row in both. Rules 4 to 6 are inside crates, so a reviewer has to check them.
+
 ## Ports and adapters
 
 ```mermaid
@@ -143,7 +145,7 @@ sequenceDiagram
 
 ## What differs today
 
-Checked in the code on 2026-12-24. This list may only get shorter: remove a line when it is fixed.
+Checked in the code on 2026-12-24. This list may only get shorter: remove a line when it is fixed, also from `GAPS` in `layers.rs`.
 
 | Gap | Where |
 |---|---|
@@ -159,7 +161,6 @@ Checked in the code on 2026-12-24. This list may only get shorter: remove a line
 | `turntable` contains its Bluetooth adapter, and `Remote::connect` always uses it | `bluetooth.rs`, `remote.rs` |
 | Modules other than `main.rs` name an adapter | Most of `cli`, and `app` for types such as `Button` |
 | The general error types contain errors of `hidapi` and `windows` | `errors.rs` and `video.rs` in `crates/device`, `lib.rs` in `crates/turntable` |
-| No check stops a wrong dependency | `check.ps1` |
 
 ## What we don't copy
 

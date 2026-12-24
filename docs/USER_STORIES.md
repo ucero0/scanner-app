@@ -92,11 +92,11 @@ As a user, I want the code that can change my scanner to be proven correct, so t
 - [ ] Proven: reading USB replies and frame headers never crashes, for any bytes up to a stated length.
 - [ ] One command runs all proofs, and the guide says when to run it.
 
-### S-05 ⬜ P2: SolidCraft's architecture
+### S-05 🔨 P2: SolidCraft's architecture
 As a developer, I want the app built like SolidCraft, so that every part has one place, the window and the command line do the same, and both apps can be joined one day. *The target, its rules and today's gaps are in [ARCHITECTURE.md](ARCHITECTURE.md), decided 2026-12-24.*
 
 Each step is a change of its own. The app behaves the same after it, `check.ps1` passes, and the fixed gaps are removed from the document.
-- [ ] 1. **Check:** `check.ps1` fails on a dependency that the layers don't allow. Today's gaps are listed as exceptions, and that list may only get shorter.
+- [x] 1. **Check:** `check.ps1` fails on a dependency that the layers don't allow. Today's gaps are listed as exceptions, and that list may only get shorter. *It asks Cargo for every use, also in tests (2026-12-24).*
 - [ ] 2. **Scanner port:** the traits and general types are in `device-api`, without `hidapi` and `windows`, also in their errors. `recording` no longer uses `device`. [ADDING_A_SCANNER.md](ADDING_A_SCANNER.md) is updated.
 - [ ] 3. **Scanner passed in:** `scanning` gets the scanner and its video through the port `Scanners`, and no longer uses `device`.
 - [ ] 4. **Turntable port:** the Bluetooth part is in `turntable-bluetooth`, and `Remote` gets its `Link` passed in.
