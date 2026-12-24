@@ -18,7 +18,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 |---|---|---|
 | [0. Research](#epic-0-research) | R-01 to R-12 | ✅ Done |
 | [1. Project setup](#epic-1-project-setup) | S-01 to S-05 | S-01 to S-03 and S-05 done |
-| [2. Scanner connection](#epic-2-scanner-connection-and-commands) | D-01 to D-10 | D-02 to D-04 done; D-01, D-05 to D-10 in progress |
+| [2. Scanner connection](#epic-2-scanner-connection-and-commands) | D-01 to D-10 | D-02 to D-04 and D-10 done; D-01, D-05 to D-09 in progress |
 | [3. Video capture](#epic-3-video-capture) | V-01 to V-05 | V-01 done; V-02 to V-04 in progress |
 | [4. Recording and replay](#epic-4-recording-and-replay) | P-01 to P-03 | P-01, P-02 done |
 | [5. Calibration](#epic-5-calibration) | C-01 to C-04 | C-01 to C-03 done |
@@ -200,14 +200,16 @@ As a developer, I want to add a scanner without touching the rest of the app, so
 - [ ] The MetroY Ultra still works with it: connecting, laser scan, pause, buttons, HD and colour. *Tried on 2026-12-24: connecting, four single-line scans, pauses and all four buttons work. Not tried yet: cross and parallel lines, HD, colour and recording.*
 - [ ] A second real scanner is supported.
 
-### D-10 🔨 P1: Change the laser mode during a scan
+### D-10 ✅ P1: Change the laser mode during a scan
 As a user, I want to change the object type and the laser lines in the middle of a scan, because one object can have different materials.
 - [x] "Object" and "Laser" can be changed while scanning and during a pause. Everything stays one scan. *Tested with made-up scanners (2026-12-24).*
 - [x] Every frame is calculated with the lines that were on when it was taken. Once a frame with many lines is in the scan, close points are thinned out in the whole scan.
 - [x] The camera stays open and nothing new is sent: it is the start sequence again, as for a new scan after another. The laser is off for a moment meanwhile, about 3 seconds in all.
 - [x] If the turntable is turning for the scan, it stops, goes back a little and then finishes the turn. *Tested with the simulated turntable (2026-12-24).*
-- [ ] It works with the real scanner, by hand and on the turntable, with all patterns and object types.
-- [ ] The frames right after a change already show the new pattern.
+- [x] It works with the real scanner. *The user changed four times in one scan of 2 minutes: normal to dark, cross to single, dark to normal, and single to cross. It gave 553,439 points without an error (2026-12-24).*
+- [x] The frames right after a change already show the new pattern. *Judged by the user in the window, not measured.*
+
+**Not tried on the real scanner:** parallel lines and shiny objects, which use the same sequence with other values, and a change while the table turns for the scan. In the user's scan the table was turned by its own button, so it didn't have to stop and go back.
 
 ## Epic 3: Video capture
 

@@ -228,7 +228,7 @@ Other controls in its laser window:
 | Pause | `0xb04 0`. The app checks in the pictures that the laser is off, then sends `0xb01 0`. If it can't tell, it closes the camera |
 | Continue | `0xb01 1` → `0xb04 1` |
 | After a lost connection | Open the camera and send the whole start sequence again |
-| Change the pattern or object | Stop sequence, then the whole start sequence, with the camera open. Takes about 2.7 seconds. The same commands run between two scans ✅, but not yet tried in the middle of one ❓ |
+| Change the pattern or object | Stop sequence, then the whole start sequence, with the camera open. Takes about 2.7 seconds. Works between two scans and in the middle of one ✅ (2026-12-24, single and cross, normal and dark) |
 
 ### Stop sequence ✅
 
