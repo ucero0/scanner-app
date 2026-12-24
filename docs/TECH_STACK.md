@@ -88,6 +88,13 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Each device
 | Formal verification of safety-critical parts (planned, S-04) | `kani-verifier`, in Ubuntu under WSL | 0.68.0 |
 | Speed measurement | `criterion` | 0.8.2 |
 
+### Release
+
+| Need | Tool | Version | Notes |
+|---|---|---|---|
+| Build and publish | GitHub Actions, `windows-2025` | – | `.github/workflows/release.yml`, see [RELEASING.md](RELEASING.md). It uses the Rust version above: change both together |
+| Licences of all libraries | `cargo-about` | 0.9.3 | Only for packaging, not part of the app. The version is also in the workflow |
+
 **Python with OpenCV and Open3D** may be used as a development tool to compare results. It won't be part of the app.
 
 ## Project layout
@@ -114,6 +121,7 @@ scanner-app/
 │  ├─ cli/          the same commands as text, and diagnostics
 │  ├─ app/          windows and 3D view
 │  └─ layers/       checks which crate uses which
+├─ packaging/       builds and packs a release
 ├─ vendor/          SolidCraft's interface kit with its egui, unchanged
 └─ testdata/        short recordings and synthetic images
 ```

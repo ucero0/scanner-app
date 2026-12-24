@@ -8,7 +8,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 
 **Decided:** the app supports **both turntable and handheld** scanning (2026-12-21). Turntable comes first, because it can work with single-line mode alone and doesn't need `metroExtra.bin`, which was decoded later.
 
-**Also decided:** the app is for **personal use on this PC**, so installer and sharing work is low priority.
+**Also decided:** the app is for **personal use on this PC**, so installer and sharing work is low priority. Releases on GitHub and updates in the app were added on 2026-12-24 (Q-04, Q-05).
 
 **Assumptions, not yet confirmed:** standalone Windows app, reflective markers for tracking, one scanner.
 
@@ -28,7 +28,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [9. App interface](#epic-9-app-interface) | U-01 to U-12 | U-09 to U-11 done, U-01 to U-06 and U-12 in progress |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | M-01, M-02 in progress |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-04 | H-01 to H-03 in progress, H-04 ⬜ |
-| [12. Release](#epic-12-release) | Q-01 to Q-03 | ⬜ |
+| [12. Release](#epic-12-release) | Q-01 to Q-05 | Q-04 in progress |
 | [13. Several positions](#epic-13-several-positions) | A-01 to A-10 | A-01, A-02 and A-04 to A-06 and A-08 done, A-03, A-07 and A-10 in progress |
 
 ## Milestones
@@ -640,6 +640,8 @@ What we know: the scanner sends HD as a running video of about 8 frames per seco
 
 ### Q-01 ⬜ P3: Installer
 As a user, I want to install the app without developer tools.
+- [ ] Only the app's window opens. *Today a black text window opens beside it, because the program is built as a console program (seen 2026-12-24).*
+- [ ] The work is saved in a sensible folder, see [UPDATES.md](UPDATES.md#work-folder-of-an-installed-copy).
 
 ### Q-02 ⬜ P3: Problem report
 As a user, I want to export logs, so that problems can be diagnosed.
@@ -650,6 +652,25 @@ As a user, I want to export logs, so that problems can be diagnosed.
 
 As a developer, I want the licences of all libraries checked before sharing the app.
 - [ ] The Revo Scan licence terms have been read.
+- [ ] This project has a licence of its own. *Without one, others may not use the code, even if it is public.*
+
+### Q-04 🔨 P2: Releases from a tag
+As a developer, I want a version tag to build and publish the app, so that every release is made the same way and is checked first. *How: [RELEASING.md](RELEASING.md).*
+- [x] A tag that doesn't match the version in `Cargo.toml` is refused. *Tried with right and wrong tags (2026-12-24).*
+- [x] The zip holds only the program, its licences, a short text and an empty `scans` folder. *Packed from a fresh clone, unpacked elsewhere and started on this PC. The program doesn't contain the serial number (2026-12-24).*
+- [x] A library with a licence that is not on our list stops the packaging.
+- [ ] `check.ps1` passes on GitHub's Windows, which first needs Media Foundation.
+- [ ] A pushed tag publishes the release with the zip and `SHA256SUMS.txt`.
+- [ ] The zip starts on a PC without developer tools.
+
+### Q-05 ⬜ P2: Updates in the app
+As a user, I want the app to offer me a new version, so that I don't have to look for it. *The proposal is in [UPDATES.md](UPDATES.md). It is not agreed yet, and needs a public place for the releases.*
+- [ ] A newer release shows a button in the title bar, with its notes, and can be skipped or put off.
+- [ ] Nothing is downloaded or replaced without a click.
+- [ ] Nothing starts or goes on during a scan, with the camera open or while the table moves.
+- [ ] A download with a wrong SHA-256 or signature is deleted, and the old version stays.
+- [ ] Scans, recordings, parts, settings and logs are still there after an update.
+- [ ] If replacing fails halfway, the old version still starts.
 
 ## Epic 13: Several positions
 

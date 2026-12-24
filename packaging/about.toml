@@ -1,0 +1,21 @@
+# Which licences the libraries in the released program may have (story Q-04).
+# `package.ps1` stops when a library has another one, so that somebody reads it
+# before it is added here.
+accepted = [
+    # First, because its text needs no names filled in.
+    "Apache-2.0",
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+targets = ["x86_64-pc-windows-msvc"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# Our own crates.
+private = { ignore = true }

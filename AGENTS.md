@@ -19,6 +19,8 @@ The `research/` folder is **not in Git**, because it holds decompiled code and t
 | Libraries, versions, project layout, technical rules | [docs/TECH_STACK.md](docs/TECH_STACK.md) |
 | Everything about the MetroY Ultra: commands, scan modes, data, calibration, results | [docs/devices/METROY_ULTRA.md](docs/devices/METROY_ULTRA.md) |
 | How to support another scanner | [docs/ADDING_A_SCANNER.md](docs/ADDING_A_SCANNER.md) |
+| How a release is made, and what is in it | [docs/RELEASING.md](docs/RELEASING.md) |
+| Updates in the app (a proposal, not agreed yet) | [docs/UPDATES.md](docs/UPDATES.md) |
 | Optics, tracking and surface algorithms | [docs/ALGORITHMS.md](docs/ALGORITHMS.md) |
 | Everything known about the SDK and scanner | [research/RevoScan_SDK_Reference.md](research/RevoScan_SDK_Reference.md) (long: use the sections below) |
 | The turntable's commands | [docs/devices/TURNTABLE.md](docs/devices/TURNTABLE.md) |
@@ -129,3 +131,6 @@ Use the strongest check that is worth its cost:
 | Give a part its own origin: largest flat face down, zero under its middle or on its round axis | `cargo run --release -p cli -- part origin <part folder>`, with `--reset` to undo it |
 | Open the window with the 3D view | `cargo run --release -p app`, optionally with a PLY file, a part folder or a recording to play. New parts are saved in `projects/`, which is not in Git. **Laser on** if "Scanner" is chosen and started |
 | Play a recording | `cargo run --release -p cli -- replay <folder>` |
+| Build and pack a release on this PC, without publishing (needs `cargo-about`) | `pwsh -NoProfile -File packaging/package.ps1` |
+| Rehearse a release on GitHub, without publishing | `gh workflow run release.yml --ref main` |
+| Publish a release (**public: ask the user first**) | Push a version tag, see [docs/RELEASING.md](docs/RELEASING.md) |
