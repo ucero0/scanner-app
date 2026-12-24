@@ -21,7 +21,7 @@ use solidcraft_ui_kit::{self as ui_kit, SHELL_GAP, window_chrome};
 use turntable::{Connect, Status};
 
 use crate::browser_panel::{
-    Action, BrowserPanel, Choice, Feature, Item, Line, Owner, bodies_line, origin_lines,
+    self, Action, BrowserPanel, Choice, Feature, Item, Line, Owner, bodies_line, origin_lines,
 };
 use crate::buttons::{Dial, Reaction, react};
 use crate::camera::{Camera, Side};
@@ -1012,7 +1012,10 @@ impl Viewer {
                 let scan = self.session.scan();
                 let range = scan.range();
                 let working = scan.model().working_distance();
-                distance_gauge::draw(ui.painter(), free, progress, &range, &working);
+                // The Browser is on the left, and the cards open on the right.
+                let left = browser_panel::WIDTH + 3.0 * SHELL_GAP;
+                let beside = Rect::from_min_max(view.min + vec2(left, SHELL_GAP), free.max);
+                distance_gauge::draw(ui.painter(), beside, progress, &range, &working);
                 tracking_warning::draw(ui.painter(), free, progress);
             }
         }
