@@ -671,7 +671,7 @@ As a user, I want the app to offer me a new version, so that I don't have to loo
 - [x] A download with a wrong SHA-256 or signature is deleted, and the old version stays.
 - [x] Scans, recordings, parts, settings and logs are still there after an update. *Also in the trial.*
 - [x] If replacing fails halfway, the old version is back in its place.
-- [ ] Releases are signed. *The app and the workflow are ready. The owner has to make the key, see [RELEASING.md](RELEASING.md#signing).*
+- [ ] Releases are signed. *The key is made, and the app accepts a signature by it (2026-12-24). The job on GitHub has not run yet, see [RELEASING.md](RELEASING.md#signing).*
 - [ ] A release with the updater updates itself to the next one. *0.1.0 has none yet.*
 
 ## Epic 13: Several positions

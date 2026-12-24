@@ -82,7 +82,6 @@ jobs:
   # The only job that sees the signing key. It runs none of our code or that of libraries.
   sign:
     name: Sign
-    if: github.event_name == 'push'
     needs: package
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -100,6 +99,7 @@ jobs:
       - name: Sign the list of files
         env:
           SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          # In a rehearsal this is the branch, so the app never accepts that signature.
           TAG: ${{ github.ref_name }}
         run: |
           public_key=$(grep -oE 'RW[A-Za-z0-9+/]{54}' crates/update/src/key.rs || true)

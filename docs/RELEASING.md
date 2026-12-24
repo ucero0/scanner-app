@@ -32,7 +32,7 @@ A version such as `0.2.0-rc.1` becomes a pre-release, which is never offered as 
 | `version` | Refuses a tag that isn't `v` and the version in `Cargo.toml` | No |
 | `check` | `check.ps1`: format, lint and all tests that need no scanner | No |
 | `package` | [package.ps1](../packaging/package.ps1): collects the licences, builds with `--locked`, packs | No |
-| `sign` | Signs `SHA256SUMS.txt`, see [Signing](#signing). Only for a tag | No, and it runs no code from the project or its libraries |
+| `sign` | Signs `SHA256SUMS.txt`, see [Signing](#signing). In a rehearsal the signature names the branch, so the app never accepts it | No, and it runs no code from the project or its libraries |
 | `publish` | Checks the files again and creates the release. Only for a tag, and only if all others passed | Yes, and it runs no code from the project or its libraries |
 
 - Actions are pinned to a commit, because a tag of somebody else can be moved.
@@ -44,7 +44,7 @@ A version such as `0.2.0-rc.1` becomes a pre-release, which is never offered as 
 |---|---|
 | `scanner-app-<version>-windows-x64-portable.zip` | `scanner-app.exe`, a short `README.txt`, the licences, and an empty folder `scans` |
 | `SHA256SUMS.txt` | The SHA-256 of the zip, as in SolidCraft's releases |
-| `SHA256SUMS.txt.minisig` | Its signature, once there is a key |
+| `SHA256SUMS.txt.minisig` | Its signature |
 
 **The app needs exactly these names** to update itself (`crates/update/src/release.rs`). Don't change them.
 
@@ -58,9 +58,9 @@ A version such as `0.2.0-rc.1` becomes a pre-release, which is never offered as 
 
 Without a key, whoever takes over the GitHub account could offer a changed program, and the app would install it. With a key, the app refuses everything that is not signed with it.
 
-**There is no key yet.** Only the owner should make it, on their own PC, with [minisign](https://jedisct1.github.io/minisign/). Never put the secret key in Git or in a chat.
+**The key was made on 2026-12-24**, and its public half is in `crates/update/src/key.rs`. The secret half belongs to the owner. This is how to make another one, on the owner's PC, with [minisign](https://jedisct1.github.io/minisign/). Never put the secret key in Git or in a chat.
 
-1. Make the key. `-E` is needed: without it, version 2 makes a new kind of key that the `minisign` on GitHub's Ubuntu 24.04 can't use. `-W` leaves out the password, because GitHub can't type one:
+1. Make the key. `-E` is needed: without it, version 2 of the program makes a new kind of key that the `minisign` on GitHub's Ubuntu 24.04 can't use. `-W` leaves out the password, because GitHub can't type one:
 
    ```powershell
    minisign -G -E -W -p minisign.pub -s minisign.key
@@ -76,7 +76,7 @@ Without a key, whoever takes over the GitHub account could offer a changed progr
 
 - From then on, a release without the secret fails in the job `sign`, and so does one whose secret doesn't fit the public key.
 - **If the key is lost,** installed copies can't update any more. They must be replaced once by hand with a version that has a new key.
-- The job `sign` with a real key has not run yet. A rehearsal doesn't sign.
+- The job `sign` has not run on GitHub yet (2026-12-24). Rehearse before the next release.
 
 ## Try the packaging on this PC
 
