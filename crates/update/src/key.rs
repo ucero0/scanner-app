@@ -1,4 +1,5 @@
 /// The key that releases are signed with, the second line of `minisign.pub`.
-/// `None` until there is one: then only the SHA-256 over HTTPS protects an update.
+/// With `None`, only the SHA-256 over HTTPS would protect an update.
 /// See "Signing" in `docs/RELEASING.md`. The release workflow reads this file too.
-pub const PUBLIC_KEY: Option<&str> = None;
+pub const PUBLIC_KEY: Option<&str> =
+    Some("RWSsRg704PJlkRyxvcOelbfvwvZ/1EolAUBXWN49FWRa0RHOQitCAo3I");

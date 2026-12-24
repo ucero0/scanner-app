@@ -86,6 +86,12 @@ RUT0sXJDD0fpFSZ131ev7llv66ebpnX73YLTOLNaw5DnWZu/KHz4KvFQ964D9gdr7vOIEuH/dnAhPA/V
 trusted comment: Scanner v0.2.0
 e5JZqSfSKSYhmgWDpyI3secHcUewLIAhjkLBLnIuDvzZ2GR/fkql8X8mnWjWBuWM18gQSZzMYrm89hHKifsRCg==";
 
+    /// With a wrong key, no copy of the app could ever update itself again.
+    #[test]
+    fn the_key_of_the_app_can_be_read() {
+        assert!(crate::PUBLIC_KEY.is_some_and(|key| PublicKey::from_base64(key).is_ok()));
+    }
+
     #[test]
     fn a_signature_counts_only_for_its_list_its_version_and_its_key() {
         let sums = "a".repeat(64) + "  scanner-app-0.2.0-windows-x64-portable.zip\n";

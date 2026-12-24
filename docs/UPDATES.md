@@ -40,9 +40,9 @@ Only the program and its licences are replaced. `scans/`, `recordings/`, `projec
 | Check | Protects against |
 |---|---|
 | HTTPS and the SHA-256 from `SHA256SUMS.txt` | Damaged or incomplete downloads |
-| Signature of `SHA256SUMS.txt`, with the public key in the app (**no key yet**) | A stolen GitHub account: whoever can replace the zip can also replace the SHA-256 beside it, but has no key |
+| Signature of `SHA256SUMS.txt`, with the public key in the app (since the version after 0.1.0) | A stolen GitHub account: whoever can replace the zip can also replace the SHA-256 beside it, but has no key |
 
-This program controls a laser and a motor, so the signature is worth it. The app and the workflow are ready for it, but only the owner can make the key, see [Signing](RELEASING.md#signing). **Until then, only HTTPS and the SHA-256 protect an update.** The signature names the version, so an old release can't be offered as a new one.
+This program controls a laser and a motor, so the signature is worth it. See [Signing](RELEASING.md#signing). The app refuses a release that is not signed with the owner's key. The signature names the version, so an old release can't be offered as a new one.
 
 ### Where the code goes
 
