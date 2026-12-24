@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use anyhow::{Result, bail};
 use clap::Subcommand;
-use turntable::{BluetoothLink, TiltAngle, TiltSpeed, TurnAngle, TurnSpeed, Turntable};
+use turntable::{TiltAngle, TiltSpeed, TurnAngle, TurnSpeed, Turntable};
+use turntable_bluetooth::BluetoothLink;
 
 const INTERVAL: Duration = Duration::from_millis(50);
 

@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Ui};
 use solidcraft_ui_kit::{self as ui_kit, Button, Slider};
-use turntable::{Remote, State, Status, TiltAngle, TiltSpeed, TurnAngle, TurnSpeed};
+use turntable::{Connect, Remote, State, Status, TiltAngle, TiltSpeed, TurnAngle, TurnSpeed};
 
 use crate::controller::{Controller, Phase};
 use crate::forms;
@@ -14,6 +14,7 @@ const TURN_SECONDS: f64 = 60.0;
 
 pub struct TurntablePanel {
     context: egui::Context,
+    connect: Connect,
     remote: Option<Remote>,
     scan: Option<TableScan>,
     /// Start, Pause, Resume and Stop of a scan count for the table too.
@@ -26,9 +27,10 @@ pub struct TurntablePanel {
 }
 
 impl TurntablePanel {
-    pub fn new(context: egui::Context) -> Self {
+    pub fn new(context: egui::Context, connect: Connect) -> Self {
         Self {
             context,
+            connect,
             remote: None,
             scan: None,
             is_used: false,
@@ -162,7 +164,9 @@ impl TurntablePanel {
             // The old connection must be gone first.
             self.remote = None;
             let context = self.context.clone();
-            self.remote = Some(Remote::connect(move || context.request_repaint()));
+            self.remote = Some(Remote::connect(self.connect, move || {
+                context.request_repaint()
+            }));
         }
     }
 

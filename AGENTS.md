@@ -39,7 +39,7 @@ The app follows SolidCraft's architecture: a layered modular monolith with ports
 - **What a user can do is a typed command in `engine`,** never logic in a panel, a button or `cli`. Commands don't ask questions or open windows, and they state whether they light the laser or move the table.
 - **The engine is not a safety check.** Limits stay where commands are sent to the device, see below.
 
-**The code is on its way there** (story S-05): `engine` and `turntable-bluetooth` don't exist yet.
+**The code is on its way there** (story S-05): `engine` doesn't exist yet.
 
 - Don't add to the gaps listed in the document. Put new logic where it can move easily: in a module without `egui` and without direct hardware calls.
 - Move existing code only as a step of S-05, not along with other work. A step changes no behaviour.

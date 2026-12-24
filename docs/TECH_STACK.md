@@ -100,7 +100,8 @@ scanner-app/
 │  ├─ device-api/   general traits, frames, settings and errors of a scanner
 │  ├─ device/       scanners: list of models, USB and video
 │  │  └─ src/metroy_ultra/  all that is only for the MetroY Ultra
-│  ├─ turntable/    turntable commands over Bluetooth
+│  ├─ turntable/    turntable commands, with a simulated one for tests
+│  ├─ turntable-bluetooth/  the connection to the real turntable
 │  ├─ recording/    record and replay sessions
 │  ├─ calibration/  camparam.yaml, metroExtra.bin, rectification
 │  ├─ recon/        lines, markers, matching, 3D points
@@ -116,7 +117,7 @@ scanner-app/
 └─ testdata/        short recordings and synthetic images
 ```
 
-Only `device` and `turntable` touch hardware; with S-05, the Bluetooth part of `turntable` gets a crate of its own. Everything else also works from a recording.
+Only `device` and `turntable-bluetooth` touch hardware. Everything else also works from a recording.
 
 ## Data flow
 

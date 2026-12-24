@@ -26,6 +26,7 @@ recording.workspace = true
 scanning.workspace = true
 tracking.workspace = true
 turntable.workspace = true
+turntable-bluetooth.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]

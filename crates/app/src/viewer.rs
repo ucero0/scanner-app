@@ -10,6 +10,7 @@ use eframe::egui_wgpu::{RenderState, depth_format_from_bits};
 use scanning::Progress;
 use solidcraft_theme::Tokens;
 use solidcraft_ui_kit::{self as ui_kit, SHELL_GAP, window_chrome};
+use turntable::Connect;
 
 use crate::browser_panel::{
     Action, BrowserPanel, Choice, Feature, Item, Line, Owner, bodies_line, origin_lines,
@@ -70,6 +71,7 @@ impl Viewer {
     pub fn new(
         context: &eframe::CreationContext<'_>,
         scanners: Arc<dyn Scanners>,
+        connect_turntable: Connect,
         file: Option<PathBuf>,
         problem: Option<anyhow::Error>,
     ) -> Result<Self, &'static str> {
@@ -88,7 +90,7 @@ impl Viewer {
             parts: Vec::new(),
             path: None,
             controller: Controller::new(context.egui_ctx.clone(), remote.clone(), scanners),
-            turntable: TurntablePanel::new(context.egui_ctx.clone()),
+            turntable: TurntablePanel::new(context.egui_ctx.clone(), connect_turntable),
             part: PartPanel::new(context.egui_ctx.clone()),
             remote,
             presses,

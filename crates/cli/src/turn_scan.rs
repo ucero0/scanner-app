@@ -14,7 +14,8 @@ use device_api::{DepthSize, FullFieldBrightness, RawFrame};
 use fusion::write_colored_ply;
 use scanning::{DepthCalibration, Stop, join_shots};
 use tracking::MarkerSettings;
-use turntable::{BluetoothLink, TurnAngle, TurnSpeed, Turntable};
+use turntable::{TurnAngle, TurnSpeed, Turntable};
+use turntable_bluetooth::BluetoothLink;
 
 use crate::calibration_folder::{self, read_file as read};
 use crate::shots::{ShotCamera, read_calibration};

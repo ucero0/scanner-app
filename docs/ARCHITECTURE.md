@@ -28,7 +28,7 @@ It is a **layered modular monolith**: one program, made of crates with clear bor
 | | `alignment` | Fits scans of a moved object together | `recon` |
 | | `turntable` | Approved turntable commands, their logic, and the port `Link` | – |
 | **L1** Adapters | `device` | Scanners over USB and video, one folder per model | `device-api`, `calibration` |
-| | `turntable-bluetooth` 🆕 | `Link` over Bluetooth | `turntable` |
+| | `turntable-bluetooth` | `Link` over Bluetooth | `turntable` |
 | **L0** Basics | `device-api` | The scanner's ports, and general frames, settings and errors | `calibration` |
 | | `calibration` | Camera geometry | – |
 | | `fusion` | Clouds, merging, later meshes, and their files | – |
@@ -155,9 +155,7 @@ Checked in the code on 2026-12-24. This list may only get shorter: remove a line
 | `Command` covers the ribbon only. Cards and panels call the controller, desk or turntable directly | `scan_card.rs`, `part_panel.rs`, `turntable_panel.rs`, `react_to_browser` in `viewer.rs` |
 | `cli` reads and writes the turn-scan folders itself | `turn_scan.rs`, `full_field.rs` in `crates/cli/src/` |
 | `cli` runs its scans and part commands separately from the window | `turn_scan.rs`, `scan.rs`, `part.rs` in `crates/cli/src/` |
-| `turntable` contains its Bluetooth adapter, and `Remote::connect` always uses it | `bluetooth.rs`, `remote.rs` |
 | Modules other than `main.rs` name an adapter | Most of `cli`, and `controller.rs` and `loading.rs` in `app` |
-| The turntable's error type contains an error of `windows` | `lib.rs` in `crates/turntable` |
 
 ## What we don't copy
 

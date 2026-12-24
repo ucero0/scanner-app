@@ -11,4 +11,3 @@ workspace = true
 [dependencies]
 thiserror.workspace = true
 tracing.workspace = true
-windows = { workspace = true, features = ["Devices_Bluetooth", "Devices_Bluetooth_Advertisement", "Devices_Bluetooth_GenericAttributeProfile", "Foundation", "Foundation_Collections", "Storage_Streams"] }

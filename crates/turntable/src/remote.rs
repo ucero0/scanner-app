@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use crate::TurntableError;
 use crate::command::{TiltAngle, TiltSpeed, TurnAngle, TurnSpeed};
 use crate::table::{Link, TurnEnd, Turntable};
-use crate::{BluetoothLink, TurntableError};
 
 /// How long a request may have to wait before the thread sees it.
 const INTERVAL: Duration = Duration::from_millis(30);
@@ -59,12 +59,10 @@ pub struct Remote {
 }
 
 impl Remote {
-    /// Starts connecting. `on_change` is called whenever the status changes.
-    pub fn connect(on_change: impl Fn() + Send + 'static) -> Self {
-        Self::connect_with(BluetoothLink::connect, on_change)
-    }
-
-    fn connect_with<L: Link>(
+    /// Starts connecting. `connect` runs on the new thread and gives up once the
+    /// function it gets returns `false`. `on_change` is called whenever the
+    /// status changes.
+    pub fn connect<L: Link>(
         connect: impl FnOnce(&dyn Fn() -> bool) -> Result<L, TurntableError> + Send + 'static,
         on_change: impl Fn() + Send + 'static,
     ) -> Self {
@@ -226,7 +224,9 @@ mod tests {
 
     fn remote() -> (Remote, Switches) {
         let (simulator, switches) = Simulator::new();
-        (Remote::connect_with(|_| Ok(simulator), || {}), switches)
+        // Boxed, as the window gets the real one.
+        let connect = |_: &dyn Fn() -> bool| Ok(Box::new(simulator) as Box<dyn Link>);
+        (Remote::connect(connect, || {}), switches)
     }
 
     fn wait_for(remote: &Remote, is_there: impl Fn(&Status) -> bool) -> Status {
@@ -293,7 +293,7 @@ mod tests {
     #[test]
     fn connecting_can_be_cancelled() {
         let start = Instant::now();
-        let remote = Remote::connect_with(
+        let remote = Remote::connect(
             |is_wanted| -> Result<Simulator, _> {
                 while is_wanted() {
                     thread::sleep(Duration::from_millis(1));

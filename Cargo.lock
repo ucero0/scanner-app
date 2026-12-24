@@ -267,6 +267,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "turntable",
+ "turntable-bluetooth",
 ]
 
 [[package]]
@@ -777,6 +778,7 @@ dependencies = [
  "tracing-subscriber",
  "tracking",
  "turntable",
+ "turntable-bluetooth",
 ]
 
 [[package]]
@@ -4007,6 +4009,13 @@ version = "0.1.0"
 dependencies = [
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "turntable-bluetooth"
+version = "0.1.0"
+dependencies = [
+ "turntable",
  "windows 0.101.0",
 ]
 

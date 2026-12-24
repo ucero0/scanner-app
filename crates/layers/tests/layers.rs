@@ -20,6 +20,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("turntable", &[]),
     // Adapters
     ("device", &["calibration", "device-api"]),
+    ("turntable-bluetooth", &["turntable"]),
     // Data on disk
     ("part", &["alignment", "fusion", "tracking"]),
     ("recording", &["device-api"]),
@@ -46,6 +47,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "recording",
             "scanning",
             "turntable",
+            "turntable-bluetooth",
         ],
     ),
     (
@@ -62,6 +64,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "scanning",
             "tracking",
             "turntable",
+            "turntable-bluetooth",
         ],
     ),
     // This check
@@ -69,7 +72,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
 ];
 
 /// Libraries that reach hardware, and the crates that may use them.
-const HARDWARE: (&[&str], &[&str]) = (&["hidapi", "windows"], &["device"]);
+const HARDWARE: (&[&str], &[&str]) = (&["hidapi", "windows"], &["device", "turntable-bluetooth"]);
 
 /// Libraries that draw, and the crates that may use them. SolidCraft's kit
 /// counts too.
@@ -81,7 +84,7 @@ const KIT: &str = "solidcraft-";
 
 /// Uses from before the architecture was decided. This list may only get
 /// shorter.
-const GAPS: &[(&str, &str)] = &[("turntable", "windows")];
+const GAPS: &[(&str, &str)] = &[];
 
 /// Which crate uses which other one, also only in its tests.
 type Use = (String, String);

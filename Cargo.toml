@@ -43,6 +43,7 @@ recording = { path = "crates/recording" }
 scanning = { path = "crates/scanning" }
 tracking = { path = "crates/tracking" }
 turntable = { path = "crates/turntable" }
+turntable-bluetooth = { path = "crates/turntable-bluetooth" }
 
 # SolidCraft's interface kit (vendor/README.md).
 solidcraft-theme = { path = "vendor/solidcraft/crates/theme" }

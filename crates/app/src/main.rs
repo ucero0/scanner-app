@@ -45,10 +45,16 @@ use anyhow::{Result, anyhow};
 use device::UsbScanners;
 use eframe::egui;
 
+use turntable::{Link, TurntableError};
+use turntable_bluetooth::BluetoothLink;
 use viewer::Viewer;
 
 /// Bits per pixel for sorting points by distance.
 const DEPTH_BITS: u8 = 32;
+
+fn connect_turntable(is_wanted: &dyn Fn() -> bool) -> Result<Box<dyn Link>, TurntableError> {
+    Ok(Box::new(BluetoothLink::connect(is_wanted)?))
+}
 
 fn main() -> Result<()> {
     // The app is still useful without a log.
@@ -71,7 +77,13 @@ fn main() -> Result<()> {
             let scanners = Arc::new(UsbScanners);
             let window = context.egui_ctx.clone();
             ctrlc::set_handler(move || window.send_viewport_cmd(egui::ViewportCommand::Close))?;
-            Ok(Box::new(Viewer::new(context, scanners, file, log_problem)?))
+            Ok(Box::new(Viewer::new(
+                context,
+                scanners,
+                connect_turntable,
+                file,
+                log_problem,
+            )?))
         }),
     )
     .map_err(|e| anyhow!("could not open the window: {e}"))
