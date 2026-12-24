@@ -14,7 +14,7 @@ const OLD_NAME: &str = "scanner-old.log";
 /// A larger log is set aside at the start, replacing the one before it.
 const MAX_BYTES: u64 = 5_000_000;
 /// Our own messages, and only problems from the libraries.
-const FILTER: &str = "warn,app=info,scanning=info,device=info";
+const FILTER: &str = "warn,app=info,engine=info,scanning=info,device=info";
 
 /// Adds to the log in a folder beside the saved scans.
 pub fn start() -> Result<()> {

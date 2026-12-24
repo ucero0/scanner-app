@@ -8,6 +8,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# A stand-in for the turntable, for tests.
+simulator = []
+
 [dependencies]
 thiserror.workspace = true
 tracing.workspace = true

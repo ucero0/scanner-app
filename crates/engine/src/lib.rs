@@ -10,6 +10,8 @@ mod job;
 pub mod library;
 mod notice;
 mod part_desk;
+mod table;
+mod table_scan;
 
 use std::sync::Arc;
 
@@ -18,6 +20,8 @@ pub use errors::EngineError;
 pub use job::{Message, Source};
 pub use notice::Notice;
 pub use part_desk::{Body, Desk, NewScan, News, Task};
+pub use table::Table;
+pub use table_scan::FULL_TURN;
 
 /// Tells the program that there is news to ask for. It is called from any
 /// thread, so it must not wait for anything.

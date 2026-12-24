@@ -25,7 +25,6 @@ mod scan_scene;
 mod scan_strip;
 mod scene;
 mod status_bar;
-mod table_scan;
 mod timeline;
 mod title_bar;
 mod tracking_warning;

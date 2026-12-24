@@ -2,7 +2,7 @@
 //! the protocol description, including the odd angles and the missing `;`.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::TurntableError;
@@ -68,7 +68,7 @@ pub struct Switches(Arc<Mutex<Shared>>);
 
 impl Switches {
     fn lock(&self) -> MutexGuard<'_, Shared> {
-        self.0.lock().unwrap()
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn sent(&self) -> Vec<String> {
@@ -137,10 +137,11 @@ impl Simulator {
     }
 
     fn answer(&mut self, message: &str) -> String {
-        let (name, value) = message.trim_end_matches(';').split_once('=').map_or_else(
-            || (message.trim_end_matches(';'), 0.0),
-            |(name, value)| (name, value.parse().unwrap()),
-        );
+        let message = message.trim_end_matches(';');
+        let (name, value) = message.split_once('=').unwrap_or((message, "0"));
+        let Ok(value) = value.parse() else {
+            return "+FAIL,ERR=001;".to_owned();
+        };
         match name {
             "+QR,VERSION" => return "+DATA=HW.V0.02,SW.V3.28;".to_owned(),
             "+QT,CHANGEANGLE" => return format!("+DATA={:.1};", self.turn.angle() % 360.0),

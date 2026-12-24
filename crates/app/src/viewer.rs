@@ -8,13 +8,13 @@ use device_api::{Button, Scanners};
 use eframe::egui::{self, Align2, Id, Rect, Ui, vec2};
 use eframe::egui_wgpu::{RenderState, depth_format_from_bits};
 use engine::library::{self, Entry, Kind};
-use engine::{Controller, Message, Phase, Source};
+use engine::{Controller, Message, Phase, Source, Table};
 use fusion::Cloud;
 use nalgebra::Point3;
 use scanning::Progress;
 use solidcraft_theme::Tokens;
 use solidcraft_ui_kit::{self as ui_kit, SHELL_GAP, window_chrome};
-use turntable::Connect;
+use turntable::{Connect, Status};
 
 use crate::browser_panel::{
     Action, BrowserPanel, Choice, Feature, Item, Line, Owner, bodies_line, origin_lines,
@@ -49,6 +49,7 @@ pub struct Viewer {
     controller: Controller,
     /// The finished or opened scan, on its way to the graphics card.
     preparing: Preparing<Arc<Cloud>, (Drawing, Vec<Point3<f32>>)>,
+    table: Table,
     turntable: TurntablePanel,
     part: PartPanel,
     /// For the simulated buttons. The controller has one for the real ones.
@@ -102,7 +103,8 @@ impl Viewer {
             preparing: Preparing::new(context.egui_ctx.clone(), |cloud| {
                 (Drawing::new(&cloud, 0.0), cloud.markers.clone())
             }),
-            turntable: TurntablePanel::new(context.egui_ctx.clone(), connect_turntable),
+            table: Table::new(wake(&context.egui_ctx), connect_turntable),
+            turntable: TurntablePanel::new(),
             part: PartPanel::new(context.egui_ctx.clone()),
             remote,
             presses,
@@ -199,7 +201,7 @@ impl Viewer {
 
     fn show_new_scan(&mut self) {
         self.make_room();
-        self.turntable.scan_started(self.controller.source());
+        self.table.scan_started(self.controller.source());
     }
 
     /// Whoever wants a new scan wants to see it, and not the part or what
@@ -327,8 +329,8 @@ impl Viewer {
             Command::Stop => self.controller.stop(),
             Command::Save => self.save(),
             Command::Press(button) => self.remote.press(button),
-            Command::UseTurntable => self.turntable.use_or_not(),
-            Command::StopTurntable => self.turntable.stop(),
+            Command::UseTurntable => self.table.use_or_not(),
+            Command::StopTurntable => self.table.stop(),
             Command::Toggle(card) => {
                 self.card = (self.card.as_ref() != Some(&card)).then_some(card);
             }
@@ -450,7 +452,7 @@ impl Viewer {
                 tools: vec![
                     Tool::new(Command::UseTurntable, "Use Turntable", "turntable")
                         .enabled(is_ready)
-                        .on(self.turntable.is_used()),
+                        .on(self.table.is_used()),
                     self.card_tool(Card::Turntable, "Move Table", "orbit"),
                 ],
             },
@@ -715,7 +717,7 @@ impl Viewer {
         let mut is_done = false;
         let is_closed = window.show_body(context, |ui| match &card {
             Card::Scan => scan_card::rows(ui, &mut self.controller),
-            Card::Turntable => self.turntable.rows(ui),
+            Card::Turntable => self.turntable.rows(ui, &mut self.table),
             Card::NewPart => {
                 if self.part.new_part_rows(ui) {
                     self.show_part();
@@ -849,7 +851,7 @@ impl Viewer {
         Strip {
             phase: self.controller.phase(),
             laser: self.controller.laser_light(),
-            is_table_moving: self.turntable.is_moving(),
+            is_table_moving: self.table.is_moving(),
             notices: notices.chain(self.part.notice()).collect(),
         }
     }
@@ -869,7 +871,7 @@ impl Viewer {
                 parts.extend(status_bar::scan_parts(progress, found, phase));
             }
         }
-        if let Some((text, is_good)) = self.turntable.connection() {
+        if let Some((text, is_good)) = table_connection(&self.table) {
             let kind = if is_good { Plain } else { Warning };
             parts.push((text.to_owned(), kind));
         }
@@ -879,6 +881,15 @@ impl Viewer {
         }
         parts
     }
+}
+
+/// For the status bar, while a scan would use the table.
+fn table_connection(table: &Table) -> Option<(&'static str, bool)> {
+    table.is_used().then(|| match table.status() {
+        Some(Status::Connecting) => ("Turntable: connecting...", true),
+        Some(Status::Connected(_)) => ("Turntable connected", true),
+        Some(Status::Ended(_)) | None => ("Turntable not connected", false),
+    })
 }
 
 fn cloud_name(id: &BodyId) -> &str {
@@ -917,7 +928,7 @@ impl eframe::App for Viewer {
     /// the turntable is done.
     fn logic(&mut self, _: &egui::Context, _: &mut eframe::Frame) {
         let tracked = self.progress.as_ref().map_or(0, |p| p.tracked);
-        self.turntable.follow_scan(&mut self.controller, tracked);
+        self.table.follow_scan(&mut self.controller, tracked);
     }
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {

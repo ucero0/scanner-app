@@ -110,6 +110,7 @@ scanner-app/
 │  ├─ alignment/    fits scans of a moved object together
 │  ├─ part/         the scans of one part, as a tree on disk
 │  ├─ fusion/       merging, mesh, export
+│  ├─ engine/       what a user can do: scan, part, library, turntable
 │  ├─ cli/          test and diagnostic commands
 │  ├─ app/          windows and 3D view
 │  └─ layers/       checks which crate uses which

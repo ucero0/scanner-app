@@ -451,8 +451,11 @@ mod tests {
     use nalgebra::Point3;
     use recording::SessionWriter;
     use scanning::{Progress, Target};
+    use turntable::simulator::Simulator;
+    use turntable::{Status, TurntableError};
 
     use super::*;
+    use crate::Table;
     use crate::fake_scanner::{
         CALIBRATION, Desk, FRAME_BYTES, FakeScanner, LINE_LENGTH, OBJECT_HEIGHT, PLATE_DISTANCE,
         rectifier,
@@ -748,6 +751,82 @@ mod tests {
         let points = &controller.unsaved.as_ref().unwrap().cloud.points;
         let newest = points.iter().map(|p| p.frame).max().unwrap() as usize;
         assert!(newest >= 9 && newest < filtered.frames, "{newest}");
+    }
+
+    /// Follows a scan with the table until `is_done`.
+    fn follow_until(
+        controller: &mut Controller,
+        table: &mut Table,
+        tracked: &mut usize,
+        is_done: impl Fn(&Controller, &Table) -> bool,
+    ) {
+        let start = Instant::now();
+        while !is_done(controller, table) {
+            assert!(start.elapsed() < Duration::from_secs(60), "it never ends");
+            match controller.next_message() {
+                Some(Message::Growing(update)) => *tracked = update.progress.tracked,
+                Some(Message::Failed(problem)) => panic!("{problem}"),
+                _ => std::thread::sleep(Duration::from_millis(1)),
+            }
+            table.follow_scan(controller, *tracked);
+        }
+    }
+
+    #[test]
+    fn a_scan_with_the_turntable_ends_after_one_full_turn_despite_a_pause() {
+        let (mut controller, _) = fake_scan();
+        let mut table = Table::new(Arc::new(|| {}), |_| Ok(Box::new(Simulator::new().0)));
+        // The stand-in is 100 times faster, so this takes a second.
+        table.set_turn_seconds(100.0);
+        table.use_or_not();
+        table.scan_started(controller.source());
+        let mut tracked = 0;
+        follow_until(&mut controller, &mut table, &mut tracked, |_, t| {
+            t.is_moving()
+        });
+        assert!(tracked > 0, "it turned before the position was known");
+        controller.pause();
+        follow_until(&mut controller, &mut table, &mut tracked, |_, t| {
+            !t.is_moving()
+        });
+        assert_eq!(controller.phase(), Phase::Paused);
+        assert!(table.is_scanning());
+
+        controller.resume();
+        follow_until(&mut controller, &mut table, &mut tracked, |c, _| {
+            c.phase() == Phase::Ready
+        });
+        assert!(controller.can_save() && !table.is_moving() && !table.is_scanning());
+        let Some(Status::Connected(state)) = table.status() else {
+            panic!("not connected");
+        };
+        // One turn in all, so it is back where it began.
+        let angle = state.turn_angle.rem_euclid(360.0);
+        assert!(angle.min(360.0 - angle) < 0.5, "{angle}");
+    }
+
+    #[test]
+    fn a_scan_goes_on_when_the_turntable_is_missing() {
+        let (mut controller, _) = fake_scan();
+        let mut table = Table::new(Arc::new(|| {}), |_| Err(TurntableError::NotFound));
+        table.use_or_not();
+        table.scan_started(controller.source());
+        follow_until(&mut controller, &mut table, &mut 0, |_, t| !t.is_scanning());
+        assert_eq!(controller.phase(), Phase::Scanning);
+        let notice = controller.notice().unwrap().text();
+        assert!(notice.contains("without the turntable"), "{notice}");
+        controller.stop();
+        read_until(&mut controller, |c, _| c.phase() == Phase::Ready);
+    }
+
+    #[test]
+    fn a_played_recording_never_uses_the_turntable() {
+        let mut table = Table::new(Arc::new(|| {}), |_| Ok(Box::new(Simulator::new().0)));
+        table.use_or_not();
+        table.scan_started(Some(&Source::Recording(PathBuf::from("recording"))));
+        assert!(!table.is_scanning());
+        table.scan_started(Some(&Source::Scanner));
+        assert!(table.is_scanning());
     }
 
     #[test]

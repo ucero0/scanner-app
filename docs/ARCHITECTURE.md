@@ -74,10 +74,10 @@ A port is a trait that belongs to **our** side and says what we need. An adapter
 | `Scanners`, `Video` | Finds and connects a scanner, and starts its video. It also knows which model a recording is from | `UsbScanners` in `device`, made-up ones in tests |
 | `FrameSource`, `LiveSource` | Frames, live or recorded | The scanner, `SessionReader`, a fake in tests |
 | `Link` | Messages to the turntable | `turntable-bluetooth`, `Simulator` |
-| `Wake` 🆕, a callback | Tells the program that something changed | `request_repaint` in `app`, a channel in `cli` |
+| `Wake`, a callback | Tells the program that something changed | `request_repaint` in `app`, a channel in `cli` with step 7 of S-05 |
 
 - **A port uses our words**, such as `set_brightness`. No port contains the register numbers or file names of one scanner; `file_names` only asks the model for them.
-- **Every port has a stand-in for tests**, so that all logic runs without hardware. For a scanner model it is `OtherScanner` in `device-api`, behind the feature `other-scanner`. `FakeScanners` in `scanning` stands in for a connected one and notes every step, so tests can check when the laser and the camera go on and off.
+- **Every port has a stand-in for tests**, so that all logic runs without hardware. For a scanner model it is `OtherScanner` in `device-api`, behind the feature `other-scanner`. The simulated turntable is in `turntable`, behind the feature `simulator`. `FakeScanners` in `scanning` stands in for a connected one and notes every step, so tests can check when the laser and the camera go on and off.
 - **No port without a need.** Add one for hardware, or for something that really has two versions. Files need none: their owners use `std::fs`, and tests use temporary folders.
 - **Safety stays in L1, where commands are sent.** Approved settings and limits are checked where they are sent: `metroy_ultra/settings.rs` for the scanner, `turntable/src/command.rs` for the table. No check in the engine or the window replaces that. To prove the scanner's limits (S-04), that logic may move to a small crate without USB, used only by `device`.
 
@@ -149,9 +149,7 @@ Checked in the code on 2026-12-24. This list may only get shorter: remove a line
 
 | Gap | Where |
 |---|---|
-| Following the turntable during a scan is not in the engine | `table_scan.rs` in `crates/app/src/` |
-| Following the turntable during a scan is part of a panel | `follow_scan` in `turntable_panel.rs` |
-| `Command` covers the ribbon only. Cards and panels call the controller, desk or turntable directly | `scan_card.rs`, `part_panel.rs`, `turntable_panel.rs`, `react_to_browser` in `viewer.rs` |
+| The engine has the use cases, but no session with typed commands yet. `Command` in the window covers the ribbon only. Cards and panels call the controller, desk or turntable directly | `Controller`, `Desk` and `Table` in `engine`; `scan_card.rs`, `part_panel.rs`, `turntable_panel.rs`, `react_to_browser` in `viewer.rs` |
 | `cli` reads and writes the turn-scan folders itself | `turn_scan.rs`, `full_field.rs` in `crates/cli/src/` |
 | `cli` runs its scans and part commands separately from the window | `turn_scan.rs`, `scan.rs`, `part.rs` in `crates/cli/src/` |
 | Modules other than `main.rs` name an adapter | Most of `cli` |

@@ -11,8 +11,8 @@
 mod command;
 mod remote;
 mod reply;
-#[cfg(test)]
-mod simulator;
+#[cfg(any(test, feature = "simulator"))]
+pub mod simulator;
 mod table;
 
 use std::time::Duration;
