@@ -17,7 +17,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | Epic | Stories | Status |
 |---|---|---|
 | [0. Research](#epic-0-research) | R-01 to R-12 | ✅ Done |
-| [1. Project setup](#epic-1-project-setup) | S-01 to S-05 | S-01 to S-03 done |
+| [1. Project setup](#epic-1-project-setup) | S-01 to S-05 | S-01 to S-03 and S-05 done |
 | [2. Scanner connection](#epic-2-scanner-connection-and-commands) | D-01 to D-10 | D-02 to D-04 done; D-01, D-05 to D-10 in progress |
 | [3. Video capture](#epic-3-video-capture) | V-01 to V-05 | V-01 done; V-02 to V-04 in progress |
 | [4. Recording and replay](#epic-4-recording-and-replay) | P-01 to P-03 | P-01, P-02 done |
@@ -92,7 +92,7 @@ As a user, I want the code that can change my scanner to be proven correct, so t
 - [ ] Proven: reading USB replies and frame headers never crashes, for any bytes up to a stated length.
 - [ ] One command runs all proofs, and the guide says when to run it.
 
-### S-05 🔨 P2: SolidCraft's architecture
+### S-05 ✅ P2: SolidCraft's architecture
 As a developer, I want the app built like SolidCraft, so that every part has one place, the window and the command line do the same, and both apps can be joined one day. *The target, its rules and today's gaps are in [ARCHITECTURE.md](ARCHITECTURE.md), decided 2026-12-24.*
 
 Each step is a change of its own. The app behaves the same after it, `check.ps1` passes, and the fixed gaps are removed from the document.
@@ -102,9 +102,9 @@ Each step is a change of its own. The app behaves the same after it, `check.ps1`
 - [x] 4. **Turntable port:** the Bluetooth part is in `turntable-bluetooth`, and `Remote` gets its `Link` passed in. *The simulated turntable passes all its tests (2026-12-24). The real one also turned 10 degrees and back, and ended 0.04 degrees from where it began by its own reading.*
 - [x] 5. **Engine:** the scan, the part, the library and the scan with the turntable are in `engine`, with their tests, typed errors and no `egui`. Clouds are still prepared for the graphics card on another thread, so the window doesn't freeze. *Tests run whole scans with a made-up scanner, one of them with the simulated turntable and a pause (2026-12-24). The scan code from before and after gave identical files for a single, a cross and a 3,935-frame bust recording.*
 - [x] 6. **Commands in the window:** ribbon, cards and Browser only send commands and read the session. Presses of the scanner's buttons arrive as events. The window asks the questions, such as the one about an unsaved scan. *The window can't do it any other way: everything that changes the scan, the part or the table is private to `engine` (2026-12-24). Three recordings gave the same files as before step 5. A recording and a part were opened in the real window; the user tried it with the real scanner, its buttons and the turntable, and everything worked (2026-12-24).*
-- [x] 7. **Commands in `cli`:** `part`, `turn-scan` and laser scans run through `engine`, and `recording` owns the turn-scan folders. `--allow-laser` follows from the command's effect. *A turn in HD is tested with made-up pictures and the simulated turntable, also when it is stopped halfway (2026-12-24). It has not run on the real scanner since the change.*
+- [x] 7. **Commands in `cli`:** `part`, `turn-scan` and laser scans run through `engine`, and `recording` owns the turn-scan folders. `--allow-laser` follows from the command's effect. *A turn in HD is tested with made-up pictures and the simulated turntable, also when it is stopped halfway (2026-12-24). On the real scanner and turntable, 3 stops ran as before, see the last check.*
 - [x] Results are unchanged: files made before and after from the same recordings are identical. *On 2026-12-24 the `cli` from before and after step 7 gave identical files for laser scans with a single line, a cross, board images and photos, two HD turns (3 and 24 stops), and parts with one and two scans that were merged and given an origin. The window's scan code gave identical files for three recordings, see steps 5 and 6.*
-- [ ] Connecting, laser scan, pause, all four buttons, the turntable, HD and closing during a scan still work with the real devices. *After step 6 the user tried all of it in the window except HD, and it works (2026-12-24).*
+- [x] Connecting, laser scan, pause, all four buttons, the turntable, HD and closing during a scan still work with the real devices. *After step 6 the user tried all of it in the window except HD, and it works. After step 7, `turn-scan --only 3` took 3 HD stops: the markers fit within 0.04 mm, and the table turned exactly 45 degrees by its own reading (2026-12-24). The change of laser mode during a scan came in between and has its own checks in D-10.*
 
 ## Epic 2: Scanner connection and commands
 
