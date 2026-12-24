@@ -8,12 +8,8 @@ mod cloud_card;
 mod cloud_look;
 mod cloud_view;
 mod commands;
-mod controller;
 mod distance_gauge;
-#[cfg(test)]
-mod fake_scanner;
 mod forms;
-mod loading;
 mod log_file;
 mod look;
 mod mouse;

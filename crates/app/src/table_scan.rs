@@ -1,9 +1,8 @@
 //! Turns the table once around during a scan (story T-10). It only decides, so
 //! it can be tested without a turntable or a scanner.
 
+use engine::Phase;
 use turntable::FinishedTurn;
-
-use crate::controller::Phase;
 
 pub const FULL_TURN: f64 = 360.0;
 /// A pause turns the laser off at once, but the table rolls on for a moment.

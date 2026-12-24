@@ -2,12 +2,11 @@
 
 use device_api::{LaserPattern, Surface};
 use eframe::egui::Ui;
+use engine::{Controller, Phase, Source};
 use scanning::DistanceRange;
 use solidcraft_ui_kit::{self as ui_kit, Slider};
 
-use crate::controller::{Controller, Phase};
 use crate::forms;
-use crate::loading::Source;
 
 pub fn rows(ui: &mut Ui, controller: &mut Controller) {
     if let Some(Source::Recording(_)) = controller.source() {

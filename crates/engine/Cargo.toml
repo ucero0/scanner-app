@@ -13,6 +13,8 @@ device-api.workspace = true
 fusion.workspace = true
 nalgebra.workspace = true
 part.workspace = true
+recording.workspace = true
+scanning.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

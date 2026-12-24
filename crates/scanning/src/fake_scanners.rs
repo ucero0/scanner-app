@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use device_api::other_scanner::{OtherScanner, SIZE, join};
+use device_api::other_scanner::{OtherScanner, SIZE, join, recorded_model};
 use device_api::{
     CalibrationFiles, CalibrationPart, CommandError, ConnectError, DepthSize, FullFieldBrightness,
     LaserSetup, Model, RawFrame, ReadError, Scanner, ScannerLight, Scanners, Temperatures, Video,
@@ -52,6 +52,14 @@ impl FakeScanners {
 }
 
 impl Scanners for FakeScanners {
+    fn default_model(&self) -> Model {
+        &OtherScanner
+    }
+
+    fn recorded_model(&self, id: Option<&str>) -> Option<Model> {
+        recorded_model(id)
+    }
+
     fn connected_model(&self) -> Result<Model, ConnectError> {
         Ok(&OtherScanner)
     }

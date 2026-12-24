@@ -7,6 +7,10 @@ use crate::{ConnectError, Model, RawFrame, Scanner, VideoCamera, VideoError, Vid
 
 /// Finds and connects scanners, and starts their video.
 pub trait Scanners: Send + Sync {
+    /// The model to assume while no scanner is connected.
+    fn default_model(&self) -> Model;
+    /// The model with this id, from a recording. Older recordings have none.
+    fn recorded_model(&self, id: Option<&str>) -> Option<Model>;
     /// The model of the first connected scanner. Sends no command.
     fn connected_model(&self) -> Result<Model, ConnectError>;
     /// Opens the command channel of the first scanner of this model.

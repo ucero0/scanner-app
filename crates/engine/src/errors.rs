@@ -3,12 +3,22 @@ use std::path::PathBuf;
 
 use fusion::PlyError;
 use part::PartError;
+use recording::RecordingError;
+use scanning::ScanError;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum EngineError {
     #[error(transparent)]
     Part(#[from] PartError),
+    #[error(transparent)]
+    Recording(#[from] RecordingError),
+    #[error(transparent)]
+    Scan(#[from] ScanError),
+    #[error("there is nothing to save")]
+    NothingToSave,
+    #[error(transparent)]
+    Save(PlyError),
     #[error("could not open {}", path.display())]
     Cloud { path: PathBuf, source: PlyError },
     /// The change is saved, so what was done must not get lost.

@@ -1,25 +1,16 @@
-//! Decides what every button does (stories U-01 and U-09). It draws nothing,
-//! so it can be tested without a window.
+//! Runs one scan after the other (stories U-01 and U-09).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 
-use anyhow::{Context, Result};
-use device::default_model;
 use device_api::{Button, LaserPattern, LaserSetup, Model, Scanners, Surface};
-use eframe::egui;
-use engine::Notice;
-use engine::library::free_name;
-use fusion::CloudPoint;
-use nalgebra::Point3;
+use fusion::{Cloud, PlyError};
 use scanning::{CameraImages, DistanceRange, Light, Standby};
 
-use crate::buttons::{Dial, Remote};
-use crate::loading::{Job, Message, Source};
-
-/// How much one press of + or - changes it.
-const BRIGHTNESS_STEP: i32 = 15;
+use crate::job::{Job, Message, Source};
+use crate::library::free_name;
+use crate::{EngineError, Notice, Wake};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -47,8 +38,7 @@ impl Question {
 }
 
 struct Unsaved {
-    points: Arc<Vec<CloudPoint>>,
-    markers: Vec<Point3<f32>>,
+    cloud: Arc<Cloud>,
     name: String,
     /// A recording can be played again, but this scan can't be repeated.
     is_unique: bool,
@@ -56,7 +46,7 @@ struct Unsaved {
 
 pub struct Controller {
     scanners: Arc<dyn Scanners>,
-    context: egui::Context,
+    wake: Wake,
     source: Option<Source>,
     phase: Phase,
     job: Option<Job>,
@@ -64,7 +54,6 @@ pub struct Controller {
     standby: Arc<Standby>,
     unsaved: Option<Unsaved>,
     asked: Option<Question>,
-    dial: Dial,
     /// The connected scanner, as far as known.
     model: Model,
     surface: Surface,
@@ -75,19 +64,24 @@ pub struct Controller {
 }
 
 impl Controller {
-    pub fn new(context: egui::Context, remote: Remote, scanners: Arc<dyn Scanners>) -> Self {
-        let model = default_model();
-        let standby = Standby::new(scanners.clone(), move |button| remote.press(button));
+    /// `on_press` hears of the buttons on the scanner. It runs on the thread that
+    /// reads the frames, so it must not wait for anything.
+    pub fn new(
+        wake: Wake,
+        scanners: Arc<dyn Scanners>,
+        on_press: impl Fn(Button) + Send + Sync + 'static,
+    ) -> Self {
+        let model = scanners.default_model();
+        let standby = Standby::new(scanners.clone(), on_press);
         Self {
             scanners,
-            context,
+            wake,
             source: None,
             phase: Phase::Ready,
             job: None,
             standby: Arc::new(standby),
             unsaved: None,
             asked: None,
-            dial: Dial::Zoom,
             model,
             surface: Surface::Normal,
             pattern: LaserPattern::Single,
@@ -107,10 +101,6 @@ impl Controller {
 
     pub fn is_loading(&self) -> bool {
         self.job.is_some()
-    }
-
-    pub fn dial(&self) -> Dial {
-        self.dial
     }
 
     pub fn brightness(&self) -> u32 {
@@ -219,7 +209,7 @@ impl Controller {
         self.source = None;
         self.standby.close();
         self.forget_question();
-        self.job = Some(Job::open(path, self.context.clone()));
+        self.job = Some(Job::open(path, self.wake.clone()));
         true
     }
 
@@ -246,9 +236,14 @@ impl Controller {
             surface: self.surface,
             brightness: self.brightness,
         };
-        let (standby, context) = (self.standby.clone(), self.context.clone());
         self.job = Some(Job::scan(
-            source, self.model, laser, self.range, standby, context,
+            source,
+            self.model,
+            laser,
+            self.range,
+            self.scanners.clone(),
+            self.standby.clone(),
+            self.wake.clone(),
         ));
         self.phase = Phase::Scanning;
         true
@@ -309,47 +304,27 @@ impl Controller {
         }
     }
 
-    /// A button on the scanner.
-    pub fn press(&mut self, button: Button) -> Reaction {
-        let step = match button {
-            Button::Play => {
-                match self.phase {
-                    Phase::Ready => {
-                        if self.start() {
-                            return Reaction::Started;
-                        }
-                    }
-                    Phase::Scanning => self.pause(),
-                    Phase::Paused => self.resume(),
-                    Phase::Finishing => {}
-                }
-                return Reaction::None;
-            }
-            Button::Mode => {
-                self.dial = self.dial.next();
-                return Reaction::None;
-            }
-            Button::Plus => 1,
-            Button::Minus => -1,
-        };
-        match self.dial {
-            Dial::Zoom => Reaction::Zoom(step),
-            Dial::Brightness => {
-                self.set_brightness(
-                    self.brightness
-                        .saturating_add_signed(step * BRIGHTNESS_STEP),
-                );
-                Reaction::None
-            }
+    /// What Play on the scanner does: starts, pauses or goes on. Returns whether a
+    /// new scan started.
+    pub fn play(&mut self) -> bool {
+        match self.phase {
+            Phase::Ready => return self.start(),
+            Phase::Scanning => self.pause(),
+            Phase::Paused => self.resume(),
+            Phase::Finishing => {}
         }
+        false
     }
 
     /// Writes the scan to a new file. Existing files are never replaced.
-    pub fn save(&mut self, folder: &Path) -> Result<PathBuf> {
-        let unsaved = self.unsaved.as_ref().context("there is nothing to save")?;
-        std::fs::create_dir_all(folder)?;
+    pub fn save(&mut self, folder: &Path) -> Result<PathBuf, EngineError> {
+        let unsaved = self.unsaved.as_ref().ok_or(EngineError::NothingToSave)?;
         let path = free_name(folder, &unsaved.name);
-        fusion::write_ply(&path, &unsaved.points, &unsaved.markers)?;
+        let cloud = &unsaved.cloud;
+        std::fs::create_dir_all(folder)
+            .map_err(PlyError::from)
+            .and_then(|()| fusion::write_ply(&path, &cloud.points, &cloud.markers))
+            .map_err(EngineError::Save)?;
         self.unsaved = None;
         self.forget_question();
         self.notice = Some(Notice::Done(format!("Saved {}", path.display())));
@@ -396,19 +371,13 @@ impl Controller {
                 }
                 return Some(message);
             }
-            Message::Complete {
-                points,
-                markers,
-                problem,
-                ..
-            } => {
+            Message::Complete { cloud, problem } => {
                 // A question about closing the window is still open.
                 let question = self.asked.map(|q| q.text().to_owned());
                 self.notice = problem.clone().or(question).map(Notice::Problem);
-                if let Some(source) = self.source.as_ref().filter(|_| !points.is_empty()) {
+                if let Some(source) = self.source.as_ref().filter(|_| !cloud.points.is_empty()) {
                     self.unsaved = Some(Unsaved {
-                        points: points.clone(),
-                        markers: markers.clone(),
+                        cloud: cloud.clone(),
                         name: name(source),
                         is_unique: *source == Source::Scanner,
                     });
@@ -461,16 +430,6 @@ fn lost_text(problem: &str) -> String {
     )
 }
 
-/// What the window has to do after a button on the scanner.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Reaction {
-    None,
-    /// Empty the view for a new scan.
-    Started,
-    /// Steps to zoom in, or out when negative.
-    Zoom(i32),
-}
-
 fn name(source: &Source) -> String {
     match source {
         Source::Scanner => "scan".to_owned(),
@@ -486,14 +445,16 @@ mod tests {
     use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
 
+    use device_api::other_scanner::{NoScanners, OtherScanner};
     use device_api::{CalibrationFiles, RawFrame};
+    use fusion::CloudPoint;
     use nalgebra::Point3;
     use recording::SessionWriter;
     use scanning::{Progress, Target};
 
     use super::*;
     use crate::fake_scanner::{
-        Desk, FRAME_BYTES, FakeScanner, LINE_LENGTH, NoScanners, OBJECT_HEIGHT, PLATE_DISTANCE,
+        CALIBRATION, Desk, FRAME_BYTES, FakeScanner, LINE_LENGTH, OBJECT_HEIGHT, PLATE_DISTANCE,
         rectifier,
     };
 
@@ -502,10 +463,12 @@ mod tests {
     /// Dark frames, so that it takes time but gives no points.
     fn recording(folder: &Path) -> PathBuf {
         let folder = folder.join("dark");
-        let text = include_bytes!("../../calibration/testdata/example-camparam.yaml");
-        let files = CalibrationFiles::from_iter([("camparam.yaml", text.to_vec())]);
-        let model = default_model();
-        let mut writer = SessionWriter::create(&folder, model, Vec::new(), None, &files).unwrap();
+        let files = CalibrationFiles::from_iter([
+            ("cameras.txt", CALIBRATION.to_vec()),
+            ("lines.txt", Vec::new()),
+        ]);
+        let mut writer =
+            SessionWriter::create(&folder, &OtherScanner, Vec::new(), None, &files).unwrap();
         for number in 0..FRAMES {
             let frame = RawFrame {
                 number,
@@ -519,9 +482,7 @@ mod tests {
     }
 
     fn new_controller() -> Controller {
-        let context = egui::Context::default();
-        let (remote, _) = Remote::new(context.clone());
-        Controller::new(context, remote, Arc::new(NoScanners))
+        Controller::new(Arc::new(|| {}), Arc::new(NoScanners), |_| {})
     }
 
     fn controller(source: Source) -> Controller {
@@ -538,8 +499,11 @@ mod tests {
             to_scanner: nalgebra::Vector3::z(),
         };
         Some(Unsaved {
-            points: Arc::new(vec![point]),
-            markers: vec![Point3::origin()],
+            cloud: Arc::new(Cloud {
+                points: vec![point],
+                colors: None,
+                markers: vec![Point3::origin()],
+            }),
             name: "scan".to_owned(),
             is_unique,
         })
@@ -563,15 +527,15 @@ mod tests {
     fn the_play_button_starts_pauses_and_continues() {
         let folder = tempfile::tempdir().unwrap();
         let mut controller = controller(Source::Recording(recording(folder.path())));
-        assert_eq!(controller.press(Button::Play), Reaction::Started);
+        assert!(controller.play());
         assert_eq!(controller.phase(), Phase::Scanning);
-        controller.press(Button::Play);
+        controller.play();
         assert_eq!(controller.phase(), Phase::Paused);
         // Longer than the recording, which must wait meanwhile.
         std::thread::sleep(Duration::from_millis(700));
         while controller.next_message().is_some() {}
         assert_eq!(controller.phase(), Phase::Paused);
-        controller.press(Button::Play);
+        controller.play();
         assert_eq!(controller.phase(), Phase::Scanning);
         assert_eq!(finish(&mut controller), FRAMES as usize, "nothing was lost");
         assert!(controller.notice().unwrap().text().contains("markers"));
@@ -605,37 +569,8 @@ mod tests {
         controller.pause();
         controller.stop();
         assert_eq!(controller.phase(), Phase::Finishing);
-        assert_eq!(controller.press(Button::Play), Reaction::None);
+        assert!(!controller.play());
         assert!(finish(&mut controller) < FRAMES as usize);
-    }
-
-    #[test]
-    fn every_scanner_can_use_its_whole_working_distance() {
-        for model in device::MODELS {
-            let range = DistanceRange::working(*model);
-            let working = model.working_distance().range;
-            assert_eq!(range.near()..=range.far(), working, "{}", model.name());
-        }
-    }
-
-    #[test]
-    fn m_chooses_what_plus_and_minus_change() {
-        let mut controller = new_controller();
-        assert_eq!(controller.press(Button::Plus), Reaction::Zoom(1));
-        assert_eq!(controller.press(Button::Minus), Reaction::Zoom(-1));
-        controller.press(Button::Mode);
-        assert_eq!(controller.press(Button::Plus), Reaction::None);
-        assert_eq!(controller.brightness(), 44 + 15);
-        for _ in 0..20 {
-            controller.press(Button::Minus);
-        }
-        assert_eq!(controller.brightness(), 1);
-        for _ in 0..20 {
-            controller.press(Button::Plus);
-        }
-        assert_eq!(controller.brightness(), 255);
-        controller.press(Button::Mode);
-        assert_eq!(controller.press(Button::Plus), Reaction::Zoom(1));
     }
 
     #[test]
@@ -643,13 +578,13 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let mut controller = controller(Source::Recording(recording(folder.path())));
         controller.set_surface(Surface::Dark);
-        assert_eq!(controller.brightness(), 255);
+        assert_eq!(controller.brightness(), 200);
         assert!(controller.start());
         controller.set_surface(Surface::Shiny);
         controller.set_pattern(LaserPattern::Cross);
         assert_eq!(controller.pattern(), LaserPattern::Single);
         assert_eq!(controller.surface(), Surface::Dark);
-        assert_eq!(controller.brightness(), 255);
+        assert_eq!(controller.brightness(), 200);
         controller.stop();
         finish(&mut controller);
     }
@@ -678,7 +613,7 @@ mod tests {
             scanner,
             rectifier(),
             controller.range(),
-            egui::Context::default(),
+            Arc::new(|| {}),
         ));
         controller.phase = Phase::Scanning;
         (controller, desk)
@@ -748,7 +683,7 @@ mod tests {
         assert_eq!(controller.laser_light(), Light::Off);
 
         // Too early: the scan must survive this as well.
-        controller.press(Button::Play);
+        controller.play();
         assert_eq!(controller.phase(), Phase::Scanning);
         assert_eq!(controller.notice(), None);
         read_until(&mut controller, |c, _| c.phase() == Phase::Paused);
@@ -762,7 +697,7 @@ mod tests {
         assert_eq!(controller.phase(), Phase::Paused);
         assert_eq!(desk.restarts.load(Ordering::SeqCst), 0);
 
-        controller.press(Button::Play);
+        controller.play();
         let more = before.tracked + 30;
         let after = read_until(&mut controller, |_, p| p.tracked >= more);
         assert_eq!(after.tracked, after.frames, "every frame was placed");
@@ -810,7 +745,7 @@ mod tests {
         // Everything seen since the change is missing, and only that.
         controller.stop();
         read_until(&mut controller, |c, _| c.phase() == Phase::Ready);
-        let points = &controller.unsaved.as_ref().unwrap().points;
+        let points = &controller.unsaved.as_ref().unwrap().cloud.points;
         let newest = points.iter().map(|p| p.frame).max().unwrap() as usize;
         assert!(newest >= 9 && newest < filtered.frames, "{newest}");
     }

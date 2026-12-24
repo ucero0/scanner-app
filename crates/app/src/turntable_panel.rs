@@ -1,12 +1,11 @@
 //! Controls for the turntable, and its part in a scan (story T-10).
 
 use eframe::egui::{self, Ui};
+use engine::{Controller, Phase, Source};
 use solidcraft_ui_kit::{self as ui_kit, Button, Slider};
 use turntable::{Connect, Remote, State, Status, TiltAngle, TiltSpeed, TurnAngle, TurnSpeed};
 
-use crate::controller::{Controller, Phase};
 use crate::forms;
-use crate::loading::Source;
 use crate::table_scan::{FULL_TURN, Step, TableScan};
 
 /// Slow enough for many laser lines per degree, and in Revo Scan's range.

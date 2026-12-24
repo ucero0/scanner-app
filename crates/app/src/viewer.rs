@@ -8,6 +8,9 @@ use device_api::{Button, Scanners};
 use eframe::egui::{self, Align2, Id, Rect, Ui, vec2};
 use eframe::egui_wgpu::{RenderState, depth_format_from_bits};
 use engine::library::{self, Entry, Kind};
+use engine::{Controller, Message, Phase, Source};
+use fusion::Cloud;
+use nalgebra::Point3;
 use scanning::Progress;
 use solidcraft_theme::Tokens;
 use solidcraft_ui_kit::{self as ui_kit, SHELL_GAP, window_chrome};
@@ -16,19 +19,19 @@ use turntable::Connect;
 use crate::browser_panel::{
     Action, BrowserPanel, Choice, Feature, Item, Line, Owner, bodies_line, origin_lines,
 };
-use crate::buttons::Remote;
+use crate::buttons::{Dial, Reaction, Remote, react};
 use crate::camera::{Camera, Side};
 use crate::camera_panel::CameraPanel;
 use crate::cloud_view::Uploader;
 use crate::commands::{BodyId, Card, Command};
-use crate::controller::{Controller, Phase, Reaction};
-use crate::loading::{Message, Source};
 use crate::mouse::{Motion, Mouse, Preset};
 use crate::part_panel::{PartPanel, draw_message};
 use crate::preferences::Preferences;
+use crate::preparing::{Preparing, wake};
 use crate::ribbon::{self, Group, Ribbon, Tab, Tool};
 use crate::scan_scene::ScanScene;
 use crate::scan_strip::{self, Strip};
+use crate::scene::Drawing;
 use crate::status_bar::{self, with_spaces};
 use crate::timeline::{self, Timeline};
 use crate::turntable_panel::TurntablePanel;
@@ -44,11 +47,14 @@ pub struct Viewer {
     /// The saved scan on screen.
     path: Option<PathBuf>,
     controller: Controller,
+    /// The finished or opened scan, on its way to the graphics card.
+    preparing: Preparing<Arc<Cloud>, (Drawing, Vec<Point3<f32>>)>,
     turntable: TurntablePanel,
     part: PartPanel,
     /// For the simulated buttons. The controller has one for the real ones.
     remote: Remote,
     presses: Receiver<Button>,
+    dial: Dial,
     scan: ScanScene,
     /// Only for new scans.
     progress: Option<Progress>,
@@ -89,11 +95,18 @@ impl Viewer {
             recordings: Vec::new(),
             parts: Vec::new(),
             path: None,
-            controller: Controller::new(context.egui_ctx.clone(), remote.clone(), scanners),
+            controller: Controller::new(wake(&context.egui_ctx), scanners, {
+                let remote = remote.clone();
+                move |button| remote.press(button)
+            }),
+            preparing: Preparing::new(context.egui_ctx.clone(), |cloud| {
+                (Drawing::new(&cloud, 0.0), cloud.markers.clone())
+            }),
             turntable: TurntablePanel::new(context.egui_ctx.clone(), connect_turntable),
             part: PartPanel::new(context.egui_ctx.clone()),
             remote,
             presses,
+            dial: Dial::Zoom,
             scan: ScanScene::new(),
             progress: None,
             camera_panel: CameraPanel::default(),
@@ -216,13 +229,17 @@ impl Viewer {
                 ));
                 self.path = Some(path);
             }
-            Err(error) => self.controller.warn(format!("Could not save: {error:#}")),
+            Err(error) => {
+                let problem = error.whole_text();
+                self.controller.warn(format!("Could not save: {problem}"));
+            }
         }
     }
 
     /// Empties the view for something new.
     fn clear(&mut self) {
         self.path = None;
+        self.preparing.forget();
         self.scan.clear();
         self.progress = None;
         self.camera_panel.clear();
@@ -233,7 +250,7 @@ impl Viewer {
 
     fn react_to_buttons(&mut self) {
         while let Ok(button) = self.presses.try_recv() {
-            match self.controller.press(button) {
+            match react(button, &mut self.dial, &mut self.controller) {
                 Reaction::None => {}
                 Reaction::Started => self.show_new_scan(),
                 Reaction::Zoom(steps) => {
@@ -255,14 +272,27 @@ impl Viewer {
                     self.progress = Some(update.progress);
                     self.scan.grow(&self.uploader, *update)
                 }
-                Message::Complete {
-                    drawing, markers, ..
-                } => self.scan.complete(&self.uploader, drawing, markers),
+                Message::Complete { cloud, .. } => {
+                    self.preparing.add(cloud);
+                    Ok(())
+                }
                 Message::Lost(_) | Message::Failed(_) => Ok(()),
             };
             if let Err(error) = result {
                 self.controller.stop();
                 self.controller.warn(error.to_string());
+            }
+        }
+        while let Some(ready) = self.preparing.next() {
+            let problem = match ready {
+                Ok((drawing, markers)) => {
+                    let result = self.scan.complete(&self.uploader, drawing, markers);
+                    result.err().map(|error| error.to_string())
+                }
+                Err(stopped) => Some(stopped.to_string()),
+            };
+            if let Some(problem) = problem {
+                self.controller.warn(problem);
             }
         }
     }
@@ -802,7 +832,9 @@ impl Viewer {
             (Phase::Scanning, _) => "Waiting for the first points...",
             (Phase::Paused, _) => "Paused before the first points",
             (Phase::Finishing, _) => "Finishing...",
-            (Phase::Ready, _) if self.controller.is_loading() => "Loading...",
+            (Phase::Ready, _) if self.controller.is_loading() || self.preparing.is_working() => {
+                "Loading..."
+            }
             (Phase::Ready, Some(_)) if self.controller.is_on_standby() => {
                 "Press Start here, or Play on the scanner"
             }
@@ -842,7 +874,7 @@ impl Viewer {
             parts.push((text.to_owned(), kind));
         }
         if self.ribbon.tab == Tab::Scan {
-            let dial = self.controller.dial().name();
+            let dial = self.dial.name();
             parts.push((format!("Plus and Minus change the {dial}"), Plain));
         }
         parts

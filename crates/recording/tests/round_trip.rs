@@ -4,7 +4,7 @@ use std::fs::OpenOptions;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use device_api::other_scanner::OtherScanner;
+use device_api::other_scanner::{OtherScanner, recorded_model};
 use device_api::{CalibrationFiles, CalibrationPart, RawFrame, ScannerModel};
 use recording::{FrameSource, Pace, RecordingError, SessionReader, SessionWriter};
 
@@ -32,13 +32,8 @@ fn record(folder: &Path) {
     writer.finish().unwrap();
 }
 
-/// Stands in for the list of scanners. Recordings without a name are from the
-/// made-up scanner too.
 fn open(folder: &Path, pace: Pace) -> Result<SessionReader, RecordingError> {
-    SessionReader::open(folder, pace, |id| {
-        let is_known = id.is_none_or(|id| id == OtherScanner.id());
-        is_known.then_some(&OtherScanner)
-    })
+    SessionReader::open(folder, pace, recorded_model)
 }
 
 fn play(folder: &Path, pace: Pace) -> Vec<RawFrame> {

@@ -6,13 +6,21 @@ use device_api::{
     ConnectError, Model, RawFrame, Scanner, Scanners, Video, VideoCamera, VideoError, VideoFormat,
 };
 
-use crate::models::{connect_to, connected_model};
+use crate::models::{connect_to, connected_model, default_model, recorded_model};
 use crate::video::{VideoStream, video_formats};
 
 /// The scanners connected by USB.
 pub struct UsbScanners;
 
 impl Scanners for UsbScanners {
+    fn default_model(&self) -> Model {
+        default_model()
+    }
+
+    fn recorded_model(&self, id: Option<&str>) -> Option<Model> {
+        recorded_model(id)
+    }
+
     fn connected_model(&self) -> Result<Model, ConnectError> {
         connected_model()
     }

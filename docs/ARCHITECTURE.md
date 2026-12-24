@@ -71,7 +71,7 @@ A port is a trait that belongs to **our** side and says what we need. An adapter
 | Port | What it is for | Adapters |
 |---|---|---|
 | `ScannerModel`, `Scanner`, `ScannerLight`, `ButtonWatcher`, `FullField` | One kind of scanner, see [ADDING_A_SCANNER.md](ADDING_A_SCANNER.md) | `metroy_ultra/` |
-| `Scanners`, `Video` | Finds and connects a scanner, and starts its video. With S-05 step 5 it also tells the known models | `UsbScanners` in `device`, made-up ones in tests |
+| `Scanners`, `Video` | Finds and connects a scanner, and starts its video. It also knows which model a recording is from | `UsbScanners` in `device`, made-up ones in tests |
 | `FrameSource`, `LiveSource` | Frames, live or recorded | The scanner, `SessionReader`, a fake in tests |
 | `Link` | Messages to the turntable | `turntable-bluetooth`, `Simulator` |
 | `Wake` 🆕, a callback | Tells the program that something changed | `request_repaint` in `app`, a channel in `cli` |
@@ -149,13 +149,12 @@ Checked in the code on 2026-12-24. This list may only get shorter: remove a line
 
 | Gap | Where |
 |---|---|
-| The engine has only the library and the part. The scan and the turntable are in the window's crate | `controller.rs`, `loading.rs`, `table_scan.rs` in `crates/app/src/` |
-| Two of them hold an `egui::Context` to wake the window | `controller.rs`, `loading.rs` |
+| Following the turntable during a scan is not in the engine | `table_scan.rs` in `crates/app/src/` |
 | Following the turntable during a scan is part of a panel | `follow_scan` in `turntable_panel.rs` |
 | `Command` covers the ribbon only. Cards and panels call the controller, desk or turntable directly | `scan_card.rs`, `part_panel.rs`, `turntable_panel.rs`, `react_to_browser` in `viewer.rs` |
 | `cli` reads and writes the turn-scan folders itself | `turn_scan.rs`, `full_field.rs` in `crates/cli/src/` |
 | `cli` runs its scans and part commands separately from the window | `turn_scan.rs`, `scan.rs`, `part.rs` in `crates/cli/src/` |
-| Modules other than `main.rs` name an adapter | Most of `cli`, and `controller.rs` and `loading.rs` in `app` |
+| Modules other than `main.rs` name an adapter | Most of `cli` |
 
 ## What we don't copy
 

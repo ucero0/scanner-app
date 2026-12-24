@@ -173,7 +173,7 @@ fn needle(painter: &Painter, center: Pos2) {
 
 #[cfg(test)]
 mod tests {
-    use scanning::Distance;
+    use scanning::{Distance, DistanceRange};
 
     use super::*;
 
@@ -189,6 +189,15 @@ mod tests {
             ..Default::default()
         };
         verdict(&progress, &device::default_model().working_distance()).0
+    }
+
+    #[test]
+    fn every_scanner_can_use_its_whole_working_distance() {
+        for model in device::MODELS {
+            let range = DistanceRange::working(*model);
+            let working = model.working_distance().range;
+            assert_eq!(range.near()..=range.far(), working, "{}", model.name());
+        }
     }
 
     #[test]

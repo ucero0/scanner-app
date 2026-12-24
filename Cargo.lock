@@ -1148,6 +1148,8 @@ dependencies = [
  "fusion",
  "nalgebra",
  "part",
+ "recording",
+ "scanning",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
