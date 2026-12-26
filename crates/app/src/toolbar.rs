@@ -56,6 +56,8 @@ pub enum Tool {
     ShowOnly,
     TakeOut,
     AlignOrigin,
+    OriginFromFaces,
+    OriginFromSymmetry,
     AlignByPoints,
     ResetOrigin,
     MergeBodies,
@@ -135,8 +137,19 @@ pub const SECTIONS: &[Section] = &[
     Section {
         tab: Tab::Scan,
         name: "Align",
-        promoted: 2,
-        tools: &[Tool::AlignOrigin, Tool::AlignByPoints, Tool::ResetOrigin],
+        promoted: 1,
+        tools: &[Tool::AlignByPoints],
+    },
+    Section {
+        tab: Tab::Scan,
+        name: "Origin",
+        promoted: 3,
+        tools: &[
+            Tool::AlignOrigin,
+            Tool::OriginFromFaces,
+            Tool::OriginFromSymmetry,
+            Tool::ResetOrigin,
+        ],
     },
     Section {
         tab: Tab::Scan,
@@ -246,7 +259,7 @@ impl Tool {
             ),
             Self::UseTable => (
                 "turntable.use",
-                "Use Turntable",
+                "Use Table",
                 "turntable",
                 "Whether scans turn the table. Connects it if needed, which moves nothing.",
             ),
@@ -318,10 +331,24 @@ impl Tool {
             ),
             Self::AlignOrigin => (
                 "part.align_origin",
-                "Align Origin",
+                "Auto Origin",
                 "origin",
                 "Puts the part on zero: its largest flat face down, zero under its middle or on \
                  its round axis.",
+            ),
+            Self::OriginFromFaces => (
+                "part.origin_from_faces",
+                "From Faces",
+                "origin_faces",
+                "Puts the part on zero by faces that you click: each one gets onto a coordinate \
+                 plane.",
+            ),
+            Self::OriginFromSymmetry => (
+                "part.origin_from_symmetry",
+                "Mirror Planes",
+                "origin_symmetry",
+                "Puts the part on zero by the planes that it is symmetric about, such as the \
+                 middle of a profile.",
             ),
             Self::AlignByPoints => (
                 "part.read_to_click",

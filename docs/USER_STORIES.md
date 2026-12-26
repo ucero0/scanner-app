@@ -29,7 +29,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | M-01, M-02 in progress |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-04 | H-01 to H-03 in progress, H-04 ⬜ |
 | [12. Release](#epic-12-release) | Q-01 to Q-05 | Q-01, Q-04, Q-05 in progress |
-| [13. Several positions](#epic-13-several-positions) | A-01 to A-12 | A-01, A-02 and A-04 to A-06 and A-08 done, A-03, A-07 and A-10 to A-12 in progress |
+| [13. Several positions](#epic-13-several-positions) | A-01 to A-13 | A-01, A-02 and A-04 to A-06 and A-08 done, A-03, A-07 and A-10 to A-13 in progress |
 | [14. Close to SolidCraft](#epic-14-close-to-solidcraft) | J-01 to J-03, J-05 | Done |
 
 ## Milestones
@@ -550,7 +550,7 @@ As a user, I want the 3D view to show the scan from where the scanner is, so tha
 
 ### U-13 🔨 P2: Start with the last settings
 As a user, I want the app to start with the scan settings of the last time, so that I don't choose them again. *Asked for by the user on 2026-12-24. It is a text file and not a database, because it is about ten values that are read once; a searchable history of scans would be a reason for one.*
-- [x] Object, method, both brightnesses, distance filter, stops per turn, "Use Turntable" and the time per turn are kept in `logs/scan.toml`. *Tested without the scanner.*
+- [x] Object, method, both brightnesses, distance filter, stops per turn, "Use Turntable" (now "Use Table") and the time per turn are kept in `logs/scan.toml`. *Tested without the scanner.*
 - [x] The file is replaced as a whole, so that a crash leaves a complete one. The same now goes for `logs/window.toml`.
 - [x] A damaged file, or one of a newer version, gives the usual settings, and impossible values are corrected or left out. Brightness and distances only come back for the same scanner model.
 - [x] The turntable connects at the start if it was in use. Nothing moves and no light goes on. *Tested with the simulated turntable.*
@@ -813,9 +813,23 @@ As a user, I want the merged part to stand straight on zero, so that its origin 
 - [x] The scans keep their places, and scans added later use the same origin. It can be undone (`scanner part origin --reset`).
 - [x] It works on real scans. *Copies of the bust project (4 scans, 0.7 s) and of two scans of the profile (0.3 s), 2026-12-23. The base that each part stands on is flat within 0.05 degrees and 0.01 mm from zero. The other faces of both profiles are square to the axes within 0.17 degrees, and their middle is within 0.1 mm of zero.*
 - [x] A part without clear faces or round shape is reported as a guess.
-- [x] The toolbar has "Align Origin" and "Reset Origin". A message says where zero is now, and whether the directions are only a guess. Chosen height ranges and filters are cleared, because they would hide the wrong points. *Tried in the real window with a copy of the bust project (2026-12-23): the bust then faces straight forward on its base.*
+- [x] The toolbar has "Align Origin" (now "Auto Origin", A-13) and "Reset Origin". A message says where zero is now, and whether the directions are only a guess. Chosen height ranges and filters are cleared, because they would hide the wrong points. *Tried in the real window with a copy of the bust project (2026-12-23): the bust then faces straight forward on its base.*
 - [ ] It is tried with more real parts, including a round one.
 - [ ] A bust with a single scan stands on its base. *It doesn't: made from `scan-9` alone, zero is under its middle, but the bust lies on its side with its flat base upright (2026-12-23).*
+
+### A-13 🔨 P2: Choose the origin
+As a user, I want to decide where the coordinate frame of a part is, for example with the end of a profile on a coordinate plane. The automatic way (A-10) stays as it is.
+- [x] "From Faces": I click a flat face and choose the side it becomes, such as "Bottom, on XY". It is then exactly on that plane. A second face stops the part from turning. *The idea is the 3-2-1 alignment that ScanRuler has too; none of its code is used, because of its licence (AGPL).*
+- [x] Zero is in the middle of the part, on the faces (with a third one, in a corner) or level with a clicked point.
+- [x] A round surface is refused, and it doesn't matter where on a face I click. *24 places at random on the six sides of a real profile (2026-12-26): one was the wall of a slot instead, and all others on a side gave the same face.*
+- [x] "Mirror Planes": the planes that the part is symmetric about become the coordinate planes, lying or with its long side up. *A real profile, in two parts: 92 to 98% of its surface has a mirror image, typically 0.02 mm away, and its sides are then at -9.9 and 9.9 mm. Three parts that are not symmetric were refused.*
+- [x] Only the part's origin changes. The scans keep their places on each other, and "Reset Origin" undoes it.
+- [x] Everything about the origin has its own group in the toolbar, because "Align" is about scans.
+- [x] Both are tried in the real window with a copy of a profile with three scans (2026-12-26).
+- [ ] The other choices of both forms are tried in the window. *Zero on the faces, at a point, the long side up and half way up were only tried with `scanner part origin` and in tests.*
+- [ ] Planes between the part's own axes are found, such as the diagonal of an angle profile.
+
+**A small end is a bad base for a long part.** On the real profile, one end leans by 0.8 degrees in the scans, which don't agree about it, so the profile leaned too when that end was the first face. The message says when two faces are not square. The larger face should come first, or the mirror planes be used.
 
 ---
 

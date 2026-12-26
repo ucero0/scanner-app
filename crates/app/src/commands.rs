@@ -69,6 +69,8 @@ pub enum Card {
     Open,
     NewPart,
     AddScan(Placing),
+    OriginFromFaces,
+    OriginFromSymmetry,
     Merge,
     Body(BodyId),
     Preferences,

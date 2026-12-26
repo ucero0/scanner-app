@@ -70,7 +70,7 @@ fn scanner(ui: &mut Ui, session: &Session, hd: &mut HdPanel, commands: &mut Vec<
              the object is not moved on the plate.",
         );
         if is_connected && !table.is_used() && current != Method::HdTurn {
-            forms::note(ui, "Resume turns the table only if Use Turntable is on.");
+            forms::note(ui, "Resume turns the table only if Use Table is on.");
         }
     }
     let mut brightness = controller.brightness();

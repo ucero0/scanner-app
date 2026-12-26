@@ -74,6 +74,15 @@ impl Surface {
         if spots.len() < MIN_POINTS {
             return Err(AlignError::TooFewPoints);
         }
+        Ok(Self::of(spots))
+    }
+
+    /// The same surface with every spot changed, such as in a mirror.
+    pub(crate) fn changed(&self, change: impl Fn(&Spot) -> Spot) -> Self {
+        Self::of(self.spots.iter().map(change).collect())
+    }
+
+    fn of(spots: Vec<Spot>) -> Self {
         let count = spots.len() as f64;
         let sum: Vector3<f64> = spots.iter().map(|s| s.position.coords).sum();
         let center = Point3::from(sum / count);
@@ -88,12 +97,12 @@ impl Surface {
                 reach,
             }
         });
-        Ok(Self {
+        Self {
             spots,
             levels: levels.into(),
             center,
             radius,
-        })
+        }
     }
 }
 

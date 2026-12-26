@@ -8,7 +8,8 @@ use std::thread;
 use fusion::{Cloud, CloudPoint, Extent};
 use nalgebra::Isometry3;
 use part::{
-    AlignError, Base, Evidence, Match, Merge, OwnAxes, Part, PartError, Placed, PossiblePlace, Scan,
+    AlignError, Base, Evidence, FaceOrigin, Match, Merge, OnFaces, OnMirrors, OwnAxes, Part,
+    PartError, Placed, PossiblePlace, Scan, SymmetryOrigin, Zero,
 };
 
 use crate::{EngineError, Notice, PartCommand, Refusal, Wake};
@@ -32,7 +33,18 @@ enum Task {
     Merge(Merge),
     DeleteMerge,
     AlignOrigin,
+    OriginFromFaces(FaceOrigin),
+    OriginFromSymmetry(SymmetryOrigin),
     ResetOrigin,
+}
+
+/// Where the part has its axes from now.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Turned {
+    ToOwnAxes(OwnAxes),
+    OntoFaces(OnFaces),
+    OntoMirrors(OnMirrors),
+    BackToFirstScan,
 }
 
 /// The merged body.
@@ -56,8 +68,7 @@ pub enum News {
     /// The scan is in the part and waits for a place. This is the part's own copy.
     Waits(NewScan),
     /// The part has other axes, so all clouds that follow are in new places.
-    /// `None` for the axes of its first scan.
-    Turned(Option<OwnAxes>),
+    Turned(Turned),
     /// The last news of a command, with what was done or why not.
     Done(Option<Notice>),
 }
@@ -132,6 +143,8 @@ impl Desk {
         let is_missing = match command {
             PartCommand::Merge(_)
             | PartCommand::AlignOrigin
+            | PartCommand::OriginFromFaces(_)
+            | PartCommand::OriginFromSymmetry(_)
             | PartCommand::AddByPoints(..)
             | PartCommand::FindPlaces(_)
             | PartCommand::AddAt(..) => self.scans.is_empty().then_some(Refusal::NoScans),
@@ -162,6 +175,10 @@ impl Desk {
             PartCommand::Merge(merge) => self.start(Task::Merge(merge)),
             PartCommand::DeleteMerge => self.start(Task::DeleteMerge),
             PartCommand::AlignOrigin => self.start(Task::AlignOrigin),
+            PartCommand::OriginFromFaces(origin) => self.start(Task::OriginFromFaces(origin)),
+            PartCommand::OriginFromSymmetry(origin) => {
+                self.start(Task::OriginFromSymmetry(origin));
+            }
             PartCommand::ResetOrigin => self.start(Task::ResetOrigin),
         }
     }
@@ -337,12 +354,24 @@ fn perform(part: &mut Part, task: Task, report: Report) -> Result<String> {
         Task::AlignOrigin => {
             let found = part.align_axes()?;
             let text = describe_origin(&found);
-            report(News::Turned(Some(found)));
+            report(News::Turned(Turned::ToOwnAxes(found)));
+            text
+        }
+        Task::OriginFromFaces(origin) => {
+            let found = part.origin_from_faces(&origin)?;
+            let text = describe_faces(&origin, &found);
+            report(News::Turned(Turned::OntoFaces(found)));
+            text
+        }
+        Task::OriginFromSymmetry(origin) => {
+            let found = part.origin_from_symmetry(&origin)?;
+            let text = describe_mirrors(&found);
+            report(News::Turned(Turned::OntoMirrors(found)));
             text
         }
         Task::ResetOrigin => {
             part.reset_axes()?;
-            report(News::Turned(None));
+            report(News::Turned(Turned::BackToFirstScan));
             "The part has the origin of its first scan again.".to_owned()
         }
         Task::Merge(merge) => {
@@ -430,6 +459,52 @@ fn describe_origin(found: &OwnAxes) -> String {
              or straight walls."
         ),
     }
+}
+
+/// The coordinate plane that is square to this axis.
+fn plane(axis: usize) -> &'static str {
+    ["YZ", "XZ", "XY"][axis]
+}
+
+fn describe_mirrors(found: &OnMirrors) -> String {
+    let planes: Vec<_> = found.mirrors.iter().map(|m| plane(m.axis)).collect();
+    let planes = match &planes[..] {
+        [one] => format!("the {one} plane"),
+        [first @ .., last] => format!("the {} and {last} planes", first.join(", ")),
+        [] => String::new(),
+    };
+    let error = found.mirrors.iter().map(|m| m.error).fold(0.0, f64::max);
+    format!(
+        "The part is symmetric about {planes}: its mirror image is typically {error:.3} mm away."
+    )
+}
+
+fn describe_faces(origin: &FaceOrigin, found: &OnFaces) -> String {
+    /// More than what scans of a square part usually show, in degrees.
+    const SQUARE: f64 = 0.3;
+    let first = plane(origin.first.side.axis());
+    let zero = match (origin.zero, found.faces.len()) {
+        (Zero::Middle, _) | (Zero::Faces(_), 1) => "in the middle of the part",
+        (Zero::Faces(_), 2) => "on both faces, and in the middle along them",
+        (Zero::Faces(_), _) => "where the three faces meet",
+        (Zero::At(_), _) => "level with the chosen point",
+    };
+    let turn = match (origin.second, found.angle) {
+        (Some(second), Some(angle)) => {
+            format!(
+                " The second one is parallel to the {} plane; the angle between them is \
+             {angle:.2} degrees.",
+                plane(second.side.axis())
+            ) + if (angle - 90.0).abs() > SQUARE {
+                " They are not quite square, so click the larger one first: it decides how the \
+             part leans."
+            } else {
+                ""
+            }
+        }
+        _ => " Without a second face, the part was turned as little as possible.".to_owned(),
+    };
+    format!("The first face is on the {first} plane, and zero is {zero}.{turn}")
 }
 
 fn added(name: &str, placed: &Placed) -> String {
@@ -520,7 +595,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use nalgebra::{Point3, Vector3};
-    use part::{Alignment, Spacing};
+    use part::{Alignment, ChosenFace, FaceSide, HeightZero, Pose, Spacing};
 
     use super::*;
 
@@ -714,6 +789,30 @@ mod tests {
         let problem = Notice::Problem("There is already a scan called b.".to_owned());
         assert_eq!(notice.as_ref(), Some(&problem));
         assert_eq!(desk.scans().len(), 2);
+
+        desk.start(Task::OriginFromFaces(FaceOrigin {
+            first: ChosenFace {
+                place: Point3::new(500.0, 0.0, 0.0),
+                side: FaceSide::Bottom,
+            },
+            second: None,
+            zero: Zero::Middle,
+        }));
+        assert!(finish(&mut desk, &mut notice).is_empty());
+        assert!(matches!(
+            notice.as_ref(),
+            Some(Notice::Problem(text)) if text.contains("face 1 was not found")
+        ));
+        desk.start(Task::OriginFromSymmetry(SymmetryOrigin {
+            pose: Pose::Lying,
+            height: HeightZero::Bottom,
+        }));
+        assert!(finish(&mut desk, &mut notice).is_empty());
+        assert!(matches!(
+            notice.as_ref(),
+            Some(Notice::Problem(text)) if text.contains("not symmetric")
+        ));
+        assert_eq!(desk.own_axes(), None);
 
         for (task, has_own_axes) in [(Task::AlignOrigin, true), (Task::ResetOrigin, false)] {
             desk.start(task);

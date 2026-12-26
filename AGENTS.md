@@ -130,6 +130,7 @@ Use the strongest check that is worth its cost:
 | Show the turntable's version and position (nothing moves) | `cargo run -p cli -- turntable info` |
 | Move the turntable (**it moves**) | `cargo run -p cli -- turntable`, with `turn <degrees>`, `back`, `tilt <degrees>`, `level` or `stop` |
 | Give a part its own origin: largest flat face down, zero under its middle or on its round axis | `cargo run --release -p cli -- part origin <part folder>`, with `--reset` to undo it |
+| Put faces of a part on the coordinate planes, or use the planes it is symmetric about | `cargo run --release -p cli -- part origin <part folder> --first bottom=<x,y,z> --second front=<x,y,z>`, or `--symmetry --standing` |
 | Open the window with the 3D view | `cargo run --release -p app`, optionally with a PLY file, a part folder or a recording to play. New parts are saved in `projects/`, which is not in Git. **Laser on** if "Scanner" is chosen and started |
 | Play a recording | `cargo run --release -p cli -- replay <folder>` |
 | Build and pack a release on this PC, without publishing (needs `cargo-about` and Inno Setup) | `pwsh -NoProfile -File packaging/package.ps1` |

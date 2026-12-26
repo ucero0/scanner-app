@@ -467,6 +467,48 @@ fn a_part_gets_its_own_axes_and_loses_them_again() {
 }
 
 #[test]
+fn faces_chosen_on_the_shown_part_lie_on_the_planes() {
+    let desk = Desk::new();
+    let mut part = Part::new(&desk.part());
+    let pose = motion([0.5, 0.2, 0.9], [40.0, 3.0, 25.0]);
+    part.add(&block(&desk, pose), "scan").unwrap();
+    // The end of the block, and one of its sides.
+    let ends = |shown: Isometry3<f64>| {
+        let face = |place: [f64; 3], side| ChosenFace {
+            place: shown * Point3::from(place),
+            side,
+        };
+        FaceOrigin {
+            first: face([-15.0, 2.0, 1.0], FaceSide::Bottom),
+            second: Some(face([3.0, -10.0, 1.0], FaceSide::Front)),
+            zero: Zero::Middle,
+        }
+    };
+    // Along the axes of the first scan, and then again from there.
+    let mut shown = pose;
+    for _ in 0..2 {
+        let found = part.origin_from_faces(&ends(shown)).unwrap();
+        shown = found.motion * shown;
+        let end = shown * Point3::new(-15.0, 0.0, 0.0);
+        assert!(end.coords.norm() < 0.02, "{end}");
+        assert!((shown * Vector3::x() - Vector3::z()).norm() < 0.002);
+        assert!((shown * Vector3::y() - Vector3::y()).norm() < 0.002);
+        let saved = Part::open(&desk.part()).unwrap().own_axes().unwrap();
+        assert!(error(&(saved * pose), &shown.inverse()) < 0.02);
+    }
+
+    let mut wrong = ends(shown);
+    wrong.first.place.z += 20.0;
+    let before = part.own_axes();
+    let refused = part.origin_from_faces(&wrong);
+    assert!(matches!(
+        refused,
+        Err(PartError::NotOnFaces(FaceError::NotOnSurface(1)))
+    ));
+    assert_eq!(part.own_axes(), before);
+}
+
+#[test]
 fn scans_can_be_added_after_the_part_got_its_own_axes() {
     let desk = Desk::new();
     let rest = Isometry3::identity();

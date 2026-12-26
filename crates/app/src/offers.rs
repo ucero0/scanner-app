@@ -143,6 +143,15 @@ impl Situation<'_> {
                 self.check_part(PartCommand::AlignOrigin)?;
                 Command::AlignOrigin
             }
+            Tool::OriginFromFaces => {
+                // It needs the same, and the faces are clicked later.
+                self.check_part(PartCommand::AlignOrigin)?;
+                Command::Toggle(Card::OriginFromFaces)
+            }
+            Tool::OriginFromSymmetry => {
+                self.check_part(PartCommand::AlignOrigin)?;
+                Command::Toggle(Card::OriginFromSymmetry)
+            }
             Tool::ResetOrigin => {
                 self.check_part(PartCommand::ResetOrigin)?;
                 Command::ResetOrigin
@@ -193,6 +202,8 @@ impl Situation<'_> {
             Tool::AddScan => is_open(Card::AddScan(Placing::Automatic)),
             Tool::AlignByPoints => is_open(Card::AddScan(Placing::ThreePoints)),
             Tool::EditCloud => matches!(self.card, Some(Card::Body(_))),
+            Tool::OriginFromFaces => is_open(Card::OriginFromFaces),
+            Tool::OriginFromSymmetry => is_open(Card::OriginFromSymmetry),
             Tool::MergeBodies => is_open(Card::Merge),
             Tool::ShowScans => self.is_part_shown && self.part.are_scans_visible(),
             Tool::ShowMerged => {
@@ -374,6 +385,8 @@ mod tests {
                     Tool::ShowOnly,
                     Tool::TakeOut,
                     Tool::AlignOrigin,
+                    Tool::OriginFromFaces,
+                    Tool::OriginFromSymmetry,
                     Tool::AlignByPoints,
                     Tool::ResetOrigin,
                     Tool::MergeBodies,
@@ -416,7 +429,13 @@ mod tests {
         let add = Command::Toggle(Card::AddScan(Placing::Automatic));
         assert_eq!(window.command(Tool::AddScan), Ok(add));
         assert_eq!(window.command(Tool::ClosePart), Ok(Command::ClosePart));
-        for tool in [Tool::MergeBodies, Tool::AlignOrigin, Tool::AlignByPoints] {
+        for tool in [
+            Tool::MergeBodies,
+            Tool::AlignOrigin,
+            Tool::OriginFromFaces,
+            Tool::OriginFromSymmetry,
+            Tool::AlignByPoints,
+        ] {
             assert_eq!(window.why_not(tool), "The part has no scans yet.");
         }
         assert_eq!(

@@ -12,8 +12,8 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use alignment::{
-    Standing, Surface, align, align_by_points, balance, choose_by_points, drift, measure, own_axes,
-    places,
+    Standing, Surface, align, align_by_points, balance, choose_by_points, drift, measure, on_faces,
+    on_mirrors, own_axes, places,
 };
 use fusion::{Cloud, ColoredPoint, PlyError, merge, read_ply, write_colored_ply};
 use nalgebra::{Isometry3, Point3, Vector3};
@@ -23,7 +23,11 @@ use thiserror::Error;
 use tracking::find_pose;
 use version_1::OldTree;
 
-pub use alignment::{AlignError, Alignment, Base, Evidence, Match, OwnAxes, PossiblePlace, Stance};
+pub use alignment::{
+    AlignError, Alignment, Base, ChosenFace, Evidence, FaceError, FaceOrigin, FaceSide, FoundFace,
+    HeightZero, Match, Mirror, NotSymmetric, OnFaces, OnMirrors, OwnAxes, Pose, PossiblePlace,
+    Stance, SymmetryOrigin, Zero,
+};
 pub use tree::{Merge, Motion, Scan, Tree, Waiting};
 
 const TREE_FILE: &str = "project.toml";
@@ -163,6 +167,10 @@ pub enum PartError {
     Empty,
     #[error("the part's own axes were not found")]
     NoAxes(#[source] AlignError),
+    #[error("the origin stays where it was")]
+    NotOnFaces(#[from] FaceError),
+    #[error("the origin stays where it was")]
+    NotOnMirrors(#[from] NotSymmetric),
     #[error("the scan was not added")]
     NotAligned(#[from] AlignError),
 }
@@ -362,6 +370,43 @@ impl Part {
         tree.to_axes = Some(Motion(found.motion));
         self.save(tree)?;
         Ok(found)
+    }
+
+    /// Turns and moves the whole part so that the chosen faces are on the coordinate
+    /// planes. The places are on the part as it is shown, along its present axes.
+    /// Call [`Self::rebuild`] afterwards.
+    pub fn origin_from_faces(&mut self, origin: &FaceOrigin) -> Result<OnFaces, PartError> {
+        let found = on_faces(&self.shown_surface()?, origin)?;
+        self.move_from_shown(&found.motion)?;
+        Ok(found)
+    }
+
+    /// Turns and moves the whole part so that the planes it is symmetric about are the
+    /// coordinate planes. Call [`Self::rebuild`] afterwards.
+    pub fn origin_from_symmetry(
+        &mut self,
+        origin: &SymmetryOrigin,
+    ) -> Result<OnMirrors, PartError> {
+        let found = on_mirrors(&self.shown_surface()?, origin)?;
+        self.move_from_shown(&found.motion)?;
+        Ok(found)
+    }
+
+    fn shown_surface(&self) -> Result<Surface, PartError> {
+        if self.tree.scans.is_empty() {
+            return Err(PartError::Empty);
+        }
+        let to_axes = self.tree.to_axes();
+        let scans = self.read_scans()?;
+        let shown = scans.iter().map(Moved::at_part);
+        let shown = shown.map(|(cloud, to_part)| (cloud, to_axes * to_part));
+        surface(shown).map_err(PartError::NoAxes)
+    }
+
+    fn move_from_shown(&mut self, motion: &Isometry3<f64>) -> Result<(), PartError> {
+        let mut tree = self.tree.clone();
+        tree.to_axes = Some(Motion(motion * tree.to_axes()));
+        self.save(tree)
     }
 
     /// Goes back to the axes of the first scan. Call [`Self::rebuild`] afterwards.

@@ -16,6 +16,7 @@ mod cloud_view;
 mod commands;
 mod deleting;
 mod distance_gauge;
+mod face_card;
 mod forms;
 mod hd_panel;
 mod last_scan;

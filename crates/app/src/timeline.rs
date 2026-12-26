@@ -157,12 +157,7 @@ pub fn steps(scans: &[Scan], has_own_axes: bool, merge: Option<Merge>) -> Vec<Li
         steps.push(Line {
             detail: "The part has its own origin".to_owned(),
             menu: vec![Action::Delete],
-            ..Line::new(
-                Item::Feature(Feature::AlignOrigin),
-                0,
-                "Align Origin",
-                "origin",
-            )
+            ..Line::new(Item::Feature(Feature::AlignOrigin), 0, "Origin", "origin")
         });
     }
     if let Some(Merge { spacing }) = merge {
@@ -199,7 +194,7 @@ mod tests {
         assert_eq!(names(false, None), scans);
         let all = names(true, Some(Merge::default()));
         assert_eq!(all[..2], scans);
-        assert_eq!(all[2..], ["Align Origin", "Merge Bodies"]);
+        assert_eq!(all[2..], ["Origin", "Merge Bodies"]);
     }
 
     /// Moves the pointer along the places, a tenth of a second apart, with the

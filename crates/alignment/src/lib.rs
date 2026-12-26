@@ -1,14 +1,16 @@
 //! Fits scans of a moved object together by their shape (stories A-01 to A-03),
-//! and finds the axes of the object itself (story A-10).
+//! and finds the axes of the object itself (stories A-10 and A-13).
 
 mod balance;
 mod by_points;
+mod faces;
 mod nearest;
 mod own_axes;
 mod places;
 mod refine;
 mod rough;
 mod surface;
+mod symmetry;
 #[cfg(test)]
 mod test_shapes;
 
@@ -17,9 +19,11 @@ use thiserror::Error;
 
 pub use balance::balance;
 pub use by_points::{Match, align_by_points, choose_by_points};
+pub use faces::{ChosenFace, FaceError, FaceOrigin, FaceSide, FoundFace, OnFaces, Zero, on_faces};
 pub use own_axes::{Base, Evidence, OwnAxes, own_axes};
 pub use places::{PossiblePlace, Stance, Standing, places};
 pub use surface::Surface;
+pub use symmetry::{HeightZero, Mirror, NotSymmetric, OnMirrors, Pose, SymmetryOrigin, on_mirrors};
 
 use refine::Fit;
 

@@ -524,7 +524,10 @@ impl Viewer {
     fn make_room(&mut self) {
         self.shows_part = false;
         self.part.forget_notice();
-        if matches!(self.card, Some(Card::AddScan(_))) {
+        if matches!(
+            self.card,
+            Some(Card::AddScan(_) | Card::OriginFromFaces | Card::OriginFromSymmetry)
+        ) {
             self.card = None;
         }
         self.clear();
@@ -696,6 +699,8 @@ impl Viewer {
                     // Files can have come or gone.
                     self.refresh();
                 }
+                // The faces are clicked there.
+                self.shows_part |= matches!(card, Card::OriginFromFaces | Card::OriginFromSymmetry);
                 let is_open = self
                     .card
                     .as_ref()
@@ -1018,6 +1023,8 @@ impl Viewer {
             Card::NewPart => ("new", "New Part"),
             Card::AddScan(Placing::Automatic | Placing::Places) => ("add_scan", "Add Scan"),
             Card::AddScan(Placing::ThreePoints) => ("points", "Align by 3 Points"),
+            Card::OriginFromFaces => ("origin_faces", "Origin from Faces"),
+            Card::OriginFromSymmetry => ("origin_symmetry", "Origin from Mirror Planes"),
             Card::Merge => ("merge", "Merge Bodies"),
             Card::Body(_) => ("cloud_edit", "Edit Point Cloud"),
             Card::Preferences => ("settings", "Preferences"),
@@ -1029,6 +1036,10 @@ impl Viewer {
         let window = ui_kit::Window::new(id, icon, title).placed(Align2::RIGHT_TOP, corner);
         let window = match &card {
             Card::Open | Card::NewPart | Card::AddScan(_) => window,
+            // Other choices can be tried afterwards.
+            Card::OriginFromFaces | Card::OriginFromSymmetry => {
+                window.actions("Set Origin", "Close", None)
+            }
             // It has merged already, so there is nothing to cancel.
             Card::Merge => window.actions("Update", "Close", None),
             // These work at once. Enter must not do anything, above all not move the table.
@@ -1056,6 +1067,8 @@ impl Viewer {
                 let other = self.part.add_rows(ui, part, &self.scans, *placing);
                 *placing = other.unwrap_or(*placing);
             }
+            Card::OriginFromFaces => self.part.face_rows(ui, part),
+            Card::OriginFromSymmetry => self.part.symmetry_rows(ui),
             Card::Merge => self.part.merge_rows(ui),
             Card::Body(id) => {
                 choose_body(ui, &bodies, id);
@@ -1097,7 +1110,10 @@ impl Viewer {
             Card::Open => self.open_card.chosen().is_some(),
             Card::NewPart => self.part.new_part(part).is_some(),
             Card::AddScan(placing) => self.part.add_command(part, *placing).is_some(),
-            Card::Merge => self.part.is_free(part) && !part.scans().is_empty(),
+            Card::OriginFromFaces => self.part.face_command(part).is_some(),
+            Card::OriginFromSymmetry | Card::Merge => {
+                self.part.is_free(part) && !part.scans().is_empty()
+            }
             Card::Scan | Card::Turntable | Card::Body(_) | Card::Preferences | Card::Update => true,
         }
     }
@@ -1124,6 +1140,16 @@ impl Viewer {
                 self.shows_part |= is_sent;
                 is_sent
             }
+            Card::OriginFromFaces => {
+                if let Some(align) = self.part.face_command(self.session.part()) {
+                    self.change_part(align);
+                }
+                false
+            }
+            Card::OriginFromSymmetry => {
+                self.change_part(self.part.symmetry_command());
+                false
+            }
             Card::Merge => {
                 if let Some(merge) = self.part.merge_command() {
                     self.change_part(merge);
@@ -1142,7 +1168,9 @@ impl Viewer {
         };
         let guides = self.preferences.guides();
         if self.is_part_shown() {
-            let command = self.part.view(ui, self.session.part(), view, mouse, guides);
+            let picks_faces = self.card == Some(Card::OriginFromFaces);
+            let part = self.session.part();
+            let command = self.part.view(ui, part, view, mouse, guides, picks_faces);
             if let Some(command) = command {
                 self.send(command);
             }

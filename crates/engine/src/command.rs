@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use device_api::{FullFieldBrightness, LaserPattern, Surface};
 use nalgebra::Isometry3;
-use part::{Match, Merge};
+use part::{FaceOrigin, Match, Merge, SymmetryOrigin};
 use scanning::{DistanceRange, ScanSettings};
 use thiserror::Error;
 use turntable::{OutOfRange, TiltAngle, TiltSpeed, TurnAngle, TurnSpeed};
@@ -188,6 +188,12 @@ pub enum PartCommand {
     DeleteMerge,
     /// Puts the part on zero along its own axes (story A-10).
     AlignOrigin,
+    /// Puts chosen faces on the coordinate planes (story A-13). The places are on
+    /// the part as it is shown.
+    OriginFromFaces(FaceOrigin),
+    /// Puts the planes that the part is symmetric about on the coordinate planes
+    /// (story A-13).
+    OriginFromSymmetry(SymmetryOrigin),
     /// Back to the axes of the first scan.
     ResetOrigin,
 }
@@ -276,6 +282,8 @@ impl Command {
                 PartCommand::Merge(_) => "part.merge",
                 PartCommand::DeleteMerge => "part.delete_merge",
                 PartCommand::AlignOrigin => "part.align_origin",
+                PartCommand::OriginFromFaces(_) => "part.origin_from_faces",
+                PartCommand::OriginFromSymmetry(_) => "part.origin_from_symmetry",
                 PartCommand::ResetOrigin => "part.reset_origin",
             },
             Self::Update(command) => match command {

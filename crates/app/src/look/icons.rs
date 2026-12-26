@@ -251,6 +251,16 @@ const DRAWINGS: &[(&str, &str, &str)] = &[
         "<svg><path d='M22 8L22 42L56 42M22 42L8 56' fill='none' stroke='currentColor' stroke-width='5'/><path d='M22 32L32 42L22 52L12 42Z' fill='#4090e0'/></svg>",
     ),
     (
+        "origin_faces",
+        "app",
+        "<svg><path d='M22 42L58 42L44 56L8 56Z' fill='#4090e0'/><path d='M22 8L22 42L56 42M22 42L8 56' fill='none' stroke='currentColor' stroke-width='5'/></svg>",
+    ),
+    (
+        "origin_symmetry",
+        "app",
+        "<svg><path d='M26 16L26 48L6 48Z' fill='#4090e0'/><path d='M38 16L38 48L58 48Z' fill='none' stroke='currentColor' stroke-width='4'/><path d='M32 4L32 14M32 20L32 30M32 36L32 46M32 52L32 62' fill='none' stroke='currentColor' stroke-width='4'/></svg>",
+    ),
+    (
         "origin_reset",
         "app",
         "<svg><path d='M22 8L22 42L56 42M22 42L8 56' fill='none' stroke='currentColor' stroke-width='5'/><path d='M34 20L54 20L54 32M42 10L32 20L42 30' fill='none' stroke='#4090e0' stroke-width='5'/></svg>",

@@ -8,7 +8,7 @@ use eframe::egui::{self, Align2, Color32, FontId, Rect, Stroke, Ui};
 use engine::library::{self, Entry, Kind};
 use engine::{Adding, Desk, NewScan, News, Notice, PartCommand};
 use nalgebra::{Isometry3, Point3, Vector2};
-use part::{Merge, PossiblePlace, Spacing};
+use part::{HeightZero, Merge, Pose, PossiblePlace, Spacing, SymmetryOrigin};
 use rayon::prelude::*;
 use solidcraft_theme::Tokens;
 use solidcraft_ui_kit::{self as ui_kit, Button};
@@ -19,6 +19,7 @@ use crate::choosing::{Choosing, Pressed};
 use crate::cloud_look::{Axis, CloudLook, Coloring};
 use crate::cloud_view::{Place, TooManyPoints, Uploader};
 use crate::commands::{BodyId, Placing};
+use crate::face_card::FaceCard;
 use crate::forms;
 use crate::mouse::Mouse;
 use crate::picking::{PLACES, Picks, Side, on_screen, point_at};
@@ -132,6 +133,8 @@ pub struct PartPanel {
     clicking: Option<Clicking>,
     choosing: Option<Choosing>,
     rolled_back: Option<RolledBack>,
+    faces: FaceCard,
+    symmetry: SymmetryOrigin,
 }
 
 impl PartPanel {
@@ -156,6 +159,11 @@ impl PartPanel {
             clicking: None,
             choosing: None,
             rolled_back: None,
+            faces: FaceCard::new(),
+            symmetry: SymmetryOrigin {
+                pose: Pose::Lying,
+                height: HeightZero::Bottom,
+            },
         }
     }
 
@@ -215,6 +223,8 @@ impl PartPanel {
         match command {
             PartCommand::AddScan(_) => self.is_adding = true,
             PartCommand::Merge(_) => self.show_only(&BodyId::Merged),
+            // The next first scan has other axes.
+            PartCommand::RemoveScans { .. } => self.faces.forget_places(),
             _ => {}
         }
     }
@@ -341,6 +351,7 @@ impl PartPanel {
         self.clicking = None;
         self.choosing = None;
         self.rolled_back = None;
+        self.faces = FaceCard::new();
         self.is_new_view = true;
         self.is_just_opened = true;
         self.camera.look_from(View::Corner);
@@ -673,6 +684,44 @@ impl PartPanel {
         })
     }
 
+    pub fn face_rows(&mut self, ui: &mut Ui, desk: &Desk) {
+        let is_free = self.is_free(desk);
+        self.faces.rows(ui, is_free);
+    }
+
+    /// Puts the clicked faces on their planes. `None` until enough are clicked.
+    pub fn face_command(&self, desk: &Desk) -> Option<PartCommand> {
+        let origin = self.faces.origin(&to_axes(desk))?;
+        self.is_free(desk)
+            .then_some(PartCommand::OriginFromFaces(origin))
+    }
+
+    pub fn symmetry_rows(&mut self, ui: &mut Ui) {
+        let SymmetryOrigin { pose, height } = &mut self.symmetry;
+        let poses = [Pose::Lying, Pose::Standing];
+        let name = |pose| match pose {
+            Pose::Lying => "Largest Face Down",
+            Pose::Standing => "Long Side Up",
+        };
+        *pose = forms::choice(ui, "Position", *pose, &poses, name).unwrap_or(*pose);
+        let heights = [HeightZero::Bottom, HeightZero::SymmetryPlane];
+        let name = |height| match height {
+            HeightZero::Bottom => "At the Bottom",
+            HeightZero::SymmetryPlane => "Half Way Up",
+        };
+        *height = forms::choice(ui, "Zero Height", *height, &heights, name).unwrap_or(*height);
+        forms::note(
+            ui,
+            "Finds the planes that the part is symmetric about and puts the coordinate planes \
+             there. The whole surface counts, so this is good for profiles and other parts with \
+             small or badly scanned ends.",
+        );
+    }
+
+    pub fn symmetry_command(&self) -> PartCommand {
+        PartCommand::OriginFromSymmetry(self.symmetry)
+    }
+
     pub fn merge_rows(&mut self, ui: &mut Ui) {
         ui_kit::row(ui, "Point Spacing", |ui| {
             let field = egui::DragValue::new(&mut self.spacing).speed(0.01);
@@ -693,6 +742,7 @@ impl PartPanel {
     }
 
     /// The 3D view. Two beside each other while three points are clicked.
+    /// `picks_faces` while the card for aligning to faces is open.
     pub fn view(
         &mut self,
         ui: &mut Ui,
@@ -700,9 +750,13 @@ impl PartPanel {
         area: Rect,
         mouse: Mouse,
         guides: Guides,
+        picks_faces: bool,
     ) -> Option<PartCommand> {
         if !self.is_placing() {
-            self.part_view(ui, desk, area, mouse, guides);
+            let response = self.part_view(ui, desk, area, mouse, guides);
+            if picks_faces && self.is_free(desk) {
+                self.pick_faces(ui, desk, area, &response);
+            }
             return None;
         }
         let bar = Rect::from_min_size(area.min, egui::vec2(area.width(), CLICK_BAR));
@@ -725,6 +779,22 @@ impl PartPanel {
         self.new_scan_view(ui, half(area.left()), mouse);
         self.part_view(ui, desk, half(area.right() - width), mouse, Guides::NONE);
         command
+    }
+
+    fn pick_faces(&mut self, ui: &Ui, desk: &Desk, area: Rect, response: &egui::Response) {
+        let to_axes = to_axes(desk);
+        let placement = self.placement();
+        // The second click of a double click shows everything.
+        if !response.double_clicked() {
+            let clouds: Vec<_> = self.visible().collect();
+            let place = clicked_point(response, area, &self.camera, &placement, &clouds);
+            if let Some(place) = place {
+                self.faces.click(place, &to_axes);
+            }
+        }
+        let places = self.faces.places(&to_axes).into_iter();
+        let places: Vec<_> = places.map(|p| placement * p.cast::<f32>()).collect();
+        draw_picks(ui, area, &self.camera, places.iter());
     }
 
     fn placing_bar(&mut self, ui: &mut Ui, desk: &Desk) -> Option<PartCommand> {
@@ -781,7 +851,13 @@ impl PartPanel {
         };
         let camera = &mut clicking.camera;
         let response = scene.show(ui, area, camera);
-        if let Some(place) = clicked_point(&response, area, camera, &[&clicking.shown]) {
+        if let Some(place) = clicked_point(
+            &response,
+            area,
+            camera,
+            &Isometry3::identity(),
+            &[&clicking.shown],
+        ) {
             clicking.picks.add(Side::New, place);
         }
         draw_picks(ui, area, camera, clicking.picks.on(Side::New));
@@ -789,8 +865,16 @@ impl PartPanel {
         draw_title(ui, area, &title);
     }
 
-    fn part_view(&mut self, ui: &mut Ui, desk: &Desk, area: Rect, mouse: Mouse, guides: Guides) {
+    fn part_view(
+        &mut self,
+        ui: &mut Ui,
+        desk: &Desk,
+        area: Rect,
+        mouse: Mouse,
+        guides: Guides,
+    ) -> egui::Response {
         let mut camera = self.camera;
+        let placement = self.placement();
         let new = self.choosing.iter().map(Choosing::shown);
         let clouds: Vec<_> = self.visible().chain(new).collect();
         let is_empty = clouds.iter().all(|shown| shown.cloud.is_empty());
@@ -798,13 +882,14 @@ impl PartPanel {
             place: Place::Main,
             clouds: clouds.clone(),
             markers: Vec::new(),
-            placement: self.placement(),
+            placement,
             guides,
             mouse,
         };
         let response = scene.show(ui, area, &mut camera);
         let is_clicking = self.clicking.is_some();
-        let clicked = is_clicking.then(|| clicked_point(&response, area, &camera, &clouds));
+        let clicked =
+            is_clicking.then(|| clicked_point(&response, area, &camera, &placement, &clouds));
         self.camera = camera;
         if let Some(clicking) = &mut self.clicking {
             if let Some(place) = clicked.flatten() {
@@ -812,7 +897,7 @@ impl PartPanel {
             }
             draw_picks(ui, area, &camera, clicking.picks.on(Side::Part));
             draw_title(ui, area, "The part so far");
-            return;
+            return response;
         }
         if wants_everything(&response) {
             self.show_all();
@@ -829,6 +914,7 @@ impl PartPanel {
             };
             draw_message(ui, area, text);
         }
+        response
     }
 
     /// For the status bar.
@@ -859,11 +945,18 @@ pub fn steps(desk: &Desk) -> Vec<Line> {
     timeline::steps(desk.scans(), desk.own_axes().is_some(), desk.merge())
 }
 
+/// Moves the part from the axes of its first scan to where it is shown.
+fn to_axes(desk: &Desk) -> Isometry3<f64> {
+    desk.own_axes().unwrap_or_else(Isometry3::identity)
+}
+
 /// The point under the mouse, when it was clicked. Hidden points don't count.
+/// `placement` moves the clouds, but not the point that is returned.
 fn clicked_point(
     view: &egui::Response,
     area: Rect,
     camera: &Camera,
+    placement: &Isometry3<f32>,
     clouds: &[&Shown],
 ) -> Option<Point3<f32>> {
     let clicked = view.clicked().then(|| view.interact_pointer_pos());
@@ -873,7 +966,7 @@ fn clicked_point(
         let dots = shown.drawing.dots.par_iter().map(|dot| &dot.position);
         dots.filter(move |position| style.keeps(position))
     });
-    let matrix = camera.matrix(area.aspect_ratio());
+    let matrix = camera.matrix(area.aspect_ratio()) * placement.to_homogeneous();
     let clicked = Vector2::new(clicked.x, clicked.y);
     point_at(points, &matrix, clicked, screen_size(area))
 }
