@@ -1,65 +1,29 @@
-//! The tabs with their groups of large buttons above the 3D view.
+//! Draws the toolbar: tabs with groups of large buttons above the 3D view. What is
+//! on it is in `toolbar.rs`, and what is possible now in `offers.rs`.
 
-use eframe::egui::{self, Align2, Id, Pos2, Rect, Ui, vec2};
+use eframe::egui::{self, Align2, Id, Pos2, Rect, Response, RichText, Ui, vec2};
 use solidcraft_theme::{AccentRamp, TabAccent, Tokens};
-use solidcraft_ui_kit::menu::{self, Item, Menu};
+use solidcraft_ui_kit::menu::{Item, Menu, MenuItem};
 use solidcraft_ui_kit::ribbon::{self, Action, ButtonSize, TabAction, TabHandles};
+use solidcraft_ui_kit::{BackingTooltipExt, type_face};
 
 use crate::commands::Command;
+use crate::offers::Offer;
+use crate::toolbar::{Section, Spec, Tab, Tool, sections};
 
 pub const HEIGHT: f32 = ribbon::TAB_ROW_HEIGHT + ribbon::GROUP_HEIGHT;
 const MENU_WIDTH: f32 = 200.0;
+const TIP_WIDTH: f32 = 280.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tab {
-    Scan,
-    Part,
-    View,
+struct Entry {
+    spec: Spec,
+    offer: Offer,
 }
 
-impl Tab {
-    const ALL: [Self; 3] = [Self::Scan, Self::Part, Self::View];
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Scan => "Scan",
-            Self::Part => "Part",
-            Self::View => "View",
-        }
-    }
-}
-
-pub struct Tool {
-    pub command: Command,
-    pub label: &'static str,
-    pub icon: &'static str,
-    pub is_enabled: bool,
-    pub is_on: bool,
-}
-
-impl Tool {
-    pub fn new(command: impl Into<Command>, label: &'static str, icon: &'static str) -> Self {
-        Self {
-            command: command.into(),
-            label,
-            icon,
-            is_enabled: true,
-            is_on: false,
-        }
-    }
-
-    pub fn enabled(self, is_enabled: bool) -> Self {
-        Self { is_enabled, ..self }
-    }
-
-    pub fn on(self, is_on: bool) -> Self {
-        Self { is_on, ..self }
-    }
-}
-
-pub struct Group {
-    pub name: &'static str,
-    pub tools: Vec<Tool>,
+/// A section with what its tools can do now.
+struct Group {
+    section: &'static Section,
+    entries: Vec<Entry>,
 }
 
 pub struct Ribbon {
@@ -76,33 +40,35 @@ impl Ribbon {
         }
     }
 
-    /// Returns the clicked command. `groups` belong to the current tab.
-    pub fn show(&mut self, ui: &mut Ui, area: Rect, groups: &[Group]) -> Option<Command> {
+    /// Returns the clicked command.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        area: Rect,
+        offer: impl Fn(Tool) -> Offer,
+    ) -> Option<Command> {
         let tokens = Tokens::get();
         ui.painter().rect_filled(area, 0.0, tokens.toolbar);
         let accent = TabAccent::for_ramp(&tokens, AccentRamp::Main);
         let (tabs, buttons) = area.split_top_bottom_at_y(area.top() + ribbon::TAB_ROW_HEIGHT);
-        let chosen_tab = show_tabs(ui, tabs, self.tab, accent);
-        if let Some(tab) = chosen_tab {
+        if let Some(tab) = show_tabs(ui, tabs, self.tab, accent) {
             self.menu = None;
             self.tab = tab;
         }
-        let ids: Vec<Vec<String>> = groups
-            .iter()
-            .enumerate()
-            .map(|(g, group)| (0..group.tools.len()).map(|t| format!("{g}.{t}")).collect())
-            .collect();
-        let find = |id: &str| {
-            let (group, tool) = id.split_once('.')?;
-            let group = groups.get(group.parse::<usize>().ok()?)?;
-            group.tools.get(tool.parse::<usize>().ok()?)
+        let entry = |tool: &Tool| Entry {
+            spec: tool.spec(),
+            offer: offer(*tool),
         };
+        let groups = sections(self.tab).map(|section| Group {
+            section,
+            entries: section.tools.iter().map(entry).collect(),
+        });
+        let groups: Vec<_> = groups.collect();
         let row = ribbon::Row {
             groups: groups
                 .iter()
-                .zip(&ids)
                 .enumerate()
-                .map(|(i, (group, ids))| self.group(i, group, ids))
+                .map(|(i, group)| self.group(i, group))
                 .collect(),
             labels: true,
             small_icons: false,
@@ -112,8 +78,23 @@ impl Ribbon {
             more_tip: "More",
             handles: HANDLES,
         };
-        let mut more = |group: usize| groups.get(group).map(|g| items(g, &ids[group]));
+        let mut more = |group: usize| groups.get(group).map(items);
         let out = ribbon::show(ui, &row, buttons, &mut more);
+        for button in out.buttons {
+            let group = groups.get(button.group);
+            if let Some(entry) = group.and_then(|g| g.entries.get(button.index)) {
+                explain(button.response, entry);
+            }
+        }
+        let find = |id: &str| {
+            let mut entries = groups.iter().flat_map(|group| &group.entries);
+            entries.find(|entry| entry.spec.id == id)
+        };
+        for (item, response) in out.menu_rows {
+            if let Some(entry) = find(&item.id) {
+                explain(response, entry);
+            }
+        }
         let mut clicked = out.menu_picked.first().map(|item| item.id.clone());
         for action in out.actions {
             match action {
@@ -129,45 +110,42 @@ impl Ribbon {
                 Action::Menu { .. } | Action::Drop { .. } => {}
             }
         }
-        let from_menu = self.show_menu(ui, groups, &ids);
+        let from_menu = self.show_menu(ui, &groups);
         let clicked = clicked.or(from_menu)?;
         self.menu = None;
-        let tool = find(&clicked).filter(|t| t.is_enabled)?;
-        Some(tool.command.clone())
+        find(&clicked)?.offer.command.clone().ok()
     }
 
-    fn group<'a>(&self, index: usize, group: &'a Group, ids: &'a [String]) -> ribbon::Group<'a> {
-        let buttons = group
-            .tools
-            .iter()
-            .zip(ids)
-            .map(|(tool, id)| ribbon::Button {
-                id,
-                run: id,
-                label: tool.label,
-                name: tool.label,
-                icon: tool.icon,
-                size: ButtonSize {
-                    width: ribbon::BUTTON_MAX_WIDTH,
-                    min_width: ribbon::BUTTON_MIN_WIDTH,
-                },
-                enabled: tool.is_enabled,
-                planned: false,
-                pressed: tool.is_on,
-                exit: false,
-                split: None,
-                app_paints: false,
-                covers: &[],
-            });
+    fn group<'a>(&self, index: usize, group: &'a Group) -> ribbon::Group<'a> {
+        let Section { name, promoted, .. } = *group.section;
+        let promoted = group.entries.iter().take(promoted);
+        let buttons = promoted.map(|Entry { spec, offer }| ribbon::Button {
+            id: spec.id,
+            run: spec.id,
+            label: offer.label,
+            name: offer.label,
+            icon: spec.icon,
+            size: ButtonSize {
+                width: ribbon::BUTTON_MAX_WIDTH,
+                min_width: ribbon::BUTTON_MIN_WIDTH,
+            },
+            enabled: offer.command.is_ok(),
+            planned: false,
+            pressed: offer.is_on,
+            exit: false,
+            split: None,
+            app_paints: false,
+            covers: &[],
+        });
         ribbon::Group {
-            key: group.name,
-            name: group.name,
-            label: group.name,
-            tip: group.name,
+            key: name,
+            name,
+            label: name,
+            tip: name,
             buttons: buttons.collect(),
             cells: Vec::new(),
-            commands: ids.iter().map(String::as_str).collect(),
-            icon: group.tools.first().map(|t| t.icon),
+            commands: group.entries.iter().map(|entry| entry.spec.id).collect(),
+            icon: group.entries.first().map(|entry| entry.spec.icon),
             enabled: true,
             open: self.menu.is_some_and(|(open, _)| open == index),
             running: None,
@@ -175,10 +153,10 @@ impl Ribbon {
         }
     }
 
-    /// The same commands as a list. In a narrow window, not all have a button.
-    fn show_menu(&mut self, ui: &Ui, groups: &[Group], ids: &[Vec<String>]) -> Option<String> {
+    /// Every tool of the group. Not all have a button, above all in a narrow window.
+    fn show_menu(&mut self, ui: &Ui, groups: &[Group]) -> Option<String> {
         let (index, place) = self.menu?;
-        let items = items(groups.get(index)?, &ids[index]);
+        let group = groups.get(index)?;
         let area = egui::Area::new(Id::unique("ribbon menu"))
             .order(egui::Order::Foreground)
             .pivot(Align2::LEFT_TOP)
@@ -187,15 +165,24 @@ impl Ribbon {
         let shown = area.show(ui.ctx(), |ui| {
             Menu::frame().show(ui, |ui| {
                 Menu::show(ui, MENU_WIDTH, |ui| {
-                    let picked = items.iter().filter_map(|item| menu::list_row(ui, item));
-                    picked.last().map(|item| item.id)
+                    let mut picked = None;
+                    for (item, entry) in items(group).iter().zip(&group.entries) {
+                        let row = MenuItem::from_item(item, false).show(ui);
+                        if row.clicked() && item.enabled {
+                            picked = Some(item.id.clone());
+                        }
+                        explain(row, entry);
+                    }
+                    picked
                 })
             })
         });
-        let is_closed = ui.input(|i| {
+        let is_closed = ui.input_mut(|i| {
             let clicked = i.pointer.any_pressed().then(|| i.pointer.interact_pos());
             let is_outside = |p: Pos2| !shown.response.rect.contains(p);
-            i.key_pressed(egui::Key::Escape) || clicked.flatten().is_some_and(is_outside)
+            // An open card must not take the same Escape.
+            i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+                || clicked.flatten().is_some_and(is_outside)
         });
         if is_closed {
             self.menu = None;
@@ -204,13 +191,32 @@ impl Ribbon {
     }
 }
 
-fn items(group: &Group, ids: &[String]) -> Vec<Item> {
-    let tools = group.tools.iter().zip(ids);
-    let items = tools.map(|(tool, id)| {
-        let item = Item::action(id, tool.label, tool.icon).on(tool.is_enabled);
-        if tool.is_on { item.checked(true) } else { item }
+fn items(group: &Group) -> Vec<Item> {
+    let items = group.entries.iter().map(|Entry { spec, offer }| {
+        let why_not = offer.command.as_ref().err().cloned();
+        let item = Item::action(spec.id, offer.label, spec.icon).off_because(why_not);
+        if offer.is_on {
+            item.checked(true)
+        } else {
+            item
+        }
     });
     items.collect()
+}
+
+/// Says what the tool does while the mouse is on it, and why it is grey.
+fn explain(response: Response, entry: &Entry) {
+    let Entry { spec, offer } = entry;
+    response.backing_on_hover_ui(|ui| {
+        ui.set_max_width(TIP_WIDTH);
+        let tokens = Tokens::get();
+        let font = type_face::semibold(tokens.font_body);
+        ui.label(RichText::new(offer.label).font(font));
+        ui.label(spec.help);
+        if let Err(why_not) = &offer.command {
+            ui.label(RichText::new(why_not).color(tokens.warning));
+        }
+    });
 }
 
 fn show_tabs(ui: &mut Ui, area: Rect, active: Tab, accent: TabAccent) -> Option<Tab> {
@@ -266,3 +272,125 @@ const HANDLES: ribbon::Handles<'static> = ribbon::Handles {
     drag: "ribbon_drag",
     drag_remove: "ribbon_drag_remove",
 };
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::{Event, Modifiers, PointerButton, RawInput, pos2};
+
+    use super::*;
+
+    const WIDTH: f32 = 1600.0;
+
+    struct Screen {
+        context: egui::Context,
+        ribbon: Ribbon,
+        time: f64,
+    }
+
+    impl Screen {
+        fn new() -> Self {
+            let context = egui::Context::default();
+            crate::look::install(&context, true);
+            Self {
+                context,
+                ribbon: Ribbon::new(),
+                time: 0.0,
+            }
+        }
+
+        /// One picture. Pause is grey.
+        fn frame(&mut self, events: Vec<Event>) -> Option<Command> {
+            self.time += 0.1;
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, 700.0))),
+                time: Some(self.time),
+                events,
+                ..RawInput::default()
+            };
+            let mut clicked = None;
+            let ribbon = &mut self.ribbon;
+            let mut output = self.context.run_ui(input, |ui| {
+                let area = Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, HEIGHT));
+                let offer = |tool: Tool| Offer {
+                    label: tool.spec().label,
+                    command: match tool {
+                        Tool::Pause => Err("No scan is running.".to_owned()),
+                        Tool::Start => Ok(Command::Start),
+                        Tool::DeleteMerge => Ok(Command::DeleteMerge),
+                        _ => Ok(Command::Fit),
+                    },
+                    is_on: false,
+                };
+                clicked = clicked.take().or(ribbon.show(ui, area, offer));
+            });
+            output.textures_delta.clear();
+            clicked
+        }
+
+        fn click(&mut self, pos: Pos2) -> Option<Command> {
+            let button = |pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            self.frame(vec![Event::PointerMoved(pos)]);
+            let pressed = self.frame(vec![button(true)]);
+            let released = self.frame(vec![button(false)]);
+            pressed.or(released)
+        }
+
+        /// Everything that a row of clicks this high reaches.
+        fn click_along(&mut self, y: f32) -> Vec<Command> {
+            let places = (0..WIDTH as usize).step_by(20);
+            places
+                .filter_map(|x| {
+                    self.ribbon.menu = None;
+                    self.click(pos2(x as f32, y))
+                })
+                .collect()
+        }
+    }
+
+    #[test]
+    fn a_button_runs_its_command_and_a_grey_one_nothing() {
+        let mut screen = Screen::new();
+        let clicked = screen.click_along(ribbon::TAB_ROW_HEIGHT + 25.0);
+        assert!(clicked.contains(&Command::Start));
+        assert!(clicked.contains(&Command::Fit));
+        // It has no button, only a place in the menu.
+        assert!(!clicked.contains(&Command::DeleteMerge));
+    }
+
+    #[test]
+    fn the_menu_of_a_group_has_the_tools_without_a_button() {
+        let mut screen = Screen::new();
+        let combine = sections(Tab::Scan).position(|s| s.name == "Combine");
+        let place = pos2(300.0, HEIGHT);
+        let mut clicked = Vec::new();
+        for y in (0..90).step_by(6) {
+            screen.ribbon.menu = Some((combine.unwrap(), place));
+            clicked.extend(screen.click(place + vec2(60.0, y as f32)));
+        }
+        assert!(clicked.contains(&Command::DeleteMerge), "{clicked:?}");
+        screen.ribbon.menu = Some((combine.unwrap(), place));
+        assert_eq!(screen.click(pos2(900.0, 500.0)), None);
+        assert!(screen.ribbon.menu.is_none(), "a click beside it closes it");
+    }
+
+    #[test]
+    fn escape_closes_an_open_menu() {
+        let mut screen = Screen::new();
+        screen.ribbon.menu = Some((0, pos2(100.0, HEIGHT)));
+        screen.frame(Vec::new());
+        assert!(screen.ribbon.menu.is_some());
+        screen.frame(vec![Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }]);
+        assert!(screen.ribbon.menu.is_none());
+    }
+}

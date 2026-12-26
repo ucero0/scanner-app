@@ -125,10 +125,12 @@ Use the strongest check that is worth its cost:
 | Colour a laser turn with the photos of a turn-scan (the object must not move on the plate in between) | `cargo run --release -p cli -- scan <laser recording> --photos <turn-scan folder> --save scans/x.ply` |
 | Fit a scan of a moved object to another one by its shape | `cargo run --release -p cli -- align <fixed.ply> <moved.ply> --save scans/both.ply` |
 | Keep the scans of one part together (each new scan is aligned) | `cargo run --release -p cli -- part add <part folder> <scan.ply>`, or `part list` and `part remove <part folder> <name>` |
+| List every place where a scan of a symmetric part fits, and choose one (it waits in the part after `part add`) | `cargo run --release -p cli -- part place <part folder> <name>`, then with `--number 1` |
 | Merge a part's scans into one clean body, `combined.ply`, or change its point spacing | `cargo run --release -p cli -- part merge <part folder> --spacing 0.5`, with `--delete` to undo it |
 | Show the turntable's version and position (nothing moves) | `cargo run -p cli -- turntable info` |
 | Move the turntable (**it moves**) | `cargo run -p cli -- turntable`, with `turn <degrees>`, `back`, `tilt <degrees>`, `level` or `stop` |
 | Give a part its own origin: largest flat face down, zero under its middle or on its round axis | `cargo run --release -p cli -- part origin <part folder>`, with `--reset` to undo it |
+| Put faces of a part on the coordinate planes, or use the planes it is symmetric about | `cargo run --release -p cli -- part origin <part folder> --first bottom=<x,y,z> --second front=<x,y,z>`, or `--symmetry --standing` |
 | Open the window with the 3D view | `cargo run --release -p app`, optionally with a PLY file, a part folder or a recording to play. New parts are saved in `projects/`, which is not in Git. **Laser on** if "Scanner" is chosen and started |
 | Play a recording | `cargo run --release -p cli -- replay <folder>` |
 | Build and pack a release on this PC, without publishing (needs `cargo-about` and Inno Setup) | `pwsh -NoProfile -File packaging/package.ps1` |

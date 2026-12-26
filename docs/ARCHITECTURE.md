@@ -97,7 +97,7 @@ session.execute(PartCommand::Merge(Merge { spacing }).into())?;
 |---|---|
 | `scan.` | `new`, `start`, `pause`, `resume`, `stop`, `save`, `open`, `hd_turn`, `join_shots`, `join_recording`, `set_method`, `set_surface`, `set_brightness`, `set_range`, `restore` |
 | `turntable.` | `connect`, `cancel_connecting`, `disconnect`, `use`, `set_turn_speed`, `turn`, `turn_back`, `tilt`, `level`, `stop` |
-| `part.` | `open`, `close`, `add_scan`, `read_to_click`, `add_by_points`, `remove_scan`, `merge`, `delete_merge`, `align_origin`, `reset_origin` |
+| `part.` | `open`, `close`, `add_scan`, `read_to_click`, `add_by_points`, `find_places`, `add_at`, `remove_scan`, `merge`, `delete_merge`, `align_origin`, `origin_from_faces`, `origin_from_symmetry`, `reset_origin` |
 | `update.` | `check`, `download`, `cancel`, `install`. Except for `cancel`, refused beside a scan, the scanner or a moving table, see [UPDATES.md](UPDATES.md) |
 
 Rules:
@@ -147,16 +147,37 @@ sequenceDiagram
 | draws, or reads mouse and keys | `app` |
 | prints, or reads arguments | `cli` |
 
-**To add something a user can do:** write the calculation in its crate, add the command and its test in `engine`, then the button in `app`, and an argument in `cli` if it is useful there.
+**To add something a user can do:** write the calculation in its crate, add the command and its test in `engine`, then the tool in `app`: its name in `toolbar.rs`, and when it is possible in `offers.rs`. Add an argument in `cli` if it is useful there.
 
 ## What differs today
 
-Checked in the code on 2026-12-24. This list may only get shorter: remove a line when it is fixed, also from `GAPS` in `layers.rs`.
+Checked in the code on 2026-12-26. This list may only get shorter: remove a line when it is fixed, also from `GAPS` in `layers.rs`.
 
 | Gap | Where |
 |---|---|
-| A greyed-out button doesn't say why. The reason is only shown when a command is refused | `ribbon.rs` in `crates/app/src/` |
 | Modules other than `main.rs` name an adapter | The diagnostics `dots.rs`, `points.rs`, `temperature.rs`, `track.rs`, `turntable_control.rs` and `video.rs` in `crates/cli/src/` |
+
+## Moving into SolidCraft
+
+Not planned for now, so there are no stories for it. This is what would move where. Read from SolidCraft's code, version 0.70.0, on 2026-12-26. Only opening our saved scans was tried in it (J-03).
+
+**Its plugins can't do it.** They run in a sandbox without access to USB, Bluetooth or files, so they can't reach the scanner. Live scanning has to be built into SolidCraft itself, as crates beside its own. Until then, our app can hand over point clouds as files (J-03, M-07).
+
+| Part of our app | What happens to it |
+|---|---|
+| The crates below `app`, and the adapters | They move as they are, because they know no interface |
+| The commands of `engine` | Each gets an entry in SolidCraft's list of commands, which takes JSON. A thin layer translates it into our typed commands |
+| `toolbar.rs` | Its Scan tab becomes sections of SolidCraft's table, which has the same shape: tab, group, number of buttons, ids |
+| The cards for scanning, the turntable and merging | They move, because they use the same interface kit |
+| 3D view, Browser (built like SolidCraft's, J-05), View tab, Edit Cloud, title bar, preferences, updates | They are dropped: SolidCraft has its own. A finished cloud becomes one of its point clouds |
+
+What keeps this easy:
+
+- **Tools have fixed ids**, and a tool that stands for one command has its id. `scan.align` is taken in SolidCraft; it fits a scan to a CAD model.
+- **Nothing below `app` may know the interface**, as today.
+- **`wgpu`, `egui` and the kit stay on SolidCraft's versions.**
+- **Rust stays on SolidCraft's version** (J-01).
+- Open: SolidCraft forbids `unsafe` in nearly all its code, and `video.rs` and `programs.rs` in `device` need it. It also runs on other systems, and our adapters only on Windows. Its makers would have to agree to both, or we keep a version of our own.
 
 ## What we don't copy
 
@@ -165,4 +186,4 @@ Checked in the code on 2026-12-24. This list may only get shorter: remove a line
 | Its 67 crates, with `feature-*` crates and shared interface crates | Far more than we need. We use its interface kit from `vendor/` |
 | Plugins, scripts, MCP, browser version | No story asks for them |
 | Choosing the adapter with build features | We recognise the scanner when it is connected |
-| Undo for every command | Only editing points needs it (U-07), and then it belongs in `engine`. Merge and Align Origin can already be deleted |
+| Undo for every command | Only editing points needs it (U-07), and then it belongs in `engine`. Merge and the origin can already be deleted |

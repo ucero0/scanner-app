@@ -29,7 +29,7 @@ pub use errors::EngineError;
 pub use job::Source;
 pub use joining::JoinNews;
 pub use notice::Notice;
-pub use part_desk::{Body, Desk, NewScan, News};
+pub use part_desk::{Body, Desk, NewScan, News, Turned};
 pub use session::{Adding, Event, Session};
 pub use table::Table;
 pub use table_scan::FULL_TURN;

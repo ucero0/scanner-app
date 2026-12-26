@@ -115,7 +115,7 @@ impl Contents for Chips<'_> {
                 head: step.label.clone(),
                 error: None,
                 warning: None,
-                tail: step.count.clone(),
+                tail: step.detail.clone(),
             };
             strip.step(&Step {
                 id: slot as u64,
@@ -143,8 +143,8 @@ impl Contents for Chips<'_> {
 /// order in which that happens.
 pub fn steps(scans: &[Scan], has_own_axes: bool, merge: Option<Merge>) -> Vec<Line> {
     let scans = scans.iter().map(|scan| Line {
-        count: "Scan".to_owned(),
-        menu: vec![Action::EditBody, Action::ShowOnly, Action::TakeOut],
+        detail: "Scan".to_owned(),
+        menu: vec![Action::EditCloud, Action::ShowOnly, Action::Delete],
         ..Line::new(
             Item::Body(BodyId::OfPart(scan.name.clone())),
             0,
@@ -155,20 +155,15 @@ pub fn steps(scans: &[Scan], has_own_axes: bool, merge: Option<Merge>) -> Vec<Li
     let mut steps: Vec<_> = scans.collect();
     if has_own_axes {
         steps.push(Line {
-            count: "The part has its own origin".to_owned(),
-            menu: vec![Action::DeleteFeature],
-            ..Line::new(
-                Item::Feature(Feature::AlignOrigin),
-                0,
-                "Align Origin",
-                "origin",
-            )
+            detail: "The part has its own origin".to_owned(),
+            menu: vec![Action::Delete],
+            ..Line::new(Item::Feature(Feature::AlignOrigin), 0, "Origin", "origin")
         });
     }
     if let Some(Merge { spacing }) = merge {
         steps.push(Line {
-            count: format!("One body, {} mm between points", spacing.millimetres()),
-            menu: vec![Action::EditFeature, Action::DeleteFeature],
+            detail: format!("One body, {} mm between points", spacing.millimetres()),
+            menu: vec![Action::EditFeature, Action::Delete],
             ..Line::new(Item::Feature(Feature::Merge), 0, "Merge Bodies", "merge")
         });
     }
@@ -199,7 +194,7 @@ mod tests {
         assert_eq!(names(false, None), scans);
         let all = names(true, Some(Merge::default()));
         assert_eq!(all[..2], scans);
-        assert_eq!(all[2..], ["Align Origin", "Merge Bodies"]);
+        assert_eq!(all[2..], ["Origin", "Merge Bodies"]);
     }
 
     /// Moves the pointer along the places, a tenth of a second apart, with the

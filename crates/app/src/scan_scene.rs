@@ -1,14 +1,16 @@
 //! The new or opened scan in the 3D view, with its markers.
 
 use eframe::egui::{self, Color32, Rect, Ui};
-use fusion::{ColoredPoint, Extent};
-use nalgebra::{Isometry3, Point3, Vector3};
+use fusion::{Cloud, CloudPoint, ColoredPoint, Extent};
+use nalgebra::{Isometry3, Point3};
 use scanning::{MapMarker, ShotUpdate, Update};
 
 use crate::camera::{Camera, Side};
 use crate::cloud_look::CloudLook;
 use crate::cloud_view::{Dot, MarkerDot, Place, TooManyPoints, Uploader};
+use crate::live_shade::LiveShade;
 use crate::mouse::Mouse;
+use crate::preparing::Preparing;
 use crate::scene::{Drawing, Guides, Scene, Shown, wants_everything};
 
 /// Markers that the scanner sees now, and all others.
@@ -31,9 +33,19 @@ enum Following {
     Scanner,
 }
 
+/// The stops of a turn in HD so far, and whether they begin another turn.
+struct Stops {
+    points: Vec<ColoredPoint>,
+    is_new_turn: bool,
+}
+
 pub struct ScanScene {
     /// The laser points of a running scan, or a finished cloud.
     shown: Option<Shown>,
+    /// For the laser points.
+    shade: LiveShade,
+    /// Get their shade before they are shown.
+    stops: Preparing<Stops, (Drawing, bool)>,
     /// The turns in HD of a running scan.
     turns: Vec<Shown>,
     /// The next stop belongs to another turn.
@@ -52,9 +64,11 @@ pub struct ScanScene {
 }
 
 impl ScanScene {
-    pub fn new() -> Self {
+    pub fn new(context: egui::Context) -> Self {
         Self {
             shown: None,
+            shade: LiveShade::new(context.clone()),
+            stops: Preparing::new(context, prepare_stops),
             turns: Vec::new(),
             is_new_turn: true,
             markers: Vec::new(),
@@ -71,6 +85,8 @@ impl ScanScene {
     /// Makes room for something new.
     pub fn clear(&mut self) {
         self.shown = None;
+        self.shade.forget();
+        self.stops.forget();
         self.turns.clear();
         self.is_new_turn = true;
         self.markers.clear();
@@ -132,6 +148,7 @@ impl ScanScene {
         match &mut self.shown {
             Some(shown) if !update.is_new_cloud => shown.append(uploader, &dots, update.extent)?,
             _ => {
+                self.shade.forget();
                 let drawing = Drawing {
                     dots,
                     extent: update.extent,
@@ -140,6 +157,7 @@ impl ScanScene {
                 self.shown = Some(replacing(self.shown.take(), uploader, drawing)?);
             }
         }
+        self.shade.add(&update.points);
         self.keep_in_view();
         Ok(())
     }
@@ -150,27 +168,36 @@ impl ScanScene {
     }
 
     /// Shows the stops of a turn in HD so far, with their colours, beside the
-    /// other parts of the scan.
-    pub fn show_stops(
-        &mut self,
-        uploader: &Uploader,
-        update: ShotUpdate,
-    ) -> Result<(), TooManyPoints> {
-        let dot = |p: &ColoredPoint| Dot::new(p.position.into(), p.color, Vector3::zeros());
-        let drawing = Drawing {
-            dots: update.points.iter().map(dot).collect(),
-            extent: update.extent,
-            has_colors: true,
-        };
+    /// other parts of the scan. The points follow a moment later, with
+    /// [`Self::show_prepared`].
+    pub fn show_stops(&mut self, update: ShotUpdate) {
         self.markers = update.markers;
         self.scanner = update.scanner.or(self.scanner);
-        let before = if std::mem::take(&mut self.is_new_turn) {
-            None
-        } else {
-            self.turns.pop()
-        };
-        self.turns.push(replacing(before, uploader, drawing)?);
+        self.stops.add(Stops {
+            points: update.points,
+            is_new_turn: std::mem::take(&mut self.is_new_turn),
+        });
         self.keep_in_view();
+    }
+
+    /// Shows what was worked out on other threads. Call it for every picture.
+    pub fn show_prepared(&mut self, uploader: &Uploader) -> Result<(), TooManyPoints> {
+        if let (Some(normals), Some(shown)) = (self.shade.next(), &mut self.shown) {
+            shown.shade(uploader, &normals);
+        }
+        while let Some(ready) = self.stops.next() {
+            let (drawing, is_new_turn) = match ready {
+                Ok(ready) => ready,
+                Err(error) => {
+                    // The next stop brings all points again.
+                    tracing::warn!(%error, "a stop in HD is not shown");
+                    break;
+                }
+            };
+            let before = if is_new_turn { None } else { self.turns.pop() };
+            self.turns.push(replacing(before, uploader, drawing)?);
+            self.keep_in_view();
+        }
         Ok(())
     }
 
@@ -194,6 +221,8 @@ impl ScanScene {
         if let Some(before) = extent(self.parts()) {
             self.camera.follow(drawing.extent.center - before.center);
         }
+        self.shade.forget();
+        self.stops.forget();
         let mut parts = self.shown.take().into_iter().chain(self.turns.drain(..));
         // Colours chosen for a laser scan don't suit one with turns in HD.
         let look = parts.find(|part| part.drawing.has_colors == drawing.has_colors);
@@ -322,6 +351,21 @@ fn extent<'a>(parts: impl Iterator<Item = &'a Shown>) -> Option<Extent> {
     extents.reduce(|all, part| all.including(&part))
 }
 
+fn prepare_stops(stops: Stops) -> (Drawing, bool) {
+    let point = |p: &ColoredPoint| CloudPoint {
+        position: p.position,
+        frame: 0,
+        distance: 0.0,
+        to_scanner: p.to_scanner,
+    };
+    let cloud = Cloud {
+        points: stops.points.iter().map(point).collect(),
+        colors: Some(stops.points.iter().map(|p| p.color).collect()),
+        markers: Vec::new(),
+    };
+    (Drawing::new(&cloud, 0.0), stops.is_new_turn)
+}
+
 /// Keeps the look of the cloud that it replaces.
 fn replacing(
     before: Option<Shown>,
@@ -346,7 +390,7 @@ fn marker_dot(marker: &MapMarker, is_scanning: bool) -> MarkerDot {
 
 #[cfg(test)]
 mod tests {
-    use nalgebra::{UnitQuaternion, Vector2};
+    use nalgebra::{UnitQuaternion, Vector2, Vector3};
 
     use super::*;
 
@@ -365,7 +409,7 @@ mod tests {
 
     #[test]
     fn a_moved_view_goes_on_following_from_beside_the_scanner() {
-        let mut scene = ScanScene::new();
+        let mut scene = ScanScene::new(egui::Context::default());
         arrive(&mut scene, scanner_at([1.0, 0.0, 0.5]));
         let exact = scene.camera;
         let before = scene.camera;
@@ -395,7 +439,7 @@ mod tests {
 
     #[test]
     fn only_the_button_and_a_chosen_side_end_following() {
-        let mut scene = ScanScene::new();
+        let mut scene = ScanScene::new(egui::Context::default());
         let before = scene.camera;
         scene.camera.zoom(10.0);
         scene.camera_moved(&before);
@@ -424,6 +468,28 @@ mod tests {
         scene.toggle_scanner_view();
         scene.clear();
         assert!(scene.follows_scanner(), "the choice stays");
+    }
+
+    #[test]
+    fn stops_in_hd_have_their_colors_and_the_shade_of_the_surface() {
+        let point = |i: u16| ColoredPoint {
+            position: Point3::new(f32::from(i % 30) * 0.2, f32::from(i / 30) * 0.2, 0.0),
+            color: [10, 20, 30],
+            to_scanner: Vector3::new(0.6, 0.0, 0.8),
+        };
+        let points: Vec<_> = (0..900).map(point).collect();
+        let (drawing, is_new_turn) = prepare_stops(Stops {
+            points: points.clone(),
+            is_new_turn: true,
+        });
+        assert!(drawing.has_colors && is_new_turn);
+        let expected = points.iter().map(|p| {
+            // Not the direction to the scanner.
+            Dot::new(p.position.into(), p.color, Vector3::z())
+        });
+        let expected: Vec<_> = expected.collect();
+        let bytes = bytemuck::cast_slice::<Dot, u8>;
+        assert!(bytes(&drawing.dots) == bytes(&expected));
     }
 
     #[test]

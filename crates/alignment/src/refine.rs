@@ -24,7 +24,7 @@ const MIN_TYPICAL: f64 = 1e-3;
 const SHARED: f64 = 0.3;
 /// A spot resists a movement when this share of it goes into the surface. Less
 /// can come from noise in the directions.
-const RESISTS: f64 = 0.15;
+pub(crate) const RESISTS: f64 = 0.15;
 
 /// A spot moved to the other scan, and the direction to its partner's surface.
 #[derive(Clone, Copy)]

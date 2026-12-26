@@ -5,7 +5,8 @@ use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
 use device_api::{FullFieldBrightness, LaserPattern, Surface};
-use part::{Match, Merge};
+use nalgebra::Isometry3;
+use part::{FaceOrigin, Match, Merge, SymmetryOrigin};
 use scanning::{DistanceRange, ScanSettings};
 use thiserror::Error;
 use turntable::{OutOfRange, TiltAngle, TiltSpeed, TurnAngle, TurnSpeed};
@@ -166,17 +167,33 @@ pub enum PartCommand {
     /// Opens a part, or starts an empty one that is written with its first scan.
     Open(PathBuf),
     Close,
-    /// Finds the place of the scan by its markers and its shape.
+    /// Finds the place of the scan by its markers and its shape. Without a certain
+    /// place it waits in the part, and the other commands can place it.
     AddScan(NewScan),
     /// Reads a scan to click on. The part stays as it is.
     ReadToClick(NewScan),
     AddByPoints(NewScan, [Match; 3]),
-    RemoveScan(String),
+    /// Looks for every place where the scan fits. The part stays as it is.
+    FindPlaces(NewScan),
+    /// Adds the scan where this movement puts it on the shown part, one of those from
+    /// [`Self::FindPlaces`].
+    AddAt(NewScan, Isometry3<f64>),
+    /// Takes out all these scans or none, and undoes the merge too if `and_merge`.
+    RemoveScans {
+        names: Vec<String>,
+        and_merge: bool,
+    },
     /// Joins all scans into one body, or changes how.
     Merge(Merge),
     DeleteMerge,
     /// Puts the part on zero along its own axes (story A-10).
     AlignOrigin,
+    /// Puts chosen faces on the coordinate planes (story A-13). The places are on
+    /// the part as it is shown.
+    OriginFromFaces(FaceOrigin),
+    /// Puts the planes that the part is symmetric about on the coordinate planes
+    /// (story A-13).
+    OriginFromSymmetry(SymmetryOrigin),
     /// Back to the axes of the first scan.
     ResetOrigin,
 }
@@ -259,10 +276,14 @@ impl Command {
                 PartCommand::AddScan(_) => "part.add_scan",
                 PartCommand::ReadToClick(_) => "part.read_to_click",
                 PartCommand::AddByPoints(..) => "part.add_by_points",
-                PartCommand::RemoveScan(_) => "part.remove_scan",
+                PartCommand::FindPlaces(_) => "part.find_places",
+                PartCommand::AddAt(..) => "part.add_at",
+                PartCommand::RemoveScans { .. } => "part.remove_scan",
                 PartCommand::Merge(_) => "part.merge",
                 PartCommand::DeleteMerge => "part.delete_merge",
                 PartCommand::AlignOrigin => "part.align_origin",
+                PartCommand::OriginFromFaces(_) => "part.origin_from_faces",
+                PartCommand::OriginFromSymmetry(_) => "part.origin_from_symmetry",
                 PartCommand::ResetOrigin => "part.reset_origin",
             },
             Self::Update(command) => match command {

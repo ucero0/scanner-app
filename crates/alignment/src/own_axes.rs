@@ -43,7 +43,7 @@ const FACE_THICKNESS: f64 = 1.0;
 /// within half of it. On the side of a rod it is only half, on a ball a quarter.
 const MIN_FLATNESS: f64 = 0.7;
 /// The object can stand on a face with this share of the surface.
-const MIN_BASE: f64 = 0.01;
+pub(crate) const MIN_BASE: f64 = 0.01;
 /// Sizes this similar are the same, so the present position decides.
 const SAME_AREA: f64 = 0.9;
 const SAME_LENGTH: f64 = 0.98;
@@ -117,7 +117,7 @@ impl Shape {
 }
 
 /// Leaves out pieces that touch nothing and are small beside the largest one.
-fn without_strays(spots: &[Spot]) -> Vec<Spot> {
+pub(crate) fn without_strays(spots: &[Spot]) -> Vec<Spot> {
     let cube = |s: &Spot| <[i32; 3]>::from(s.position.coords.map(|v| (v / GAP).floor() as i32));
     let mut cubes: HashMap<[i32; 3], Vec<usize>> = HashMap::new();
     for (index, spot) in spots.iter().enumerate() {
@@ -184,7 +184,7 @@ pub fn own_axes(surface: &Surface) -> OwnAxes {
 
 /// The area that a spot stands for, in square millimetres. One spot is kept per
 /// cube, and a slanted surface goes through more cubes than a straight one.
-fn area(spot: &Spot) -> f64 {
+pub(crate) fn area(spot: &Spot) -> f64 {
     SPACING * SPACING / spot.normal.lp_norm(1)
 }
 
@@ -503,6 +503,16 @@ fn stand(shape: &Shape, axes: &Axes, total: f64) -> Standing {
     }
 }
 
+/// Turns this axis onto z, and the other two onto each other.
+pub(crate) fn quarter_turn_up(axis: usize) -> Rotation3<f64> {
+    let row = |axis: usize| Matrix3::identity().row(axis % 3).into_owned();
+    Rotation3::from_matrix_unchecked(Matrix3::from_rows(&[
+        row(axis + 1),
+        row(axis + 2),
+        row(axis),
+    ]))
+}
+
 /// The small turn that makes a direction exactly square to the flat face there.
 fn level_with_base(spots: &[Spot], down: &Vector3<f64>, total: f64) -> Rotation3<f64> {
     const ROUNDS: usize = 5;
@@ -556,15 +566,15 @@ struct Piece {
     straight: f64,
 }
 
-struct FlatFace {
-    area: f64,
+pub(crate) struct FlatFace {
+    pub area: f64,
     /// Distance from zero along the face's direction.
-    offset: f64,
+    pub offset: f64,
 }
 
 /// The largest area at one height that faces this way, or none when it is
 /// rounded. Separate feet count together, because the object can stand on them.
-fn flat_face(spots: &[Spot], direction: &Vector3<f64>) -> FlatFace {
+pub(crate) fn flat_face(spots: &[Spot], direction: &Vector3<f64>) -> FlatFace {
     let limit = TOLERANCE.to_radians().cos();
     let strict = (TOLERANCE / 2.0).to_radians().cos();
     let mut pieces: Vec<_> = spots
@@ -605,7 +615,7 @@ fn flat_face(spots: &[Spot], direction: &Vector3<f64>) -> FlatFace {
 }
 
 /// Lowest and highest place along a direction, without a few last points.
-fn ends(spots: &[Spot], direction: &Vector3<f64>) -> [f64; 2] {
+pub(crate) fn ends(spots: &[Spot], direction: &Vector3<f64>) -> [f64; 2] {
     let places = spots.iter().map(|s| s.position.coords.dot(direction));
     let mut places: Vec<_> = places.collect();
     let last = places.len() - 1;
@@ -615,7 +625,7 @@ fn ends(spots: &[Spot], direction: &Vector3<f64>) -> [f64; 2] {
     })
 }
 
-fn length(spots: &[Spot], direction: &Vector3<f64>) -> f64 {
+pub(crate) fn length(spots: &[Spot], direction: &Vector3<f64>) -> f64 {
     let [low, high] = ends(spots, direction);
     high - low
 }
@@ -677,93 +687,8 @@ fn round_center(shape: &Shape, axis: &Vector3<f64>) -> Option<Point3<f64>> {
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::TAU;
-
     use super::*;
-    use crate::test_shapes::{Points, lump, surface, vase};
-
-    /// Distance between made-up points, in millimetres.
-    const STEP: f64 = 0.3;
-
-    fn noise(seed: usize) -> f64 {
-        ((seed * 7919) % 61) as f64 * 1e-3 - 0.03
-    }
-
-    /// A flat piece from a corner along two sides, facing `a` x `b`.
-    fn sheet(points: &mut Points, corner: Vector3<f64>, a: Vector3<f64>, b: Vector3<f64>) {
-        let normal = a.cross(&b).normalize();
-        let steps = |side: &Vector3<f64>| (side.norm() / STEP).ceil() as usize;
-        let (rows, columns) = (steps(&a), steps(&b));
-        for i in 0..=rows {
-            for j in 0..=columns {
-                let place = corner + a * (i as f64 / rows as f64) + b * (j as f64 / columns as f64);
-                let place = place + normal * noise(i * columns + j);
-                points.push((Point3::from(place), normal));
-            }
-        }
-    }
-
-    /// A block around z, standing on zero.
-    fn block(length: f64, width: f64, height: f64, has_bottom: bool) -> Points {
-        let (x, y, z) = (
-            Vector3::x() * length,
-            Vector3::y() * width,
-            Vector3::z() * height,
-        );
-        let low = -(x + y) / 2.0;
-        let mut points = Points::new();
-        sheet(&mut points, low + z, x, y);
-        sheet(&mut points, low, x, z);
-        sheet(&mut points, low, z, y);
-        sheet(&mut points, low + y, z, x);
-        sheet(&mut points, low + x, y, z);
-        if has_bottom {
-            sheet(&mut points, low, y, x);
-        }
-        points
-    }
-
-    /// Round around z, standing on zero.
-    fn rod(radius: f64, height: f64, has_ends: bool) -> Points {
-        let mut points = Points::new();
-        let around = (TAU * radius / STEP) as usize;
-        for i in 0..around {
-            let angle = i as f64 / around as f64 * TAU;
-            let normal = Vector3::new(angle.cos(), angle.sin(), 0.0);
-            for j in 0..=(height / STEP) as usize {
-                let place = normal * (radius + noise(i * 211 + j));
-                points.push((
-                    Point3::from(place + Vector3::z() * (j as f64 * STEP)),
-                    normal,
-                ));
-            }
-        }
-        let steps = (radius / STEP) as i32;
-        for (i, j) in (-steps..=steps).flat_map(|i| (-steps..=steps).map(move |j| (i, j))) {
-            let place = Vector3::new(f64::from(i), f64::from(j), 0.0) * STEP;
-            if has_ends && place.norm() < radius {
-                points.push((Point3::from(place), -Vector3::z()));
-                points.push((Point3::from(place + Vector3::z() * height), Vector3::z()));
-            }
-        }
-        points
-    }
-
-    fn moved(points: &Points, motion: &Isometry3<f64>) -> Points {
-        let moved = points.iter().map(|(p, d)| (motion * p, motion * d));
-        moved.collect()
-    }
-
-    fn poses() -> [Isometry3<f64>; 4] {
-        let pose =
-            |turn: [f64; 3]| Isometry3::new(Vector3::new(40.0, -15.0, 60.0), Vector3::from(turn));
-        [
-            pose([0.0, 0.0, 0.4]),
-            pose([0.7, -0.3, 1.1]),
-            pose([2.9, 0.5, -0.2]),
-            pose([0.0, 1.6, 0.9]),
-        ]
-    }
+    use crate::test_shapes::{Points, block, lump, moved, poses, rod, surface, vase};
 
     /// The corners of the box around the points after finding their axes.
     fn found_box(points: &Points, found: &OwnAxes) -> [Vector3<f64>; 2] {

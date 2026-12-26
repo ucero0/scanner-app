@@ -32,10 +32,17 @@ pub struct MapMarker {
     pub is_in_view: bool,
 }
 
+/// A point in the marker map.
+struct Placed {
+    position: Point3<f64>,
+    /// Of length one.
+    to_scanner: Vector3<f32>,
+    frame: u32,
+}
+
 #[derive(Default)]
 pub struct Preview {
-    /// All points in the marker map, with the number of their frame.
-    placed: Vec<(Point3<f64>, u32)>,
+    placed: Vec<Placed>,
     thinner: Thinner,
     plate: Option<Plate>,
     /// Moves the map to the picture. It rarely changes, so that the picture is
@@ -70,9 +77,13 @@ impl Preview {
         settings: &ScanSettings,
     ) -> Change {
         let first = self.placed.len();
-        let new = view.laser.iter().map(|p| motion * p);
-        let new = new.filter(|p| !view.has_many_lines || self.thinner.is_new(p));
-        self.placed.extend(new.map(|p| (p, frame)));
+        let new = view.laser.iter().map(|p| Placed {
+            position: motion * p,
+            to_scanner: (motion * -p.coords.normalize()).cast(),
+            frame,
+        });
+        let new = new.filter(|p| !view.has_many_lines || self.thinner.is_new(&p.position));
+        self.placed.extend(new);
         let plate = Plate::new(markers, &Point3::from(motion.translation.vector));
         let is_changed = match (&self.plate, &plate) {
             (_, None) => false,
@@ -147,13 +158,14 @@ impl Preview {
         };
         let to_picture = self.to_picture();
         let new = self.placed[first..].iter();
-        let kept = new.filter(|(p, _)| settings.keeps(plate, &(plate.from_map * p)));
-        self.shown.extend(kept.map(|&(p, frame)| CloudPoint {
-            position: (to_picture * p).cast(),
-            frame,
-            // Only the finished scan needs these.
+        let kept = new.filter(|p| settings.keeps(plate, &(plate.from_map * p.position)));
+        let turn = to_picture.rotation.cast::<f32>();
+        self.shown.extend(kept.map(|p| CloudPoint {
+            position: (to_picture * p.position).cast(),
+            frame: p.frame,
+            // Only the finished scan needs it.
             distance: 0.0,
-            to_scanner: Vector3::zeros(),
+            to_scanner: turn * p.to_scanner,
         }));
     }
 }
@@ -287,6 +299,12 @@ mod tests {
         for (a, b) in [(0, 1000), (7, 2500), (300, 2799)] {
             let length = |c: &[CloudPoint]| (c[a].position - c[b].position).norm();
             assert!((length(&drawn) - length(&finished)).abs() < 0.01);
+        }
+        // Both stand upright, so only the angle to the plate can be compared.
+        for (shown, finished) in drawn.iter().zip(&finished) {
+            let (shown, finished) = (shown.to_scanner, finished.to_scanner);
+            assert!((shown.norm() - 1.0).abs() < 1e-3);
+            assert!(shown.z > 0.5 && (shown.z - finished.z).abs() < 0.01);
         }
     }
 

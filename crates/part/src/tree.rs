@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::Spacing;
 
+/// What older versions of the app can read too.
 pub const VERSION: u32 = 2;
+/// With scans that wait for a place, which older versions would lose.
+pub const VERSION_WAITING: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tree {
@@ -23,6 +26,16 @@ pub struct Tree {
     /// In the order in which they were added.
     #[serde(default, rename = "scan")]
     pub scans: Vec<Scan>,
+    /// Scans of the part whose place is not known yet (story A-12).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<Waiting>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Waiting {
+    pub name: String,
+    /// In the part's folder for scans.
+    pub file: String,
 }
 
 /// The feature that joins all scans into one clean body, like SolidCraft's
@@ -91,6 +104,7 @@ impl Default for Tree {
             to_axes: None,
             merge: None,
             scans: Vec::new(),
+            waiting: Vec::new(),
         }
     }
 }
@@ -123,8 +137,25 @@ impl Tree {
             .map_or_else(Isometry3::identity, |motion| motion.0)
     }
 
-    /// Takes a scan out. The others keep their places.
-    pub fn remove(&mut self, name: &str) -> Option<Scan> {
+    /// The oldest version that can hold it.
+    pub fn version(&self) -> u32 {
+        if self.waiting.is_empty() {
+            VERSION
+        } else {
+            VERSION_WAITING
+        }
+    }
+
+    pub fn has_name(&self, name: &str) -> bool {
+        let mut names = self.scans.iter().map(|scan| &scan.name);
+        names.any(|n| n == name) || self.waiting.iter().any(|scan| scan.name == name)
+    }
+
+    /// Takes a scan out and returns its file. The others keep their places.
+    pub fn remove(&mut self, name: &str) -> Option<String> {
+        if let Some(index) = self.waiting.iter().position(|scan| scan.name == name) {
+            return Some(self.waiting.remove(index).file);
+        }
         let index = self.scans.iter().position(|scan| scan.name == name)?;
         let scan = self.scans.remove(index);
         if self.scans.is_empty() {
@@ -132,6 +163,6 @@ impl Tree {
             self.to_axes = None;
             self.merge = None;
         }
-        Some(scan)
+        Some(scan.file)
     }
 }

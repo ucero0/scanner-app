@@ -25,11 +25,12 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | L-01 to L-04 done; L-05, L-06 in progress |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | X-01, X-04 done; X-02, X-03 in progress |
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-05, T-07, T-10 in progress |
-| [9. App interface](#epic-9-app-interface) | U-01 to U-12 | U-09 to U-11 done, U-01 to U-06 and U-12 in progress |
+| [9. App interface](#epic-9-app-interface) | U-01 to U-16 | U-09 to U-11 and U-16 done, U-01 to U-06 and U-12 to U-15 in progress |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | M-01, M-02 in progress |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-04 | H-01 to H-03 in progress, H-04 ⬜ |
 | [12. Release](#epic-12-release) | Q-01 to Q-05 | Q-01, Q-04, Q-05 in progress |
-| [13. Several positions](#epic-13-several-positions) | A-01 to A-10 | A-01, A-02 and A-04 to A-06 and A-08 done, A-03, A-07 and A-10 in progress |
+| [13. Several positions](#epic-13-several-positions) | A-01 to A-13 | A-01, A-02 and A-04 to A-06 and A-08 done, A-03, A-07 and A-10 to A-13 in progress |
+| [14. Close to SolidCraft](#epic-14-close-to-solidcraft) | J-01 to J-03, J-05 | Done |
 
 ## Milestones
 
@@ -455,6 +456,9 @@ As a user, I want points to appear as I scan, and to rotate, pan and zoom.
 - [x] The graphics card has room to spare: 200,000 points could be drawn about 2,500 times a second and 5 million over 300 times (RTX 2070 SUPER, 2026-12-21). The screen's own rate is the limit, which was 30 Hz on the 4K screen.
 - [x] Points appear while a recording plays at its original speed. `m4-object-01` (50 s, 4,391 frames): no frame skipped, points ready for drawing typically 17 ms after their frame (95% within 29 ms), about one of eight processor cores busy, and the final cloud is byte for byte the one from `scanner scan` (2026-12-21).
 - [x] Points appear while the scanner itself is running (2026-12-21).
+- [x] A running scan has the same light and shade as a saved one, and the same switch for it. New points face the scanner until the direction of the surface is known, typically within a second. *Asked for by the user on 2026-12-26. It uses one core and rests most of the time. Playing the first 20 s of `a6-bust-face-laser` in the real window used every frame received, as before (558,000 points).*
+- [x] The shade is seen in a scan with the scanner, which used 90 of 90 frames per second (2026-12-26).
+- [x] The shade is seen in a turn in HD, together with the colours of the photos. Its stops get theirs before they appear. *12 stops with the scanner (2026-12-26).*
 - [x] Markers are drawn too, as flat discs on the plate: green when the scanner sees them now, gray otherwise, with both counts and a "Markers" switch. Tried with `m4-object-01`, including the switch, Pause and Stop (2026-12-23).
 - [x] Markers are tried with the scanner itself: 5 to 18 in view while tracking, 24 found in total (2026-12-23).
 - [x] Tracking comes back by itself. In that test the user moved the scanner and no marker was in view for about 12 s; what was scanned afterwards lines up.
@@ -488,7 +492,7 @@ As a user, I want a clear signal when tracking is lost.
 As a user, I want to continue my work later.
 - [ ] A crash loses at most the last few seconds of scanning.
 - [ ] A project screen lists saved scans with name, date and preview image, and opens one with a click.
-- [ ] The list appears without waiting for previews, and loading never freezes the window. (So far: the window lists the files in `scans` and loads them in the background; the Browser lists the projects in `projects` by name. There are no previews yet.)
+- [ ] The list appears without waiting for previews, and loading never freezes the window. (So far: the window lists the files in `scans` and loads them in the background; the Open card lists them and the parts in `projects` by name. There are no previews yet.)
 - [ ] Projects and recordings can be dropped onto the window from Arke or File Explorer. (PLY files and recordings: built, dropping not tried yet.)
 - [ ] The Windows file window is only a backup, never needed for everyday use.
 
@@ -517,13 +521,13 @@ As a user, I want to control the app with the play, M, + and − buttons on the 
 As a user, I want the app to look and work like SolidCraft, so that a later move there is easy. *The app stays a program of its own.*
 - [x] The window uses SolidCraft's own interface kit, colours and typeface, dark and light, with our own icons, because theirs may only be used in SolidCraft. *Tried in the real window with a saved scan, a project and a recording (2026-12-23).*
 - [x] It is laid out the same: title bar, ribbon with tabs, Browser tree over the 3D view, compass, tool bar at the bottom and cards on the right.
-- [x] The Browser holds the open scan, the part with its merged body and scans, and all saved scans, recordings and projects. Each cloud has an eye, a point count and a menu, and a double click edits it.
-- [x] A scan and a part are built like a part there: an Origin folder with the point, axes and planes and a Bodies folder, with eyes as there. *SolidCraft keeps point clouds in a folder of their own; ours are the bodies. Seen in the real window (2026-12-23). The planes are hidden at first, because they would tint the points.*
+- [x] The Browser holds the open scan, the part with its merged body and scans, and all saved scans, recordings and projects. Each cloud has an eye, a point count and a menu, and a double click edits it. *Changed by J-05: files are only in the Open card, and the point count is in the Edit card.*
+- [x] A scan and a part are built like a part there: an Origin folder with the point, axes and planes and a Bodies folder, with eyes as there. *Changed by J-05: point clouds are in a folder of their own, as in SolidCraft. Seen in the real window (2026-12-23). The planes are hidden at first, because they would tint the points.*
 - [x] Point clouds look the same: round dots with a fixed size in pixels, coloured by the file, one colour, height, X or Y, with SolidCraft's colour ramp. The automatic range leaves out the lowest and highest 2%. Filters hide points outside a range, and hidden points can't be clicked. *The numbers are checked by tests.*
 - [x] "LASER ON", Pause, Stop and "Stop Turntable" have a strip above everything else, because another ribbon tab would hide the buttons.
 - [x] Playing `a6-bust-face-laser` still used all 88 frames per second.
 - [x] A laser turn works with the scanner and the turntable. *Black aluminium profile, "Dark / Black", parallel lines, 30 s (`scan-11`, 2026-12-23): 427,380 points, the position known in all 2,649 frames. "LASER ON", Pause, Stop and "Stop Turntable" showed during the turn; it ended by itself and the camera closed. With "Normal", a turn before it found only 3,352 points.*
-- [x] "Stop Turntable" and closing the window work during a real scan (2026-12-23). *"Stop Turntable" stops the table and pauses the scan with the laser off, and Resume scans on. In the first try the scan ended instead: the table told the end of its turn before it answered the stop command, so the turn counted as complete. A test now covers that order. Closing stops the scan, the laser and the table and asks about the unsaved scan; a second press closes the app, and the table stood still afterwards.*
+- [x] "Stop Turntable" and closing the window work during a real scan (2026-12-23). *"Stop Turntable" stops the table and pauses the scan with the laser off, and Resume scans on. In the first try the scan ended instead: the table told the end of its turn before it answered the stop command, so the turn counted as complete. A test now covers that order. Closing stops the scan, the laser and the table and asks about the unsaved scan; a second press closes the app, and the table stood still afterwards. Now a dialog asks instead (U-15).*
 
 *Different from SolidCraft on purpose:* the surface is shaded, because fine details are hard to see without it (a switch turns it off), and the clean cloud starts with dots of 4 pixels instead of 2, because it has fewer points.
 
@@ -546,12 +550,45 @@ As a user, I want the 3D view to show the scan from where the scanner is, so tha
 
 ### U-13 🔨 P2: Start with the last settings
 As a user, I want the app to start with the scan settings of the last time, so that I don't choose them again. *Asked for by the user on 2026-12-24. It is a text file and not a database, because it is about ten values that are read once; a searchable history of scans would be a reason for one.*
-- [x] Object, method, both brightnesses, distance filter, stops per turn, "Use Turntable" and the time per turn are kept in `logs/scan.toml`. *Tested without the scanner.*
+- [x] Object, method, both brightnesses, distance filter, stops per turn, "Use Turntable" (now "Use Table") and the time per turn are kept in `logs/scan.toml`. *Tested without the scanner.*
 - [x] The file is replaced as a whole, so that a crash leaves a complete one. The same now goes for `logs/window.toml`.
 - [x] A damaged file, or one of a newer version, gives the usual settings, and impossible values are corrected or left out. Brightness and distances only come back for the same scanner model.
 - [x] The turntable connects at the start if it was in use. Nothing moves and no light goes on. *Tested with the simulated turntable.*
 - [x] HD Turn needs a connected turntable, so the app starts with the last laser method and changes to HD Turn once it is connected. A laser scan or another method before that cancels it. *Seen in the log of the real app on 2026-12-24: it changed 4 seconds after the start, when the real turntable had connected. No test covers the change itself.*
 - [ ] Settings changed by hand in the window are there at the next start. *Starting with a prepared file, a damaged one and none was tried with the real app and turntable on 2026-12-24; saving from the window was not.*
+
+### U-14 🔨 P2: One toolbar for scans and point clouds
+As a user, I want every scan and point cloud tool on one toolbar that works like SolidCraft's, so that it can become part of SolidCraft later. *Asked for by the user on 2026-12-26: scanning and point clouds belong on the same tab.*
+- [x] The Scan tab has everything: Prepare, Capture, Turntable, Part, Point Cloud, Align, Combine and Show. The former Part tab is gone, and View stays for the picture.
+- [x] What was only in the Browser, the History or inside a card is there too: Open, Edit Cloud, Show Only This, Take Out of the Part, Delete Merge, Align by 3 Points, Stop Table, Connect and Disconnect. *Rare ones, and the simulated scanner buttons, are only in the menu below their group, which lists all its tools.*
+- [x] Resting the mouse on a tool says what it does, and why it is grey. *The reasons come from the engine, and tests check them.*
+- [x] Forms have OK and Cancel, with Enter and Escape. Cards that work at once only have Close. Merge Bodies still merges with the first click (A-11).
+- [x] No tool of the toolbar turns or tilts the table by itself: that needs a button in the Move Table card that names the movement. *A test checks it. Scans turn the table as before when it is in use.*
+- [x] The toolbar is a table of names in `crates/app/src/toolbar.rs`, in the shape of SolidCraft's own. *See [ARCHITECTURE.md](ARCHITECTURE.md#moving-into-solidcraft).*
+- [x] It is tried in the real window with copies of a part and saved scans (2026-12-26): tooltip, menus, Edit Cloud, Open, Merge, Delete Merge, Take Out, the start of Align by 3 Points, Escape, and a narrow window. *With simulated clicks.*
+- [x] A scan with the scanner and the turntable is done with it: New Scan, Start, Pause, Resume, the end of the turn, and Merge Bodies. *One laser turn of 30 s on the bust, 2,863 of 2,863 frames placed, about 709,000 points (2026-12-26). With simulated clicks. The Save button itself was not pressed, because the dialog of U-15 saved the scan.*
+- [x] A turn in HD, Connect and Disconnect are tried from the toolbar with the real devices (2026-12-26).
+- [ ] Save and Stop Table are tried from the toolbar with the real devices. *Save works (2026-12-26). Stop Table is not tried yet.*
+
+### U-15 🔨 P1: A question before closing
+As a user, I want a small window that asks me to save or not when I close the app, as in SolidCraft, instead of a text. *Asked for by the user on 2026-12-26.*
+- [x] Closing with a scan that would be lost opens SolidCraft's own dialog with Save, Don't Save and Cancel. Enter saves and Escape cancels. *Until now, a text asked to close again.*
+- [x] During a laser scan, it pauses the scan: the laser goes off and the table stops. Cancel lets it go on with Resume. *Tried with the scanner and the turntable (2026-12-26).*
+- [x] Save ends the scan, saves it, waits until the part has it, and closes the window. If one of these fails, the window stays open. *The good case is tried with the scanner (2026-12-26).*
+- [x] The scanner's buttons do nothing while the dialog is open, so that Play can't light the laser behind it.
+- [x] Closing during a turn in HD asks too. The turn goes on until the question is answered, and Cancel lets it finish. *Tried with 12 stops (2026-12-26).*
+- [x] Don't Save closes the window without saving. *Tried after that turn: no scan was saved, and its pictures stayed in the recordings folder (2026-12-26).*
+- [ ] Save is tried during a turn in HD.
+- [ ] The other questions about an unsaved scan, such as at New Scan, use the dialog too. They still are a text, and doing the same again discards the scan.
+
+### U-16 ✅ P2: Several point clouds at once
+As a user, I want to select several point clouds with Shift and Ctrl and delete them together, as with the bodies in SolidCraft. *Asked for by the user on 2026-12-26. SolidCraft's own point clouds can't be selected in its tree; its bodies can.*
+- [x] In the Browser, a click selects one line, Ctrl adds it or takes it out, Shift takes all from the last clicked one, and both together add those. *The kit in `vendor/` reads the keys, as in SolidCraft. Shift only takes point clouds.*
+- [x] Del and Backspace delete the selected clouds, but not while a field has the keyboard.
+- [x] A right click on a selected line keeps the selection, and Delete and Show/Hide are about all of it. On another line it selects that one first. "Take Out of the Part" on the toolbar takes all selected scans too.
+- [x] Two or more are deleted after a question, because there is no undo. One is deleted at once, as before. The files of the scans are kept.
+- [x] It is one step: all are deleted or none, and the merged body is calculated again only once. If it is selected too, it goes with them.
+- [x] It is tried in the real window with a copy of a part with five scans (2026-12-26): the clicks with Shift and Ctrl, right click, Del, Escape and Enter. *With simulated input. The entries of the menu don't react to that, so a test clicks them inside the interface instead.*
 
 ## Epic 10: Fusion and mesh
 
@@ -736,7 +773,7 @@ As a user, I want to add, hide, align and colour scans in the window.
 ### A-11 🔨 P2: A part with bodies and features
 As a user, I want a part to be built as in SolidCraft: scans are its bodies, and a merge turns them into one clean body.
 - [x] What was called a project is a part, in the window, the commands and the code. The names on disk stay (`projects/`, `project.toml`), and `scanner project` still works.
-- [x] New scans stay separate bodies until "Merge Bodies" is pressed. *One click merges; the form that opens then only changes the point spacing. Before, the button only opened the form, and a user took that for a merge that didn't work (2026-12-23).* Like SolidCraft's Combine it uses up the bodies: the scans are then listed below the merged body.
+- [x] New scans stay separate bodies until "Merge Bodies" is pressed. *One click merges; the form that opens then only changes the point spacing. Before, the button only opened the form, and a user took that for a merge that didn't work (2026-12-23).* Like SolidCraft's Combine it uses up the bodies: the scans were then listed below the merged body. *Since J-05 they are hidden beside it.*
 - [x] What was done to the part is in a timeline below the 3D view, not in the Browser: scans as they were added, then Align Origin and Merge. *SolidCraft shows features in both places; its setting "Hide the Features folder" gives what we have.*
 - [x] The merge keeps its point spacing and is calculated again when scans change or the origin moves. *Before, it fell back to 0.2 mm.*
 - [x] Merge and Align Origin can be deleted, and no scan changes.
@@ -745,11 +782,24 @@ As a user, I want a part to be built as in SolidCraft: scans are its bodies, and
 - [x] The timeline has SolidCraft's marker. Dragging it back shows the part as it was then: later steps are faded and kept, a merged part is separate scans again, and before Align Origin it lies as its first scan did. *Seen in the real window with a copy of a bust with three scans, at steps 2, 4 and 5 of 5 (2026-12-23). Only the view goes back, so changing the part moves the marker to the end, and it isn't saved. In SolidCraft new steps go in at the marker.*
 - [x] Dragging the marker forward to the end brings the merged body back in the real window (2026-12-23).
 - [x] Scans are one flat list, in the tree, the commands and the file. The positions they were sorted into are gone, because SolidCraft's point clouds have none and both apps may be joined one day. *`project.toml` has version 2 with a list of `[[scan]]`; a number, `setup`, remembers which scans the markers join, so that balancing keeps them together. Older parts open as before and are saved in the new form with their next change, which older versions of the app can't read.*
-- [x] "Save" also adds the scan to the open part, or starts a new one (`part-1` and so on). *Tried in the real window with recordings of a standing and a lying bust, which made one part, 0.017 mm apart (2026-12-23). A scan that finds no place, tried with a profile, is saved all the same, and "Add Scan" opens with it, ready for "Click 3 Points".*
+- [x] "Save" also adds the scan to the open part, or starts a new one (`part-1` and so on). *Tried in the real window with recordings of a standing and a lying bust, which made one part, 0.017 mm apart (2026-12-23). A scan that finds no place, tried with a profile, is saved all the same, and "Add Scan" opens with it, ready for "Click 3 Points" (now "Align by 3 Points", U-14).*
 - [x] The button "Scanner" is called "New Scan", because it empties the view for the next one. *It asks first when the last scan is not saved.*
 - [ ] Saving into a part is tried with the scanner itself.
 - [ ] A scan that was slid along itself on the plate is noticed. *A shape that can slide, such as a profile without its ends, can't show this, so the window says that its place is only right if the part was not moved.*
 - [ ] The merge can also give a clean mesh. *Needs M-03.*
+
+### A-12 🔨 P2: Parts that look the same from several sides
+As a user, I want to add scans of a symmetric part, such as an aluminium profile scanned standing on either end.
+- [x] A scan without a certain place stays in the part. The Browser shows it as "no place yet", and it can be placed or deleted later. It is left out of the merge until then. *`project.toml` lists it as `[[waiting]]` and has version 3 for as long as there is one, which older versions of the app refuse to open. Before, such a scan was only in the folder of saved scans.*
+- [x] "Possible Places" shows every place where the scan fits, one after the other on the part, and I choose one. Those where the part stands in a new way come first. *Four scans of a real profile gave the 8 expected places for each pair tried: 4 turns, standing the same way or turned over (2026-12-26).*
+- [x] The plate shows where the hidden end of the part is, so a profile that was turned over doesn't slide along itself. *On the real profile, the end that one scan sees lies within about 0.15 mm of the plate of the other one.*
+- [x] Scans that can slide along each other are not balanced by their shape alone. *Before, each new scan moved those of the profile by up to 0.2 mm along it. With the plate it was 0.07 mm in total after two more scans.*
+- [x] Three rough clicks, up to about 15 mm off, choose between the possible places. *Tested with a made-up bar only.*
+- [x] Choosing a place is tried in the real window with a copy of the profile scans (2026-12-26).
+- [ ] The form opens by itself after "Save" of such a scan in the real window.
+- [ ] The length of a joined profile is compared with a caliper.
+
+For a part that is really the same from all these sides, each of the places gives the right shape. If it has a small difference, such as a scratch or a hole, only looking at it shows the right one, or markers on it (A-09).
 
 ### A-09 ⬜ P2: Markers on the object
 As a user, I want objects without a clear shape aligned by markers stuck on them.
@@ -763,9 +813,68 @@ As a user, I want the merged part to stand straight on zero, so that its origin 
 - [x] The scans keep their places, and scans added later use the same origin. It can be undone (`scanner part origin --reset`).
 - [x] It works on real scans. *Copies of the bust project (4 scans, 0.7 s) and of two scans of the profile (0.3 s), 2026-12-23. The base that each part stands on is flat within 0.05 degrees and 0.01 mm from zero. The other faces of both profiles are square to the axes within 0.17 degrees, and their middle is within 0.1 mm of zero.*
 - [x] A part without clear faces or round shape is reported as a guess.
-- [x] The Project tab has "Align Origin" and "Reset Origin". A message says where zero is now, and whether the directions are only a guess. Chosen height ranges and filters are cleared, because they would hide the wrong points. *Tried in the real window with a copy of the bust project (2026-12-23): the bust then faces straight forward on its base.*
+- [x] The toolbar has "Align Origin" (now "Auto Origin", A-13) and "Reset Origin". A message says where zero is now, and whether the directions are only a guess. Chosen height ranges and filters are cleared, because they would hide the wrong points. *Tried in the real window with a copy of the bust project (2026-12-23): the bust then faces straight forward on its base.*
 - [ ] It is tried with more real parts, including a round one.
 - [ ] A bust with a single scan stands on its base. *It doesn't: made from `scan-9` alone, zero is under its middle, but the bust lies on its side with its flat base upright (2026-12-23).*
+
+### A-13 🔨 P2: Choose the origin
+As a user, I want to decide where the coordinate frame of a part is, for example with the end of a profile on a coordinate plane. The automatic way (A-10) stays as it is.
+- [x] "From Faces": I click a flat face and choose the side it becomes, such as "Bottom, on XY". It is then exactly on that plane. A second face stops the part from turning. *The idea is the 3-2-1 alignment that ScanRuler has too; none of its code is used, because of its licence (AGPL).*
+- [x] Zero is in the middle of the part, on the faces (with a third one, in a corner) or level with a clicked point.
+- [x] A round surface is refused, and it doesn't matter where on a face I click. *24 places at random on the six sides of a real profile (2026-12-26): one was the wall of a slot instead, and all others on a side gave the same face.*
+- [x] "Mirror Planes": the planes that the part is symmetric about become the coordinate planes, lying or with its long side up. *A real profile, in two parts: 92 to 98% of its surface has a mirror image, typically 0.02 mm away, and its sides are then at -9.9 and 9.9 mm. Three parts that are not symmetric were refused.*
+- [x] Only the part's origin changes. The scans keep their places on each other, and "Reset Origin" undoes it.
+- [x] Everything about the origin has its own group in the toolbar, because "Align" is about scans.
+- [x] Both are tried in the real window with a copy of a profile with three scans (2026-12-26).
+- [ ] The other choices of both forms are tried in the window. *Zero on the faces, at a point, the long side up and half way up were only tried with `scanner part origin` and in tests.*
+- [ ] Planes between the part's own axes are found, such as the diagonal of an angle profile.
+
+**A small end is a bad base for a long part.** On the real profile, one end leans by 0.8 degrees in the scans, which don't agree about it, so the profile leaned too when that end was the first face. The message says when two faces are not square. The larger face should come first, or the mirror planes be used.
+
+---
+
+## Epic 14: Close to SolidCraft
+
+Our app has the same Rust version, interface kit and tree as SolidCraft. *The stories for moving into SolidCraft were removed on 2026-12-26, as the user doesn't plan it for now.*
+
+### J-01 ✅ P1: The same Rust version
+As a developer, I want both projects built with the same Rust, so that our code compiles there without changes.
+
+SolidCraft builds with 1.99.1 and promises to work from 1.98 on. We used 1.100.1, so this was a step **back** to theirs, not to the newest. Our `rust-version` of 1.100 was only what was installed when the project began: no library asks for more than 1.95. Clippy's `incompatible_msrv` found nothing in our code that is newer than 1.98 (2026-12-26). It checks library functions, not the language itself.
+- [x] `rust-toolchain.toml` pins 1.99.1 with `rustfmt` and `clippy`, and `rust-version` is 1.98.
+- [x] The release workflow takes the version from that file, and `docs/TECH_STACK.md` agrees.
+- [x] `check.ps1` passes with it, and both programs build for release.
+- [x] A release is rehearsed on GitHub without publishing. *Checks, installer and signature passed ([run](https://github.com/ucero0/scanner-app/actions/runs/51957428042), 2026-12-26).*
+- [x] A recording still plays at full speed, and the points made from it are identical to before. *A single, a parallel and a cross recording gave identical files. The last, a bust of 15 GB, took 22.2 s instead of 22.7 s, and the window used 89 of 89 frames per second (2026-12-26).*
+- [x] When SolidCraft changes its version, we follow. `docs/TECH_STACK.md` says so.
+
+### J-02 ✅ P2: The same interface kit
+As a developer, I want the kit in `vendor/` from SolidCraft's current version, so that our cards fit when they move. *Updated from 0.70.0 to 0.73.0 on 2026-12-26. Our own code needed no change.*
+- [x] `vendor/` is updated as [its README](../vendor/README.md) says, and `wgpu` and `egui` match SolidCraft's.
+- [x] The window looks and works as before, compared with pictures. *The same clicks in the old and new program gave eight pictures, two of them in the dark theme. They are equal in every pixel, except for the turntable still connecting in the dark ones. A list and the dialog of U-15 were looked at in the new one, and a recording still plays at full speed.*
+
+### J-03 ✅ P1: A saved scan opens in SolidCraft
+As a user, I want to see how my scans look there before we build anything. *Tried by hand with copies. The button for it is M-07.*
+- [x] A laser scan and a coloured HD scan open as point clouds, at the right size and the right way up. *Tried with copies in SolidCraft 0.73.0 on 2026-12-26, also with a merged body: the limits of all three are the same as in our files.*
+- [x] We know what happens to the number of points, the colours, the shade and the other values in our files.
+  - All points arrive (708,985, 207,613 and 67,605). *By its code, it keeps 5 million unless told otherwise, and 20 million at most; that was not tried.*
+  - The photo colours of the HD scan arrive. A laser scan has none, but can be coloured by height, as here.
+  - `frame`, `distance` and the direction to the scanner arrive as values to colour or filter by.
+  - There is no shade: a merged body, which is grey, looks like a flat shape.
+  - The markers are lost. They are comments in our files, which SolidCraft skips.
+- [x] What is missing is written down: the shade and the markers.
+
+### J-05 ✅ P1: The same tree
+As a user, I want our Browser to be built like SolidCraft's, so that I find my scans in the same place later. *Compared with its code on 2026-12-26.*
+- [x] The part is the only root, with a component icon that we drew ourselves. As in SolidCraft, one scanned object is one design. *Before the first scan is saved it is called "New Part". A saved scan that is opened by itself is its own root, as a file is in SolidCraft, and an open part is closed then.*
+- [x] Scans and the merged cloud are in one flat folder "Point Clouds". "Bodies" is kept for surfaces and solids, and is left out until there are some (M-03).
+- [x] A new scan appears inside the part. Without an open part, a new one is started. *Save starts it. Until then the scan has no place on the part, so the view shows either the scan or the part: opening an eye of one side switches to it.*
+- [x] Merging hides the scans, but doesn't nest them. *The merged cloud is still called "Merged Body", as on the toolbar.*
+- [x] Saved scans, recordings and parts are in the Open card, not in the tree.
+- [x] The menu has Edit Point Cloud, Delete and Show/Hide. Delete only takes a scan out of the part and says that the saved file stays.
+- [x] The eye for the markers is on the View tab. The number of points and the colour are in the Edit card.
+- [x] It is tried in the real window with copies of a part and a saved scan, and with recordings (2026-12-26): the menu, the eyes, Save into a new part, a second scan with the part open, Delete, and changing between a saved scan, a recording and a part. *With simulated clicks; the files were opened by a test build, not picked in the lists of the Open card.*
+- [x] It is tried with the scanner (2026-12-26): a laser turn of 30 s with `part-1` open, then Stop and Save on the toolbar. *All 2,652 frames were placed. The scan became the second one of the part, placed by 30 markers, typically 0.007 mm from the first. Found and fixed: the new scan was drawn over the merged body, which has it already. Now it is added hidden while the merged body is on screen; tried with a recording.*
 
 ---
 

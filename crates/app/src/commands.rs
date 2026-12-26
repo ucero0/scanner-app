@@ -21,6 +21,11 @@ pub enum Command {
     ClosePart,
     /// Joins the scans of the part, or opens the form when they are joined.
     MergeBodies,
+    DeleteMerge,
+    /// Takes scans out of the part, by name.
+    TakeOut(Vec<String>),
+    /// Hides the other clouds of the part.
+    ShowOnly(BodyId),
     /// Puts the part on zero along its own axes, or back to those of its first scan.
     AlignOrigin,
     ResetOrigin,
@@ -60,12 +65,27 @@ impl<T: Into<engine::Command>> From<T> for Command {
 pub enum Card {
     Scan,
     Turntable,
+    /// Saved scans, recordings and parts.
+    Open,
     NewPart,
-    AddScan,
+    AddScan(Placing),
+    OriginFromFaces,
+    OriginFromSymmetry,
     Merge,
     Body(BodyId),
     Preferences,
     Update,
+}
+
+impl Card {
+    /// Whether one button of the toolbar opens and closes both.
+    pub fn has_same_button(&self, other: &Self) -> bool {
+        let is_by_points = |card: &Self| match card {
+            Self::AddScan(placing) => Some(*placing == Placing::ThreePoints),
+            _ => None,
+        };
+        self == other || is_by_points(self).is_some_and(|one| Some(one) == is_by_points(other))
+    }
 }
 
 /// A body: a point cloud on screen.
@@ -77,4 +97,29 @@ pub enum BodyId {
     Merged,
     /// A scan of the part, by name.
     OfPart(String),
+    /// A scan of the part that has no place yet, by name.
+    Waiting(String),
+}
+
+/// How a new scan finds its place in the part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placing {
+    /// By itself, from the markers and the shape.
+    Automatic,
+    /// The user looks through the places where it fits.
+    Places,
+    /// The user clicks the same three places on it and on the part.
+    ThreePoints,
+}
+
+impl Placing {
+    pub const ALL: [Self; 3] = [Self::Automatic, Self::Places, Self::ThreePoints];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Automatic => "Markers and Shape",
+            Self::Places => "Possible Places",
+            Self::ThreePoints => "3 Points",
+        }
+    }
 }

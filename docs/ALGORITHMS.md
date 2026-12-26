@@ -24,9 +24,12 @@ There is no complete Rust equivalent of Open3D, so this is the largest part of t
 | Turntable axis | Circle fit to marker paths | T-08 | Planned |
 | Rough place of a moved object | 1,500 starting rotations, each slid into place with a few spots; the 12 best are fitted in detail | A-02 | In use |
 | Exact place | Iterative closest points: distance along the average direction of both surfaces, far pairs count less, three detail levels | A-01 | In use |
-| Place from three clicks | The two triangles are laid on each other, then fitted exactly from there and from 6 slightly turned starts. The clicks must stay within 5 mm of each other | A-08 | In use |
-| All positions together | One system of equations for all pairs of positions that share surface, repeated until nothing moves; the first position stays | A-06 | In use |
+| Place from three clicks | The two triangles are laid on each other, then fitted exactly from there and from 6 slightly turned starts. The clicks must stay within 5 mm of each other. Otherwise they choose the nearest of the possible places, if it is clearly nearer than the next one | A-08 | In use |
+| Possible places of a symmetric part | As for the rough place, with the 32 best ones, and with the outline of each scan pressed onto its plate as the face it stood on. Places where a scan would reach below a plate are left out, and so are those with less than 80% of the best one's shared surface | A-12 | In use |
+| All positions together | One system of equations for all pairs of positions that share surface, repeated until nothing moves; the first position stays. When less than 3% of the surface resists the easiest movement, the faces on the plates are used too | A-06 | In use |
 | Own axes of a part | Faces and walls propose directions; the three square ones that explain most of the surface win and are fitted to it. Otherwise the axis a round shape can turn around, or the spread of the points as a guess. Holes count as the missing underside | A-10 | In use |
+| Origin from faces | All surface within 0.2 mm and 15 degrees of a plane around the clicked place, followed outwards from 1.5 mm to the whole part. It is round, and refused, when over 30% of the change in direction follows from the place | A-13 | In use |
+| Origin from mirror planes | The surface is mirrored at the middle of each of its own axes and fitted to itself like another scan; the plane is halfway. At least 70% must have a mirror image | A-13 | In use |
 | Certainty | Refused when a second place has over 80% of the best one's shared surface, or when less than 3% of the surface resists the easiest movement | A-03 | In use |
 
 ## Surfaces: from points to a model

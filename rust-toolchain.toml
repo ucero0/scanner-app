@@ -1,0 +1,6 @@
+# The Rust version of every build, here and on GitHub. It is SolidCraft's, so
+# that our code can move there (story J-01): change it when SolidCraft does.
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

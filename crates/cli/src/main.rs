@@ -223,6 +223,10 @@ enum Command {
         /// Also when the result is not certain
         #[arg(long, value_name = "FILE")]
         save: Option<PathBuf>,
+        /// List every place where the scan fits, for a part that looks the same
+        /// from several sides, and save the one with this number
+        #[arg(long, value_name = "NUMBER")]
+        place: Option<usize>,
     },
     /// Keep the scans of one part together, each in its place. Needs no scanner
     #[command(alias = "project")]
@@ -394,7 +398,15 @@ fn main() -> Result<()> {
             };
             join::recording(&mut front(), work)
         }
-        Command::Align { fixed, moved, save } => align::align(&fixed, &moved, save.as_deref()),
+        Command::Align {
+            fixed,
+            moved,
+            save,
+            place: Some(number),
+        } => align::list_places(&fixed, &moved, save.as_deref(), number),
+        Command::Align {
+            fixed, moved, save, ..
+        } => align::align(&fixed, &moved, save.as_deref()),
         Command::Part { action } => part::perform(&mut front(), action),
         Command::Track {
             folder,

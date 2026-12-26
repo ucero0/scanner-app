@@ -6,7 +6,7 @@ copied here. We don't change it.
 
 | Folder | What | From | Licence |
 |---|---|---|---|
-| `solidcraft/` | Interface kit, theme and what they need, with parts of `solidcore` | [SolidCraft](https://github.com/tangency-labs/solidcraft) 0.70.0, commit `47aabcd0` | MIT or Apache 2.0; `solidcore` Apache 2.0 |
+| `solidcraft/` | Interface kit, theme and what they need, with parts of `solidcore` | [SolidCraft](https://github.com/tangency-labs/solidcraft) 0.73.0, commit `7d8c105d` | MIT or Apache 2.0; `solidcore` Apache 2.0 |
 | `egui/` | egui and eframe 0.38.1 with SolidCraft's changes | `vendor/egui` of the same commit | MIT or Apache 2.0 |
 | `winit/` | winit 0.30.13 with SolidCraft's changes | `vendor/winit` of the same commit | Apache 2.0 |
 

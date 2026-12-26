@@ -18,6 +18,11 @@ const MIN_OVERLAP: f64 = 0.2;
 /// radians are tried too.
 const EXTRA_TURN: f64 = 0.1;
 
+/// Clicks may be this far off, in millimetres, to choose between known places.
+const MAX_ROUGH_ERROR: f64 = 15.0;
+/// The chosen place must be this much nearer than the next one.
+const CLEARLY: f64 = 0.6;
+
 /// The same place on the moved scan and on the fixed one.
 pub type Match = [Point3<f64>; 2];
 
@@ -53,6 +58,21 @@ pub fn align_by_points(
         .max_by(|a, b| a.overlap().total_cmp(&b.overlap()))
         .ok_or(AlignError::ClicksDiffer)?;
     check_with(best.finish(moved, fixed), MIN_OVERLAP)
+}
+
+/// The place that the clicks mean, when they are too far off to start from. `None`
+/// when two places are about equally near to them.
+pub fn choose_by_points(places: &[Isometry3<f64>], matches: &[Match; 3]) -> Option<usize> {
+    let distance = |motion: &Isometry3<f64>| -> f64 {
+        matches.iter().map(|[a, b]| (motion * a - b).norm()).sum()
+    };
+    let mut ranked: Vec<_> = places.iter().map(distance).enumerate().collect();
+    ranked.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let (index, nearest) = *ranked.first()?;
+    let is_clear = ranked
+        .get(1)
+        .is_none_or(|(_, next)| nearest < next * CLEARLY);
+    (is_clear && nearest < 3.0 * MAX_ROUGH_ERROR).then_some(index)
 }
 
 fn middle([a, b, c]: &[Point3<f64>; 3]) -> Vector3<f64> {
@@ -118,6 +138,22 @@ mod tests {
         ));
         let found = align_by_points(&moved, &fixed, &clicks(&object, &away())).unwrap();
         assert!(error(&found, &away()) < 0.02, "{found:?}");
+    }
+
+    #[test]
+    fn rough_clicks_choose_between_known_places() {
+        let half_turn = Isometry3::rotation(Vector3::z() * std::f64::consts::PI);
+        let places = [half_turn, Isometry3::identity()];
+        let corners = [[10.0, 0.0, 0.0], [0.0, 10.0, 0.0], [-10.0, 0.0, 20.0]];
+        let off = |by: f64| corners.map(|c| [c.into(), Point3::from(c) + Vector3::x() * by]);
+        assert_eq!(choose_by_points(&places, &off(6.0)), Some(1));
+        assert_eq!(choose_by_points(&places, &off(40.0)), None, "too far off");
+        let between = corners.map(|c| [c.into(), Point3::new(0.0, 0.0, c[2])]);
+        assert_eq!(
+            choose_by_points(&places, &between),
+            None,
+            "both are as near"
+        );
     }
 
     #[test]

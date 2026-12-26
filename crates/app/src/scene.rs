@@ -3,7 +3,7 @@
 use eframe::egui::{self, Mesh, Rect, Sense, Shape, Stroke, Ui, pos2};
 use eframe::egui_wgpu;
 use fusion::{Extent, NO_COLOR};
-use nalgebra::{Isometry3, Matrix4, Point3, Vector2, Vector4};
+use nalgebra::{Isometry3, Matrix4, Point3, Vector2, Vector3, Vector4};
 use rayon::prelude::*;
 use solidcraft_theme::Tokens;
 
@@ -45,6 +45,17 @@ impl Drawing {
             has_colors: cloud.colors.is_some(),
         }
     }
+
+    pub fn moved(&self, motion: &Isometry3<f32>) -> Self {
+        let dots = self.dots.par_iter().map(|dot| dot.moved(motion));
+        let dots: Vec<_> = dots.collect();
+        let positions: Vec<_> = dots.iter().map(|dot| Point3::from(dot.position)).collect();
+        Self {
+            extent: Extent::new(positions.iter()),
+            has_colors: self.has_colors,
+            dots,
+        }
+    }
 }
 
 /// A point cloud on the graphics card, and here to click on and to count.
@@ -83,6 +94,16 @@ impl Shown {
             self.spread = Spread::of(&self.drawing.dots);
         }
         Ok(())
+    }
+
+    /// Turns the first dots into the direction of the surface.
+    pub fn shade(&mut self, uploader: &Uploader, normals: &[Vector3<f32>]) {
+        let count = normals.len().min(self.drawing.dots.len());
+        let dots = &mut self.drawing.dots[..count];
+        for (dot, normal) in dots.iter_mut().zip(normals) {
+            dot.face(normal);
+        }
+        uploader.renew(&self.cloud, dots);
     }
 
     pub fn style(&self) -> Style {
