@@ -30,7 +30,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-04 | H-01 to H-03 in progress, H-04 ⬜ |
 | [12. Release](#epic-12-release) | Q-01 to Q-05 | Q-01, Q-04, Q-05 in progress |
 | [13. Several positions](#epic-13-several-positions) | A-01 to A-10 | A-01, A-02 and A-04 to A-06 and A-08 done, A-03, A-07 and A-10 in progress |
-| [14. Joining SolidCraft](#epic-14-joining-solidcraft) | J-01 to J-11 | J-01 to J-03 and J-05 done, the others planned |
+| [14. Close to SolidCraft](#epic-14-close-to-solidcraft) | J-01 to J-03, J-05 | Done |
 
 ## Milestones
 
@@ -42,7 +42,6 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | **M4. Turntable scan** | T-01 to T-04, T-07, U-01 to U-03 | One full turn builds one aligned cloud on screen, using single-line mode |
 | **M5. Handheld scan** | X-01 to X-04, T-05, U-04 to U-05 | Moving the scanner around an object builds one aligned cloud |
 | **M6. Finished model** | C-04, T-06, T-08 to T-09, U-06 to U-09, M-01 to M-07 | A scan exports as a clean STL |
-| **M7. Part of SolidCraft** | J-01 to J-11 | A scan made inside SolidCraft becomes one of its point clouds |
 
 Epics 11 and 12 come after M6, or earlier if they become important. T-10 was brought forward on 2026-12-23.
 
@@ -682,7 +681,7 @@ As a user, I want to export logs, so that problems can be diagnosed.
 
 As a developer, I want the licences of all libraries checked before sharing the app.
 - [ ] The Revo Scan licence terms have been read.
-- [ ] This project has a licence of its own (needed for J-04). *Without one, others may not use the code, even if it is public.*
+- [ ] This project has a licence of its own. *Without one, others may not use the code, even if it is public.*
 
 ### Q-04 🔨 P2: Releases from a tag
 As a developer, I want a version tag to build and publish the app, so that every release is made the same way and is checked first. *How: [RELEASING.md](RELEASING.md).*
@@ -798,11 +797,9 @@ As a user, I want the merged part to stand straight on zero, so that its origin 
 
 ---
 
-## Epic 14: Joining SolidCraft
+## Epic 14: Close to SolidCraft
 
-*Asked for by the user on 2026-12-26, with the Rust version as the first step.* The scanner becomes a built-in part of SolidCraft. What moves and what is dropped is in [ARCHITECTURE.md](ARCHITECTURE.md#moving-into-solidcraft). SolidCraft's code was read in version 0.70.0, and its versions were checked again in 0.73.0; nothing has been tried in it.
-
-The stories are in order. J-01 to J-05 also help our own app and commit us to nothing. J-06 decides whether and how the rest is done. Our app stays the one to use until J-11 is done.
+Our app has the same Rust version, interface kit and tree as SolidCraft. *The stories for moving into SolidCraft were removed on 2026-12-26, as the user doesn't plan it for now.*
 
 ### J-01 ✅ P1: The same Rust version
 As a developer, I want both projects built with the same Rust, so that our code compiles there without changes.
@@ -829,13 +826,7 @@ As a user, I want to see how my scans look there before we build anything. *Trie
   - `frame`, `distance` and the direction to the scanner arrive as values to colour or filter by.
   - There is no shade: a merged body, which is grey, looks like a flat shape.
   - The markers are lost. They are comments in our files, which SolidCraft skips.
-- [x] What is missing is added to J-09 to J-11.
-
-### J-04 ⬜ P1: Licence and origin
-As the owner, I want it to be clear that our code may go into SolidCraft.
-- [ ] Our repository has a licence that fits SolidCraft's "MIT or Apache 2.0" (the user's decision). *It is public but has none, see Q-03.*
-- [ ] The Revo Scan licence terms have been read (Q-03).
-- [ ] It is written down how we learned the scanner's protocol, without decompiled code. *SolidCraft has strict rules about its independence from other products. Its makers have to know this before we offer code.*
+- [x] What is missing is written down: the shade and the markers.
 
 ### J-05 ✅ P1: The same tree
 As a user, I want our Browser to be built like SolidCraft's, so that I find my scans in the same place later. *Compared with its code on 2026-12-26.*
@@ -848,42 +839,6 @@ As a user, I want our Browser to be built like SolidCraft's, so that I find my s
 - [x] The eye for the markers is on the View tab. The number of points and the colour are in the Edit card.
 - [x] It is tried in the real window with copies of a part and a saved scan, and with recordings (2026-12-26): the menu, the eyes, Save into a new part, a second scan with the part open, Delete, and changing between a saved scan, a recording and a part. *With simulated clicks; the files were opened by a test build, not picked in the lists of the Open card.*
 - [x] It is tried with the scanner (2026-12-26): a laser turn of 30 s with `part-1` open, then Stop and Save on the toolbar. *All 2,652 frames were placed. The scan became the second one of the part, placed by 30 markers, typically 0.007 mm from the first. Found and fixed: the new scan was drawn over the merged body, which has it already. Now it is added hidden while the merged body is on screen; tried with a recording.*
-
-### J-06 ⬜ P1: Ask SolidCraft's makers
-As the owner, I want to know early whether they would accept a scanner, because this decides between joining their project and keeping a version of our own. *Their plan for "Scan to CAD" is [tangency-labs/solidcraft#8615](https://github.com/tangency-labs/solidcraft/issues/8615). It begins with a finished cloud; reading a scanner is not in it.*
-- [ ] The user has approved the text before it is sent. It tells them about J-04.
-- [ ] They have answered: whether they want it, `unsafe` for the video (two files of ours), a part that only works on Windows, and new libraries such as `nalgebra`, which they don't use.
-- [ ] Their answer and our choice are written here.
-
-### J-07 ⬜ P2: A small trial
-As a developer, I want one scan to work in a copy of SolidCraft, before anything else is moved.
-- [ ] Our crates below `app` build there, only on Windows and only when chosen. SolidCraft's other versions build as before.
-- [ ] One laser turn ends as a point cloud in the open design, first from a recording, then with the scanner.
-- [ ] The approved settings and limits of the scanner and the turntable moved unchanged, with their tests.
-
-### J-08 ⬜ P2: Our commands in SolidCraft
-As a user, I want scanning to be a command there like everything else.
-- [ ] Each command of `engine` has an entry with its description, help and tests. `scan.align` is taken; ours keep other names.
-- [ ] Scripts, plugins and AI agents can't light the laser or move the table unless the user agrees in the window.
-- [ ] A finished scan is one step that can be undone.
-
-### J-09 ⬜ P2: Watch the cloud grow
-As a user, I want to see the points during the scan, as today. *SolidCraft only reads finished clouds from files.*
-- [ ] The 3D view shows a growing cloud, the markers and the scanner's place, without adding each step to the design's history.
-- [ ] Scanning uses as many frames per second as in our app, also with a large design open.
-
-### J-10 ⬜ P2: Light on the points
-As a user, I want scans to have the shade that they have here. *Tried in J-03: SolidCraft shows clouds without light, so a grey merged body looks flat. Our files hold the direction to the scanner, and it arrives as plain values that its 3D view doesn't use.*
-- [ ] Clouds can keep directions, and the 3D view uses them. Clouds without them look as before.
-- [ ] Older designs still open.
-
-### J-11 ⬜ P2: The Scan tab and the remaining tools
-As a user, I want to do everything there that I can do here, so that I need only one program.
-- [ ] The Scan tab, the cards and the camera pictures are there. Our icons moved too, because we drew them.
-- [ ] Merge, Align by 3 Points, Align Origin and adding a scan by its shape work on SolidCraft's point clouds.
-- [ ] Parts made with our app can be opened there, with their markers. *A scan opened as a file loses them (J-03).*
-- [ ] Closing during a scan turns the laser off, stops the table and asks (U-15).
-- [ ] The user has made a whole scan there. Then our own window, tree, preferences and updates can go.
 
 ---
 

@@ -159,7 +159,7 @@ Checked in the code on 2026-12-26. This list may only get shorter: remove a line
 
 ## Moving into SolidCraft
 
-A goal for later. The steps are [Epic 14](USER_STORIES.md#epic-14-joining-solidcraft); here is what moves where. Read from SolidCraft's code, version 0.70.0, on 2026-12-26. Only opening our saved scans was tried in it (J-03).
+Not planned for now, so there are no stories for it. This is what would move where. Read from SolidCraft's code, version 0.70.0, on 2026-12-26. Only opening our saved scans was tried in it (J-03).
 
 **Its plugins can't do it.** They run in a sandbox without access to USB, Bluetooth or files, so they can't reach the scanner. Live scanning has to be built into SolidCraft itself, as crates beside its own. Until then, our app can hand over point clouds as files (J-03, M-07).
 
@@ -177,7 +177,7 @@ What keeps this easy:
 - **Nothing below `app` may know the interface**, as today.
 - **`wgpu`, `egui` and the kit stay on SolidCraft's versions.**
 - **Rust stays on SolidCraft's version** (J-01).
-- Open: SolidCraft forbids `unsafe` in nearly all its code, and `video.rs` and `programs.rs` in `device` need it. It also runs on other systems, and our adapters only on Windows. Its makers would have to agree to both, or we keep a version of our own (J-06).
+- Open: SolidCraft forbids `unsafe` in nearly all its code, and `video.rs` and `programs.rs` in `device` need it. It also runs on other systems, and our adapters only on Windows. Its makers would have to agree to both, or we keep a version of our own.
 
 ## What we don't copy
 
