@@ -225,6 +225,11 @@ impl PartPanel {
         self.is_adding = true;
     }
 
+    /// Whether [`Self::take_added`] has something to tell later.
+    pub fn is_adding(&self) -> bool {
+        self.is_adding
+    }
+
     /// Once after every try to add a scan: whether it is in the part now.
     pub fn take_added(&mut self, desk: &Desk) -> Option<bool> {
         if !self.is_adding || self.is_working(desk) {

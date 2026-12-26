@@ -27,6 +27,7 @@ use crate::browser_panel::{
 use crate::buttons::{Dial, Reaction, react};
 use crate::camera::Camera;
 use crate::camera_panel::CameraPanel;
+use crate::closing::{Closing, Question};
 use crate::cloud_view::Uploader;
 use crate::commands::{BodyId, Card, Command, Placing};
 use crate::hd_panel::HdPanel;
@@ -58,9 +59,6 @@ const DISCARD_QUESTION: &str =
 const NEXT_TURN: &str = "The turn is done and the scan is paused. For another turn, tilt the table \
      or choose another object or method if you like, then press Resume. Stop ends the scan.";
 
-const CLOSING_QUESTION: &str = "The HD scan is not finished. Close again to stop it: the light goes \
-     off, the table stops, and the shots so far stay in the recordings folder.";
-
 pub struct Viewer {
     scans: Vec<Entry>,
     recordings: Vec<Entry>,
@@ -73,6 +71,7 @@ pub struct Viewer {
     /// The user was asked whether the last scan may be lost. Doing the same
     /// again says yes.
     asks_to_discard: bool,
+    closing: Closing,
     /// The finished or opened scan, on its way to the graphics card.
     preparing: Preparing<Arc<Cloud>, (Drawing, Vec<Point3<f32>>)>,
     turntable: TurntablePanel,
@@ -128,6 +127,7 @@ impl Viewer {
             session,
             notice: None,
             asks_to_discard: false,
+            closing: Closing::No,
             preparing: Preparing::new(context.egui_ctx.clone(), |cloud| {
                 (Drawing::new(&cloud, 0.0), cloud.markers.clone())
             }),
@@ -180,6 +180,7 @@ impl Viewer {
     fn install_update(&mut self, context: &egui::Context) {
         let discards = self.asks_to_discard;
         if self.send(UpdateCommand::Install { discards }) {
+            self.closing = Closing::Allowed;
             context.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
@@ -439,21 +440,60 @@ impl Viewer {
         self.asks_to_discard = false;
     }
 
-    /// A running scan stops first, and then waits to be saved.
+    /// Opens the dialog if something would be lost. **Turns the laser off and stops
+    /// the table** during a laser scan, which can go on after Cancel.
     fn may_close(&mut self) -> bool {
-        if self.is_hd_turn_active() && !self.asks_to_discard {
-            self.asks_to_discard = true;
-            self.warn(CLOSING_QUESTION.to_owned());
-            return false;
+        if self.closing != Closing::No {
+            return self.closing == Closing::Allowed;
         }
         let scan = self.session.scan();
-        let is_live = scan.source() == Some(&Source::Scanner) && scan.phase() != Phase::Ready;
-        if self.asks_to_discard || !(is_live || scan.has_unique_scan()) {
+        let is_scanner = scan.source() == Some(&Source::Scanner);
+        let is_scanning = is_scanner && scan.phase() == Phase::Scanning;
+        let question = Question::about(scan.phase(), is_scanner, scan.has_unique_scan());
+        let Some(question) = question else {
             return true;
+        };
+        if is_scanning {
+            self.send(ScanCommand::Pause);
         }
-        self.send(ScanCommand::Stop);
-        self.ask_to_discard();
+        self.closing = Closing::Asking(question);
         false
+    }
+
+    /// Shows the dialog, and closes the window once the scan is where it belongs.
+    /// `is_added` tells once whether the part has it.
+    fn follow_closing(&mut self, context: &egui::Context, is_added: Option<bool>) {
+        let before = self.closing;
+        self.closing = before.show(context);
+        let scan = self.session.scan();
+        match self.closing {
+            Closing::Saving if before != self.closing => {
+                self.send(ScanCommand::Stop);
+            }
+            Closing::Saving if scan.phase() == Phase::Ready && !scan.is_loading() => {
+                self.closing = if !scan.can_save() {
+                    // It often says already why there is no scan.
+                    if self.notice.is_none() {
+                        self.warn("There is nothing to save, so the window stays open.".to_owned());
+                    }
+                    Closing::No
+                } else if self.save() {
+                    Closing::Adding
+                } else {
+                    Closing::No
+                };
+            }
+            // The scan is saved, but the user has to place it.
+            Closing::Adding if is_added == Some(false) => self.closing = Closing::No,
+            // The news that it is saved comes with the next picture.
+            Closing::Adding if before == self.closing && !self.part.is_adding() => {
+                self.closing = Closing::Allowed;
+            }
+            _ => {}
+        }
+        if self.closing == Closing::Allowed && before != self.closing {
+            context.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
     }
 
     /// Whoever wants a new scan wants to see it, and not the part or what
@@ -467,7 +507,8 @@ impl Viewer {
         self.clear();
     }
 
-    fn save(&mut self) {
+    /// Returns whether that was possible.
+    fn save(&mut self) -> bool {
         let part = self.session.part();
         // Places are being clicked, or the newest clouds are not shown yet.
         let is_busy = part.folder().is_some() && !self.part.is_free(part);
@@ -475,9 +516,11 @@ impl Viewer {
             folder: library::home(Kind::Scan),
             parts: (!is_busy).then(|| library::home(Kind::Part)),
         };
-        if let Err(error) = self.session.execute(command.into()) {
+        let result = self.session.execute(command.into());
+        if let Err(error) = &result {
             self.warn(format!("Could not save: {}", error.whole_text()));
         }
+        result.is_ok()
     }
 
     fn show_saved(&mut self, path: PathBuf, adding: Adding) {
@@ -544,6 +587,8 @@ impl Viewer {
         }
         while let Some(event) = self.session.next_event() {
             match event {
+                // Play must not light the laser behind the dialog.
+                Event::Pressed(_) if self.closing.is_open() => {}
                 Event::Pressed(button) => self.react_to(button),
                 Event::Warning(problem) => self.warn(problem),
                 Event::Growing(update) => {
@@ -554,9 +599,7 @@ impl Viewer {
                     }
                 }
                 Event::Complete { cloud, problem } => {
-                    // A question about closing the window is still open.
-                    let question = self.asks_to_discard.then(|| DISCARD_QUESTION.to_owned());
-                    self.notice = problem.or(question).map(Notice::Problem);
+                    self.notice = problem.map(Notice::Problem);
                     self.preparing.add(cloud);
                 }
                 Event::Saved { path, adding } => self.show_saved(path, adding),
@@ -619,7 +662,9 @@ impl Viewer {
             Command::Engine(command) => {
                 self.send(command);
             }
-            Command::Save => self.save(),
+            Command::Save => {
+                self.save();
+            }
             Command::Press(button) => self.react_to(button),
             Command::Toggle(card) => {
                 if card == Card::Open {
@@ -1271,7 +1316,8 @@ impl eframe::App for Viewer {
         self.choose_awaited_hd_turn();
         self.look_for_due_update(ui.ctx());
         self.part.show_ready(&self.uploader);
-        match self.part.take_added(self.session.part()) {
+        let is_added = self.part.take_added(self.session.part());
+        match is_added {
             // The part can be a new one.
             Some(true) => self.refresh(),
             // The form has the scan, and three points can place it.
@@ -1360,12 +1406,16 @@ impl eframe::App for Viewer {
             for choice in self.browser.show(&context, area, &self.lines()) {
                 self.react_to_browser(choice);
             }
-            self.show_card(&context, area);
+            // Its keys would answer too.
+            if !self.closing.is_open() {
+                self.show_card(&context, area);
+            }
         }
         commands.extend(self.strip().show(&context, area));
         for command in commands {
             self.run(command, &context);
         }
+        self.follow_closing(&context, is_added);
         self.keep_last_scan(&context);
         window_chrome::resize_zones(ui);
     }

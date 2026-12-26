@@ -25,7 +25,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | L-01 to L-04 done; L-05, L-06 in progress |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | X-01, X-04 done; X-02, X-03 in progress |
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-05, T-07, T-10 in progress |
-| [9. App interface](#epic-9-app-interface) | U-01 to U-14 | U-09 to U-11 done, U-01 to U-06 and U-12 to U-14 in progress |
+| [9. App interface](#epic-9-app-interface) | U-01 to U-15 | U-09 to U-11 done, U-01 to U-06 and U-12 to U-15 in progress |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | M-01, M-02 in progress |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-04 | H-01 to H-03 in progress, H-04 ⬜ |
 | [12. Release](#epic-12-release) | Q-01 to Q-05 | Q-01, Q-04, Q-05 in progress |
@@ -456,7 +456,8 @@ As a user, I want points to appear as I scan, and to rotate, pan and zoom.
 - [x] Points appear while a recording plays at its original speed. `m4-object-01` (50 s, 4,391 frames): no frame skipped, points ready for drawing typically 17 ms after their frame (95% within 29 ms), about one of eight processor cores busy, and the final cloud is byte for byte the one from `scanner scan` (2026-12-21).
 - [x] Points appear while the scanner itself is running (2026-12-21).
 - [x] A running scan has the same light and shade as a saved one, and the same switch for it. New points face the scanner until the direction of the surface is known, typically within a second. *Asked for by the user on 2026-12-26. It uses one core and rests most of the time. Playing the first 20 s of `a6-bust-face-laser` in the real window used every frame received, as before (558,000 points).*
-- [ ] The shade is seen in a scan with the scanner, also with the stops of a turn in HD, which get theirs before they appear.
+- [x] The shade is seen in a scan with the scanner, which used 90 of 90 frames per second (2026-12-26).
+- [ ] The shade is seen in a turn in HD. Its stops get theirs before they appear.
 - [x] Markers are drawn too, as flat discs on the plate: green when the scanner sees them now, gray otherwise, with both counts and a "Markers" switch. Tried with `m4-object-01`, including the switch, Pause and Stop (2026-12-23).
 - [x] Markers are tried with the scanner itself: 5 to 18 in view while tracking, 24 found in total (2026-12-23).
 - [x] Tracking comes back by itself. In that test the user moved the scanner and no marker was in view for about 12 s; what was scanned afterwards lines up.
@@ -525,7 +526,7 @@ As a user, I want the app to look and work like SolidCraft, so that a later move
 - [x] "LASER ON", Pause, Stop and "Stop Turntable" have a strip above everything else, because another ribbon tab would hide the buttons.
 - [x] Playing `a6-bust-face-laser` still used all 88 frames per second.
 - [x] A laser turn works with the scanner and the turntable. *Black aluminium profile, "Dark / Black", parallel lines, 30 s (`scan-11`, 2026-12-23): 427,380 points, the position known in all 2,649 frames. "LASER ON", Pause, Stop and "Stop Turntable" showed during the turn; it ended by itself and the camera closed. With "Normal", a turn before it found only 3,352 points.*
-- [x] "Stop Turntable" and closing the window work during a real scan (2026-12-23). *"Stop Turntable" stops the table and pauses the scan with the laser off, and Resume scans on. In the first try the scan ended instead: the table told the end of its turn before it answered the stop command, so the turn counted as complete. A test now covers that order. Closing stops the scan, the laser and the table and asks about the unsaved scan; a second press closes the app, and the table stood still afterwards.*
+- [x] "Stop Turntable" and closing the window work during a real scan (2026-12-23). *"Stop Turntable" stops the table and pauses the scan with the laser off, and Resume scans on. In the first try the scan ended instead: the table told the end of its turn before it answered the stop command, so the turn counted as complete. A test now covers that order. Closing stops the scan, the laser and the table and asks about the unsaved scan; a second press closes the app, and the table stood still afterwards. Now a dialog asks instead (U-15).*
 
 *Different from SolidCraft on purpose:* the surface is shaded, because fine details are hard to see without it (a switch turns it off), and the clean cloud starts with dots of 4 pixels instead of 2, because it has fewer points.
 
@@ -564,7 +565,17 @@ As a user, I want every scan and point cloud tool on one toolbar that works like
 - [x] No tool of the toolbar turns or tilts the table by itself: that needs a button in the Move Table card that names the movement. *A test checks it. Scans turn the table as before when it is in use.*
 - [x] The toolbar is a table of names in `crates/app/src/toolbar.rs`, in the shape of SolidCraft's own. *See [ARCHITECTURE.md](ARCHITECTURE.md#moving-into-solidcraft).*
 - [x] It is tried in the real window with copies of a part and saved scans (2026-12-26): tooltip, menus, Edit Cloud, Open, Merge, Delete Merge, Take Out, the start of Align by 3 Points, Escape, and a narrow window. *With simulated clicks.*
-- [ ] A scan with the scanner and the turntable is done with it, from New Scan to Merge Bodies.
+- [x] A scan with the scanner and the turntable is done with it: New Scan, Start, Pause, Resume, the end of the turn, and Merge Bodies. *One laser turn of 30 s on the bust, 2,863 of 2,863 frames placed, about 709,000 points (2026-12-26). With simulated clicks. The Save button itself was not pressed, because the dialog of U-15 saved the scan.*
+- [ ] Stop Table, Connect, Disconnect and a turn in HD are tried from the toolbar with the real devices.
+
+### U-15 🔨 P1: A question before closing
+As a user, I want a small window that asks me to save or not when I close the app, as in SolidCraft, instead of a text. *Asked for by the user on 2026-12-26.*
+- [x] Closing with a scan that would be lost opens SolidCraft's own dialog with Save, Don't Save and Cancel. Enter saves and Escape cancels. *Until now, a text asked to close again.*
+- [x] During a laser scan, it pauses the scan: the laser goes off and the table stops. Cancel lets it go on with Resume. *Tried with the scanner and the turntable (2026-12-26).*
+- [x] Save ends the scan, saves it, waits until the part has it, and closes the window. If one of these fails, the window stays open. *The good case is tried with the scanner (2026-12-26).*
+- [x] The scanner's buttons do nothing while the dialog is open, so that Play can't light the laser behind it.
+- [ ] Don't Save is tried in the real window, and closing during a turn in HD, which goes on until the question is answered.
+- [ ] The other questions about an unsaved scan, such as at New Scan, use the dialog too. They still are a text, and doing the same again discards the scan.
 
 ## Epic 10: Fusion and mesh
 
