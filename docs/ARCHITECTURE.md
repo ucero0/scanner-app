@@ -159,9 +159,9 @@ Checked in the code on 2026-12-26. This list may only get shorter: remove a line
 
 ## Moving into SolidCraft
 
-A goal for later, not started. Read from SolidCraft's code, version 0.70.0, on 2026-12-26; nothing was tried in it.
+A goal for later. The steps are [Epic 14](USER_STORIES.md#epic-14-joining-solidcraft); here is what moves where. Read from SolidCraft's code, version 0.70.0, on 2026-12-26; nothing was tried in it.
 
-**Its plugins can't do it.** They run in a sandbox without access to USB, Bluetooth or files, so they can't reach the scanner. Live scanning has to be built into SolidCraft itself, as crates beside its own. Until then, our app can hand over point clouds as files (M-07).
+**Its plugins can't do it.** They run in a sandbox without access to USB, Bluetooth or files, so they can't reach the scanner. Live scanning has to be built into SolidCraft itself, as crates beside its own. Until then, our app can hand over point clouds as files (J-03, M-07).
 
 | Part of our app | What happens to it |
 |---|---|
@@ -169,14 +169,15 @@ A goal for later, not started. Read from SolidCraft's code, version 0.70.0, on 2
 | The commands of `engine` | Each gets an entry in SolidCraft's list of commands, which takes JSON. A thin layer translates it into our typed commands |
 | `toolbar.rs` | Its Scan tab becomes sections of SolidCraft's table, which has the same shape: tab, group, number of buttons, ids |
 | The cards for scanning, the turntable and merging | They move, because they use the same interface kit |
-| 3D view, Browser, View tab, Edit Cloud, title bar, preferences, updates | They are dropped: SolidCraft has its own. A finished cloud becomes one of its point clouds |
+| 3D view, Browser (built like SolidCraft's first, J-05), View tab, Edit Cloud, title bar, preferences, updates | They are dropped: SolidCraft has its own. A finished cloud becomes one of its point clouds |
 
 What keeps this easy:
 
 - **Tools have fixed ids**, and a tool that stands for one command has its id. `scan.align` is taken in SolidCraft; it fits a scan to a CAD model.
 - **Nothing below `app` may know the interface**, as today.
 - **`wgpu`, `egui` and the kit stay on SolidCraft's versions.**
-- Open: SolidCraft forbids `unsafe` in nearly all its code, and our video capture needs it. It also runs on other systems, and our adapters only on Windows. Its makers would have to agree to both, or we keep a version of our own.
+- **Rust stays on SolidCraft's version** (J-01).
+- Open: SolidCraft forbids `unsafe` in nearly all its code, and `video.rs` and `programs.rs` in `device` need it. It also runs on other systems, and our adapters only on Windows. Its makers would have to agree to both, or we keep a version of our own (J-06).
 
 ## What we don't copy
 

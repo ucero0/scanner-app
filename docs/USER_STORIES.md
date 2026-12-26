@@ -30,6 +30,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-04 | H-01 to H-03 in progress, H-04 ⬜ |
 | [12. Release](#epic-12-release) | Q-01 to Q-05 | Q-01, Q-04, Q-05 in progress |
 | [13. Several positions](#epic-13-several-positions) | A-01 to A-10 | A-01, A-02 and A-04 to A-06 and A-08 done, A-03, A-07 and A-10 in progress |
+| [14. Joining SolidCraft](#epic-14-joining-solidcraft) | J-01 to J-11 | ⬜ Planned |
 
 ## Milestones
 
@@ -41,6 +42,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | **M4. Turntable scan** | T-01 to T-04, T-07, U-01 to U-03 | One full turn builds one aligned cloud on screen, using single-line mode |
 | **M5. Handheld scan** | X-01 to X-04, T-05, U-04 to U-05 | Moving the scanner around an object builds one aligned cloud |
 | **M6. Finished model** | C-04, T-06, T-08 to T-09, U-06 to U-09, M-01 to M-07 | A scan exports as a clean STL |
+| **M7. Part of SolidCraft** | J-01 to J-11 | A scan made inside SolidCraft becomes one of its point clouds |
 
 Epics 11 and 12 come after M6, or earlier if they become important. T-10 was brought forward on 2026-12-23.
 
@@ -680,7 +682,7 @@ As a user, I want to export logs, so that problems can be diagnosed.
 
 As a developer, I want the licences of all libraries checked before sharing the app.
 - [ ] The Revo Scan licence terms have been read.
-- [ ] This project has a licence of its own. *Without one, others may not use the code, even if it is public.*
+- [ ] This project has a licence of its own (needed for J-04). *Without one, others may not use the code, even if it is public.*
 
 ### Q-04 🔨 P2: Releases from a tag
 As a developer, I want a version tag to build and publish the app, so that every release is made the same way and is checked first. *How: [RELEASING.md](RELEASING.md).*
@@ -793,6 +795,87 @@ As a user, I want the merged part to stand straight on zero, so that its origin 
 - [x] The toolbar has "Align Origin" and "Reset Origin". A message says where zero is now, and whether the directions are only a guess. Chosen height ranges and filters are cleared, because they would hide the wrong points. *Tried in the real window with a copy of the bust project (2026-12-23): the bust then faces straight forward on its base.*
 - [ ] It is tried with more real parts, including a round one.
 - [ ] A bust with a single scan stands on its base. *It doesn't: made from `scan-9` alone, zero is under its middle, but the bust lies on its side with its flat base upright (2026-12-23).*
+
+---
+
+## Epic 14: Joining SolidCraft
+
+*Asked for by the user on 2026-12-26, with the Rust version as the first step.* The scanner becomes a built-in part of SolidCraft. What moves and what is dropped is in [ARCHITECTURE.md](ARCHITECTURE.md#moving-into-solidcraft). SolidCraft's code was read in version 0.70.0, and its versions were checked again in 0.73.0; nothing has been tried in it.
+
+The stories are in order. J-01 to J-05 also help our own app and commit us to nothing. J-06 decides whether and how the rest is done. Our app stays the one to use until J-11 is done.
+
+### J-01 ⬜ P1: The same Rust version
+As a developer, I want both projects built with the same Rust, so that our code compiles there without changes.
+
+SolidCraft builds with 1.99.1 and promises to work from 1.98 on. We use 1.100.1, so this is a step **back** to theirs, not to the newest. Our `rust-version` of 1.100 is only what was installed when the project began: no library asks for more than 1.95. Clippy's `incompatible_msrv` found nothing in our code that is newer than 1.98 (2026-12-26). It checks library functions, not the language itself.
+- [ ] `rust-toolchain.toml` pins 1.99.1 with `rustfmt` and `clippy`, and `rust-version` is 1.98.
+- [ ] The release workflow uses the same version, from one place if possible, and `docs/TECH_STACK.md` agrees.
+- [ ] `check.ps1` passes with it, and a release is built without publishing.
+- [ ] A recording still plays at full speed, and the points made from it are identical to before.
+- [ ] When SolidCraft changes its version, we follow. `docs/TECH_STACK.md` says so.
+
+### J-02 ⬜ P2: The same interface kit
+As a developer, I want the kit in `vendor/` from SolidCraft's current version, so that our cards fit when they move. *Ours is from 0.70.0; SolidCraft was at 0.73.0 on 2026-12-26.*
+- [ ] `vendor/` is updated as [its README](../vendor/README.md) says, and `wgpu` and `egui` match SolidCraft's.
+- [ ] The window looks and works as before, compared with pictures.
+
+### J-03 ⬜ P1: A saved scan opens in SolidCraft
+As a user, I want to see how my scans look there before we build anything. *Tried by hand with copies. The button for it is M-07.*
+- [ ] A laser scan and a coloured HD scan open as point clouds, at the right size and the right way up.
+- [ ] We know what happens to the number of points, the colours, the shade and the other values in our files. *It keeps 5 million points unless told otherwise, and 20 million at most.*
+- [ ] What is missing is added to J-09 to J-11.
+
+### J-04 ⬜ P1: Licence and origin
+As the owner, I want it to be clear that our code may go into SolidCraft.
+- [ ] Our repository has a licence that fits SolidCraft's "MIT or Apache 2.0" (the user's decision). *It is public but has none, see Q-03.*
+- [ ] The Revo Scan licence terms have been read (Q-03).
+- [ ] It is written down how we learned the scanner's protocol, without decompiled code. *SolidCraft has strict rules about its independence from other products. Its makers have to know this before we offer code.*
+
+### J-05 ⬜ P1: The same tree
+As a user, I want our Browser to be built like SolidCraft's, so that I find my scans in the same place later. *Compared with its code on 2026-12-26.*
+- [ ] The part is the only root, with a component icon that we drew ourselves. As in SolidCraft, one scanned object is one design.
+- [ ] Scans and the merged cloud are in one flat folder "Point Clouds". "Bodies" is kept for surfaces and solids, and is left out until there are some (M-03).
+- [ ] A new scan appears inside the part. Without an open part, a new one is started.
+- [ ] Merging hides the scans, but doesn't nest them.
+- [ ] Saved scans, recordings and parts are in the Open card, not in the tree.
+- [ ] The menu has Edit Point Cloud, Delete and Show/Hide. Delete only takes a scan out of the part and says that the saved file stays.
+- [ ] The eye for the markers is on the View tab. The number of points and the colour are in the Edit card.
+
+### J-06 ⬜ P1: Ask SolidCraft's makers
+As the owner, I want to know early whether they would accept a scanner, because this decides between joining their project and keeping a version of our own. *Their plan for "Scan to CAD" is [tangency-labs/solidcraft#8615](https://github.com/tangency-labs/solidcraft/issues/8615). It begins with a finished cloud; reading a scanner is not in it.*
+- [ ] The user has approved the text before it is sent. It tells them about J-04.
+- [ ] They have answered: whether they want it, `unsafe` for the video (two files of ours), a part that only works on Windows, and new libraries such as `nalgebra`, which they don't use.
+- [ ] Their answer and our choice are written here.
+
+### J-07 ⬜ P2: A small trial
+As a developer, I want one scan to work in a copy of SolidCraft, before anything else is moved.
+- [ ] Our crates below `app` build there, only on Windows and only when chosen. SolidCraft's other versions build as before.
+- [ ] One laser turn ends as a point cloud in the open design, first from a recording, then with the scanner.
+- [ ] The approved settings and limits of the scanner and the turntable moved unchanged, with their tests.
+
+### J-08 ⬜ P2: Our commands in SolidCraft
+As a user, I want scanning to be a command there like everything else.
+- [ ] Each command of `engine` has an entry with its description, help and tests. `scan.align` is taken; ours keep other names.
+- [ ] Scripts, plugins and AI agents can't light the laser or move the table unless the user agrees in the window.
+- [ ] A finished scan is one step that can be undone.
+
+### J-09 ⬜ P2: Watch the cloud grow
+As a user, I want to see the points during the scan, as today. *SolidCraft only reads finished clouds from files.*
+- [ ] The 3D view shows a growing cloud, the markers and the scanner's place, without adding each step to the design's history.
+- [ ] Scanning uses as many frames per second as in our app, also with a large design open.
+
+### J-10 ⬜ P2: Light on the points
+As a user, I want scans to have the shade that they have here. *SolidCraft's clouds have no place for the direction of the surface, and we found no light on them in its 3D view.*
+- [ ] Clouds can keep directions, and the 3D view uses them. Clouds without them look as before.
+- [ ] Older designs still open.
+
+### J-11 ⬜ P2: The Scan tab and the remaining tools
+As a user, I want to do everything there that I can do here, so that I need only one program.
+- [ ] The Scan tab, the cards and the camera pictures are there. Our icons moved too, because we drew them.
+- [ ] Merge, Align by 3 Points, Align Origin and adding a scan by its shape work on SolidCraft's point clouds.
+- [ ] Parts made with our app can be opened there.
+- [ ] Closing during a scan turns the laser off, stops the table and asks (U-15).
+- [ ] The user has made a whole scan there. Then our own window, tree, preferences and updates can go.
 
 ---
 
