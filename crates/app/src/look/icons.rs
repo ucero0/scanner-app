@@ -206,14 +206,9 @@ const DRAWINGS: &[(&str, &str, &str)] = &[
         "<svg><path d='M8 44C16 24 26 18 34 20C44 22 50 30 56 44Z' fill='#4090e0'/><circle cx='16' cy='52' r='3.5' fill='currentColor'/><circle cx='28' cy='52' r='3.5' fill='currentColor'/><circle cx='40' cy='52' r='3.5' fill='currentColor'/><circle cx='52' cy='52' r='3.5' fill='currentColor'/><circle cx='10' cy='30' r='3.5' fill='currentColor'/><circle cx='18' cy='18' r='3.5' fill='currentColor'/><circle cx='48' cy='18' r='3.5' fill='currentColor'/></svg>",
     ),
     (
-        "part",
+        "component",
         "app",
-        "<svg><path d='M32 6L55 19L32 32L9 19Z' fill='#a0a0a0'/><path d='M9 19L32 32L32 58L9 45Z' fill='#4090e0'/><path d='M55 19L32 32L32 58L55 45Z' fill='#2070c0'/></svg>",
-    ),
-    (
-        "recording",
-        "app",
-        "<svg><path d='M6 16L42 16L42 48L6 48Z' fill='#a0a0a0'/><path d='M46 27L58 19L58 45L46 37Z' fill='#a0a0a0'/><circle cx='24' cy='32' r='9' fill='#d05050'/></svg>",
+        "<svg><path d='M32 26L60 40L32 54L4 40Z' fill='#a0a0a0'/><path d='M4 40L32 54L32 62L4 48Z' fill='#4090e0'/><path d='M60 40L32 54L32 62L60 48Z' fill='#2070c0'/><path d='M20 12L20 38C20 44 44 44 44 38L44 12Z' fill='#4090e0'/><path d='M20 12C20 5 44 5 44 12C44 19 20 19 20 12Z' fill='#a0a0a0'/></svg>",
     ),
     (
         "markers",

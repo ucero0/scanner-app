@@ -1,4 +1,4 @@
-//! A part: its lines in the Browser, its cards and its 3D view
+//! A part: its clouds in the Browser, its cards and its 3D view
 //! (story A-08). What is in the part comes from the engine's [`Desk`].
 
 use std::collections::{HashMap, HashSet};
@@ -13,7 +13,7 @@ use rayon::prelude::*;
 use solidcraft_theme::Tokens;
 use solidcraft_ui_kit::{self as ui_kit, Button};
 
-use crate::browser_panel::{Action, Feature, Item, Line, Owner, bodies_line, origin_lines};
+use crate::browser_panel::{CloudEntry, Feature, Item, Line};
 use crate::camera::{Camera, Side as View};
 use crate::cloud_look::{Axis, CloudLook, Coloring};
 use crate::cloud_view::{Place, TooManyPoints, Uploader};
@@ -21,7 +21,6 @@ use crate::commands::{BodyId, Placing};
 use crate::forms;
 use crate::mouse::Mouse;
 use crate::picking::{PLACES, Picks, Side, on_screen, point_at};
-use crate::preferences::Preferences;
 use crate::preparing::Preparing;
 use crate::scene::{Drawing, Guides, Scene, Shown, extent, wants_everything};
 use crate::status_bar::with_spaces;
@@ -169,6 +168,11 @@ impl PartPanel {
 
     pub fn has_merged_body(&self) -> bool {
         self.merged.is_some() && self.rolled_back.is_none()
+    }
+
+    /// The eye of the folder.
+    pub fn is_folder_visible(&self) -> bool {
+        self.is_folder_visible
     }
 
     pub fn is_merged_visible(&self) -> bool {
@@ -455,7 +459,7 @@ impl PartPanel {
 
     pub fn set_visible(&mut self, item: &Item, is_visible: bool) {
         match item {
-            Item::Bodies(_) => self.is_folder_visible = is_visible,
+            Item::PointClouds => self.is_folder_visible = is_visible,
             Item::Body(BodyId::Merged) => self.is_merged_visible = is_visible,
             Item::Body(BodyId::OfPart(name)) if is_visible => {
                 self.hidden.remove(name);
@@ -478,57 +482,22 @@ impl PartPanel {
         }
     }
 
-    /// The part as SolidCraft shows one: its origin and its bodies. What was done
-    /// to them is in the timeline.
-    pub fn lines(&self, desk: &Desk, is_shown: bool, preferences: &Preferences) -> Vec<Line> {
-        let Some(name) = name(desk) else {
-            return Vec::new();
-        };
-        let mut lines = vec![Line {
-            folds: Some(true),
-            is_shown: Some(is_shown),
-            menu: vec![Action::ClosePart],
-            ..Line::new(Item::Part, 0, name, "part")
-        }];
-        lines.extend(origin_lines(Owner::Part, preferences));
-        lines.push(bodies_line(Owner::Part, self.is_folder_visible));
-        let merged = self.merged.as_ref();
-        let Some(merged) = merged.filter(|_| self.rolled_back.is_none()) else {
-            lines.extend(self.scan_lines(desk, 2));
-            return lines;
-        };
-        lines.push(Line {
-            folds: Some(false),
-            eye: Some(self.is_merged_visible),
-            is_dimmed: !self.is_folder_visible,
-            count: with_spaces(merged.cloud.len()),
-            menu: vec![Action::EditBody, Action::ShowOnly],
-            ..Line::new(Item::Body(BodyId::Merged), 2, "Merged Body", "merged")
-        });
-        // As with SolidCraft's Combine, the merge uses up the bodies it joins.
-        lines.extend(self.scan_lines(desk, 3));
-        lines
-    }
-
-    fn scan_lines(&self, desk: &Desk, depth: usize) -> Vec<Line> {
+    /// The scans in the order in which they were added, then the merged body. What
+    /// was done to them is in the timeline.
+    pub fn entries(&self, desk: &Desk) -> Vec<CloudEntry> {
         let scans = desk.scans().iter();
         let scans = scans.filter(|scan| self.is_there(&scan.name));
-        let lines = scans.map(|scan| {
-            let shown = self.scans.iter().find(|(name, _)| *name == scan.name);
-            let shown = shown.map(|(_, shown)| shown);
-            let color = shown.filter(|s| s.look.coloring == Coloring::Single);
-            let count = shown.map(|shown| with_spaces(shown.cloud.len()));
-            let item = Item::Body(BodyId::OfPart(scan.name.clone()));
-            Line {
-                eye: Some(!self.hidden.contains(&scan.name)),
-                is_dimmed: !self.is_folder_visible,
-                color: color.map(|s| rgb(s.look.single)),
-                count: count.unwrap_or_default(),
-                menu: vec![Action::EditBody, Action::ShowOnly, Action::TakeOut],
-                ..Line::new(item, depth, &scan.name, "point")
-            }
+        let scans = scans.map(|scan| CloudEntry {
+            id: BodyId::OfPart(scan.name.clone()),
+            name: scan.name.clone(),
+            is_visible: !self.hidden.contains(&scan.name),
         });
-        lines.collect()
+        let merged = self.has_merged_body().then(|| CloudEntry {
+            id: BodyId::Merged,
+            name: "Merged Body".to_owned(),
+            is_visible: self.is_merged_visible,
+        });
+        scans.chain(merged).collect()
     }
 
     /// The point clouds of the part that can be shown now.
@@ -851,10 +820,6 @@ pub fn draw_message(ui: &Ui, area: Rect, text: &str) {
 
 fn scan_color(index: usize) -> [u8; 3] {
     SCAN_COLORS[index % SCAN_COLORS.len()]
-}
-
-fn rgb([red, green, blue]: [u8; 3]) -> Color32 {
-    Color32::from_rgb(red, green, blue)
 }
 
 /// Whether Windows accepts it as the name of one folder.

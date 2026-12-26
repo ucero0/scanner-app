@@ -1,9 +1,9 @@
-//! The Browser: a tree of everything that is open or on disk, over the 3D view.
+//! The Browser: what is open, as a tree over the 3D view. It is built like
+//! SolidCraft's (story J-05): one root, its origin, and a flat folder of point clouds.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::PathBuf;
 
-use eframe::egui::{self, Color32, Id, Order, Rect, vec2};
+use eframe::egui::{self, Id, Order, Rect, vec2};
 use solidcraft_theme::Tokens;
 use solidcraft_ui_kit::browser::{
     Browser, BrowserState, Event, FoldMemory, Header, Node, NodeId, NodeMenu, Selectable, Style,
@@ -18,13 +18,6 @@ use crate::preferences::Preferences;
 
 pub const WIDTH: f32 = 250.0;
 
-/// The two things that the 3D view can show. Each has its own origin.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Owner {
-    Scan,
-    Part,
-}
-
 /// What was done to the bodies of a part. Each can be deleted again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Feature {
@@ -35,63 +28,48 @@ pub enum Feature {
 /// What a line of the tree stands for.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Item {
-    /// The new or opened scan with its points and markers.
-    Scan,
-    Markers,
-    Origin(Owner),
-    OriginPart(Owner, OriginItem),
-    /// The folder of all bodies. It hides them without closing their eyes.
-    Bodies(Owner),
+    /// The part, or a saved scan that was opened by itself.
+    Root,
+    Origin,
+    OriginPart(OriginItem),
+    /// The folder of all point clouds. It hides them without closing their eyes.
+    PointClouds,
     Body(BodyId),
     /// In the timeline, not in the tree.
     Feature(Feature),
-    /// The open part.
-    Part,
-    SavedScans,
-    SavedScan(PathBuf),
-    Recordings,
-    Recording(PathBuf),
-    SavedParts,
-    SavedPart(PathBuf),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
-    Open,
-    EditBody,
+    EditCloud,
     EditFeature,
-    DeleteFeature,
     /// Hides the other clouds.
     ShowOnly,
-    AddToPart,
-    TakeOut,
+    /// Takes a scan out of the part, or undoes a feature. No scan file is lost.
+    Delete,
+    ShowHide,
     ClosePart,
-    Refresh,
 }
 
 impl Action {
     pub fn name(self) -> &'static str {
         match self {
-            Self::Open => "Open",
-            Self::EditBody => "Edit",
+            Self::EditCloud => "Edit Point Cloud",
             Self::EditFeature => "Edit Feature",
-            Self::DeleteFeature => "Delete",
             Self::ShowOnly => "Show Only This",
-            Self::AddToPart => "Add to Part",
-            Self::TakeOut => "Take Out of the Part",
+            Self::Delete => "Delete",
+            Self::ShowHide => "Show/Hide",
             Self::ClosePart => "Close Part",
-            Self::Refresh => "Refresh",
         }
     }
 
     fn icon(self) -> &'static str {
         match self {
-            Self::Open => "open",
-            Self::EditBody | Self::EditFeature => "settings",
-            Self::ShowOnly => "eye",
-            Self::AddToPart => "add_scan",
-            Self::DeleteFeature | Self::TakeOut | Self::ClosePart => "close",
-            Self::Refresh => "refresh",
+            Self::EditCloud => "cloud_edit",
+            Self::EditFeature => "settings",
+            Self::ShowOnly | Self::ShowHide => "eye",
+            Self::Delete => "delete",
+            Self::ClosePart => "close",
         }
     }
 }
@@ -109,10 +87,8 @@ pub struct Line {
     pub eye: Option<bool>,
     /// Hidden together with the folder that it is in.
     pub is_dimmed: bool,
-    /// Whether the 3D view shows it now, for the scan and the part.
-    pub is_shown: Option<bool>,
-    pub color: Option<Color32>,
-    pub count: String,
+    /// More about it, for the tip of a step in the timeline.
+    pub detail: String,
     pub menu: Vec<Action>,
 }
 
@@ -126,9 +102,7 @@ impl Line {
             folds: None,
             eye: None,
             is_dimmed: false,
-            is_shown: None,
-            color: None,
-            count: String::new(),
+            detail: String::new(),
             menu: Vec::new(),
         }
     }
@@ -149,8 +123,6 @@ pub enum Choice {
     /// A double click.
     Open(Item),
     Eye(Item, bool),
-    /// The round button in front of the scan and the part.
-    Show(Item),
     Menu(Item, Action),
     /// The marker of the timeline goes behind so many steps.
     RollTo(usize),
@@ -219,13 +191,12 @@ impl BrowserPanel {
                         fold: line.folds.map(|open| folds.is_open(&key, open)),
                         eye: line.eye,
                         icon: line.icon,
-                        icon_ink: line.color,
                         label: &line.label,
                         name: true,
                         selected: selected == Some(&line.item),
                         dim: line.is_dimmed || line.eye == Some(false),
-                        radio: line.is_shown,
-                        count: &line.count,
+                        // There is only one, so it is always the active one.
+                        radio: (line.item == Item::Root).then_some(true),
                         ..Default::default()
                     },
                     select: Selectable::Yes(0),
@@ -256,56 +227,116 @@ impl BrowserPanel {
             }
             Event::Open(id) => {
                 let line = find(id)?;
-                // The merged body has a form, although it has its scans below it.
-                if let (Some(is_open), false) = (line.folds, matches!(line.item, Item::Body(_))) {
+                if let Some(is_open) = line.folds {
                     self.folds.toggle(&line.key(), is_open);
                     return None;
                 }
                 Some(Choice::Open(line.item.clone()))
             }
             Event::Eye { id, visible } => Some(Choice::Eye(item(id)?, visible)),
-            Event::Activate(id) => Some(Choice::Show(item(id)?)),
             Event::Action { id, action, .. } => {
                 let line = find(id)?;
                 let action = line.menu.iter().find(|a| a.name() == action)?;
-                Some(Choice::Menu(line.item.clone(), *action))
+                Some(match (action, line.eye) {
+                    (Action::ShowHide, Some(is_visible)) => {
+                        Choice::Eye(line.item.clone(), !is_visible)
+                    }
+                    _ => Choice::Menu(line.item.clone(), *action),
+                })
             }
             _ => None,
         }
     }
 }
 
+/// A point cloud in the tree.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CloudEntry {
+    pub id: BodyId,
+    pub name: String,
+    /// Whether its eye is open.
+    pub is_visible: bool,
+}
+
+/// What is open.
+pub struct Contents {
+    pub name: String,
+    pub is_part: bool,
+    pub clouds: Vec<CloudEntry>,
+    /// The eye of their folder.
+    pub is_folder_visible: bool,
+}
+
+impl Contents {
+    /// The tree, in the same order as in SolidCraft.
+    pub fn lines(self, preferences: &Preferences) -> Vec<Line> {
+        let mut lines = vec![Line {
+            folds: Some(true),
+            menu: self
+                .is_part
+                .then_some(Action::ClosePart)
+                .into_iter()
+                .collect(),
+            ..Line::new(Item::Root, 0, self.name, "component")
+        }];
+        lines.extend(origin_lines(preferences));
+        if !self.clouds.is_empty() {
+            lines.push(Line {
+                folds: Some(true),
+                eye: Some(self.is_folder_visible),
+                ..Line::new(Item::PointClouds, 1, "Point Clouds", "folder")
+            });
+        }
+        lines.extend(self.clouds.into_iter().map(|cloud| Line {
+            eye: Some(cloud.is_visible),
+            is_dimmed: !self.is_folder_visible,
+            menu: cloud_menu(&cloud.id),
+            ..Line::new(Item::Body(cloud.id), 2, cloud.name, "point")
+        }));
+        lines
+    }
+}
+
+fn cloud_menu(id: &BodyId) -> Vec<Action> {
+    match id {
+        // It is not in the part yet, so it can't be taken out.
+        BodyId::Scan => vec![Action::EditCloud, Action::ShowHide],
+        BodyId::Merged | BodyId::OfPart(_) => {
+            vec![Action::EditCloud, Action::Delete, Action::ShowHide]
+        }
+    }
+}
+
 /// The Origin folder with the same lines as in SolidCraft.
-pub fn origin_lines(owner: Owner, preferences: &Preferences) -> impl Iterator<Item = Line> {
+fn origin_lines(preferences: &Preferences) -> impl Iterator<Item = Line> {
     let is_shown = preferences.shows_origin;
     let eyes = preferences.origin_eyes;
     let folder = Line {
         folds: Some(false),
         eye: Some(is_shown),
-        ..Line::new(Item::Origin(owner), 1, "Origin", "axes")
+        ..Line::new(Item::Origin, 1, "Origin", "axes")
     };
     let items = OriginItem::ALL.into_iter().map(move |item| Line {
         eye: Some(eyes.is_open(item)),
         is_dimmed: !is_shown,
-        ..Line::new(Item::OriginPart(owner, item), 2, item.name(), item.icon())
+        ..Line::new(Item::OriginPart(item), 2, item.name(), item.icon())
     });
     std::iter::once(folder).chain(items)
 }
 
-/// The folder that holds the bodies of a scan or a part.
-pub fn bodies_line(owner: Owner, is_shown: bool) -> Line {
-    Line {
-        folds: Some(true),
-        eye: Some(is_shown),
-        ..Line::new(Item::Bodies(owner), 1, "Bodies", "folder")
-    }
-}
-
 pub fn menu_items(actions: &[Action]) -> Vec<MenuItem> {
-    let items = actions
-        .iter()
-        .map(|a| MenuItem::action(a.name(), a.name(), a.icon()));
-    items.collect()
+    let mut items = Vec::new();
+    for action in actions {
+        if matches!(action, Action::Delete | Action::ShowHide) && !items.is_empty() {
+            items.push(MenuItem::sep());
+        }
+        items.push(MenuItem::action(
+            action.name(),
+            action.name(),
+            action.icon(),
+        ));
+    }
+    items
 }
 
 /// Leaves out the lines below closed ones. A search looks everywhere.
@@ -331,20 +362,66 @@ fn lines_in_view<'a>(
 mod tests {
     use super::*;
 
+    fn cloud(id: BodyId, name: &str) -> CloudEntry {
+        CloudEntry {
+            id,
+            name: name.to_owned(),
+            is_visible: true,
+        }
+    }
+
     fn tree() -> Vec<Line> {
-        let folder = |item, depth, is_open| Line {
-            folds: Some(is_open),
-            ..Line::new(item, depth, "folder", "folder")
+        let contents = Contents {
+            name: "bust".to_owned(),
+            is_part: true,
+            clouds: vec![
+                cloud(BodyId::OfPart("one".to_owned()), "one"),
+                cloud(BodyId::Merged, "Merged Body"),
+                cloud(BodyId::Scan, "New Scan"),
+            ],
+            is_folder_visible: true,
         };
-        let scan = |name: &str| Line::new(Item::SavedScan(name.into()), 1, name, "point");
-        vec![
-            folder(Item::Part, 0, true),
-            folder(Item::Bodies(Owner::Part), 1, false),
-            Line::new(Item::Body(BodyId::OfPart("b".into())), 2, "b", "point"),
-            folder(Item::SavedScans, 0, true),
-            scan("one"),
-            scan("two"),
-        ]
+        contents.lines(&Preferences::default())
+    }
+
+    fn find<'a>(lines: &'a [Line], label: &str) -> &'a Line {
+        lines.iter().find(|line| line.label == label).unwrap()
+    }
+
+    #[test]
+    fn the_part_is_the_only_root_and_its_clouds_are_one_flat_list() {
+        let lines = tree();
+        let roots: Vec<_> = lines.iter().filter(|line| line.depth == 0).collect();
+        assert_eq!(roots.len(), 1);
+        assert_eq!(
+            (roots[0].label.as_str(), roots[0].icon),
+            ("bust", "component")
+        );
+        let folders: Vec<_> = lines.iter().filter(|line| line.depth == 1).collect();
+        let folders: Vec<_> = folders.iter().map(|line| line.label.as_str()).collect();
+        assert_eq!(folders, ["Origin", "Point Clouds"]);
+        let at = lines.iter().position(|line| line.item == Item::PointClouds);
+        let clouds: Vec<_> = lines[at.unwrap() + 1..].iter().collect();
+        assert!(
+            clouds
+                .iter()
+                .all(|line| line.depth == 2 && line.folds.is_none())
+        );
+        let clouds: Vec<_> = clouds.iter().map(|line| line.label.as_str()).collect();
+        assert_eq!(clouds, ["one", "Merged Body", "New Scan"]);
+    }
+
+    #[test]
+    fn nothing_open_has_no_folder_of_clouds() {
+        let contents = Contents {
+            name: "New Part".to_owned(),
+            is_part: false,
+            clouds: Vec::new(),
+            is_folder_visible: true,
+        };
+        let lines = contents.lines(&Preferences::default());
+        assert!(lines.iter().all(|line| line.item != Item::PointClouds));
+        assert!(lines[0].menu.is_empty(), "there is no part to close");
     }
 
     #[test]
@@ -355,17 +432,18 @@ mod tests {
             let shown = lines_in_view(&lines, &panel.folds, is_searching);
             shown.map(|l| l.label.clone()).collect::<Vec<_>>()
         };
-        let all = ["folder", "folder", "folder", "one", "two"];
+        let clouds = ["one", "Merged Body", "New Scan"];
+        let all = [&["bust", "Origin", "Point Clouds"][..], &clouds].concat();
         assert_eq!(labels(&panel, false), all);
         assert_eq!(labels(&panel, true).len(), lines.len());
-        panel.react(Event::Open(lines[1].id()), &lines);
+        panel.react(Event::Open(find(&lines, "Origin").id()), &lines);
         assert_eq!(labels(&panel, false).len(), lines.len());
         let close = Event::Fold {
-            id: lines[0].id(),
+            id: find(&lines, "Point Clouds").id(),
             open: false,
         };
         assert_eq!(panel.react(close, &lines), None);
-        assert_eq!(labels(&panel, false), ["folder", "folder", "one", "two"]);
+        assert_eq!(labels(&panel, false).len(), lines.len() - clouds.len());
     }
 
     #[test]
@@ -375,7 +453,7 @@ mod tests {
                 shows_origin,
                 ..Preferences::default()
             };
-            origin_lines(Owner::Part, &preferences).collect::<Vec<_>>()
+            origin_lines(&preferences).collect::<Vec<_>>()
         };
         let (shown, hidden) = (lines(true), lines(false));
         let labels: Vec<_> = shown.iter().map(|l| l.label.as_str()).collect();
@@ -390,23 +468,30 @@ mod tests {
 
     #[test]
     fn events_name_the_thing_that_was_meant() {
-        let mut lines = tree();
-        lines[4].menu = vec![Action::Open, Action::AddToPart];
-        let id = lines[4].id();
+        let lines = tree();
         let mut panel = BrowserPanel::default();
-        let item = lines[4].item.clone();
+        let line = find(&lines, "one");
+        let (id, item) = (line.id(), line.item.clone());
         assert_eq!(
             panel.react(Event::Open(id), &lines),
             Some(Choice::Open(item.clone()))
         );
-        let action = |name: &str| Event::Action {
+        let action = |id, name: &str| Event::Action {
             id,
             action: name.to_owned(),
             params: None,
         };
-        let expected = Choice::Menu(item, Action::AddToPart);
-        assert_eq!(panel.react(action("Add to Part"), &lines), Some(expected));
-        assert_eq!(panel.react(action("Close Part"), &lines), None);
+        let expected = Choice::Menu(item.clone(), Action::Delete);
+        assert_eq!(panel.react(action(id, "Delete"), &lines), Some(expected));
+        let hide = Choice::Eye(item, false);
+        assert_eq!(panel.react(action(id, "Show/Hide"), &lines), Some(hide));
+        assert_eq!(panel.react(action(id, "Close Part"), &lines), None);
+        let new_scan = find(&lines, "New Scan").id();
+        assert_eq!(
+            panel.react(action(new_scan, "Delete"), &lines),
+            None,
+            "it is not in the part yet"
+        );
         assert_eq!(panel.react(Event::Open(7), &lines), None, "gone meanwhile");
     }
 }

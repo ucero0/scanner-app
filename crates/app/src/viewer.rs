@@ -22,7 +22,7 @@ use turntable::{Connect, Status};
 use update::{Staged, Updates};
 
 use crate::browser_panel::{
-    self, Action, BrowserPanel, Choice, Feature, Item, Line, Owner, bodies_line, origin_lines,
+    self, Action, BrowserPanel, Choice, CloudEntry, Contents, Feature, Item,
 };
 use crate::buttons::{Dial, Reaction, react};
 use crate::camera::Camera;
@@ -312,6 +312,11 @@ impl Viewer {
     fn open(&mut self, path: PathBuf) -> bool {
         match Kind::of(&path) {
             Some(Kind::Scan) => {
+                let has_part = self.session.part().folder().is_some();
+                if has_part && !self.part.is_free(self.session.part()) {
+                    self.warn(EngineError::from(Refusal::PartBusy).sentence());
+                    return false;
+                }
                 let command = ScanCommand::Open {
                     path: path.clone(),
                     discards: self.asks_to_discard,
@@ -320,8 +325,11 @@ impl Viewer {
                 if is_opened {
                     self.forget_question();
                     self.clear();
-                    self.shows_part = false;
                     self.path = Some(path);
+                    if has_part {
+                        // Only one thing is open, and the part is saved.
+                        self.close_part();
+                    }
                 }
                 is_opened
             }
@@ -341,8 +349,17 @@ impl Viewer {
         }
     }
 
+    fn close_part(&mut self) {
+        self.change_part(PartCommand::Close);
+        self.card = None;
+    }
+
     fn open_part(&mut self, folder: PathBuf) -> bool {
         let is_opened = self.send(PartCommand::Open(folder));
+        if is_opened && self.is_saved_scan_open() {
+            // Only one thing is open. A new scan stays, because it can join the part.
+            self.clear();
+        }
         self.shows_part = true;
         is_opened
     }
@@ -598,6 +615,8 @@ impl Viewer {
                         self.warn(error.to_string());
                     }
                 }
+                // A part was opened before the saved scan was read.
+                Event::Complete { .. } if self.scan_name().is_none() => {}
                 Event::Complete { cloud, problem } => {
                     self.notice = problem.map(Notice::Problem);
                     self.preparing.add(cloud);
@@ -667,16 +686,13 @@ impl Viewer {
             }
             Command::Press(button) => self.react_to(button),
             Command::Toggle(card) => {
-                if card == Card::Open {
+                if matches!(card, Card::Open | Card::AddScan(_)) {
                     // Files can have come or gone.
                     self.refresh();
                 }
                 self.card = (self.card.as_ref() != Some(&card)).then_some(card);
             }
-            Command::ClosePart => {
-                self.change_part(PartCommand::Close);
-                self.card = None;
-            }
+            Command::ClosePart => self.close_part(),
             Command::MergeBodies => {
                 self.shows_part = true;
                 self.part.edit_merge(self.session.part());
@@ -687,13 +703,7 @@ impl Viewer {
                 let is_open = self.card == Some(Card::Merge);
                 self.card = (is_new || !is_open).then_some(Card::Merge);
             }
-            Command::DeleteMerge => {
-                self.shows_part = true;
-                self.change_part(PartCommand::DeleteMerge);
-                if self.card == Some(Card::Merge) {
-                    self.card = None;
-                }
-            }
+            Command::DeleteMerge => self.delete_merge(),
             Command::TakeOut(name) => {
                 self.shows_part = true;
                 self.change_part(PartCommand::RemoveScan(name));
@@ -775,6 +785,14 @@ impl Viewer {
         }
     }
 
+    fn delete_merge(&mut self) {
+        self.shows_part = true;
+        self.change_part(PartCommand::DeleteMerge);
+        if self.card == Some(Card::Merge) {
+            self.card = None;
+        }
+    }
+
     fn prefer(&mut self, preferences: Preferences) {
         self.preferences = preferences;
         if let Err(error) = preferences.save() {
@@ -809,121 +827,95 @@ impl Viewer {
         }
     }
 
-    fn document(&self) -> String {
-        let name = if self.is_part_shown() {
-            part_panel::name(self.session.part())
-        } else {
-            self.scan_name()
-        };
-        name.unwrap_or_else(|| "Nothing open".to_owned())
+    /// Opened from disk, and not a new scan.
+    fn is_saved_scan_open(&self) -> bool {
+        self.path.is_some() && self.session.scan().source().is_none()
     }
 
-    fn lines(&self) -> Vec<Line> {
+    /// The name of the root in the Browser.
+    fn document(&self) -> String {
+        let part = part_panel::name(self.session.part());
+        let scan = || self.scan_name().filter(|_| self.is_saved_scan_open());
+        // Save starts a part for the first scan.
+        part.or_else(scan).unwrap_or_else(|| "New Part".to_owned())
+    }
+
+    /// The scan that is not in the part, if there is one or it is awaited.
+    fn scan_entry(&self) -> Option<CloudEntry> {
         let is_part_shown = self.is_part_shown();
-        let mut lines = Vec::new();
-        if let Some(name) = self.scan_name() {
-            lines.push(Line {
-                folds: Some(true),
-                is_shown: Some(!is_part_shown),
-                ..Line::new(Item::Scan, 0, name, "scanner")
-            });
-            lines.extend(origin_lines(Owner::Scan, &self.preferences));
-            if let Some(count) = self.scan.len() {
-                let is_folder_visible = self.scan.is_folder_visible;
-                lines.push(bodies_line(Owner::Scan, is_folder_visible));
-                lines.push(Line {
-                    eye: Some(self.scan.is_cloud_visible),
-                    is_dimmed: !is_folder_visible,
-                    count: with_spaces(count),
-                    menu: vec![Action::EditBody],
-                    ..Line::new(Item::Body(BodyId::Scan), 2, "Points", "point")
-                });
-            }
-            if !self.scan.markers.is_empty() {
-                lines.push(Line {
-                    eye: Some(self.scan.are_markers_visible),
-                    count: self.scan.markers.len().to_string(),
-                    ..Line::new(Item::Markers, 1, "Markers", "markers")
-                });
-            }
+        let is_running = self.session.scan().phase() != Phase::Ready;
+        let is_there = self.scan.len().is_some() || is_running || !is_part_shown;
+        Some(CloudEntry {
+            id: BodyId::Scan,
+            name: self.scan_name().filter(|_| is_there)?,
+            is_visible: !is_part_shown && self.scan.is_cloud_visible,
+        })
+    }
+
+    fn contents(&self) -> Contents {
+        let is_part_shown = self.is_part_shown();
+        let clouds = self.part.entries(self.session.part()).into_iter();
+        let clouds = clouds.map(|cloud| CloudEntry {
+            is_visible: cloud.is_visible && is_part_shown,
+            ..cloud
+        });
+        Contents {
+            name: self.document(),
+            is_part: self.session.part().folder().is_some(),
+            clouds: clouds.chain(self.scan_entry()).collect(),
+            is_folder_visible: if is_part_shown {
+                self.part.is_folder_visible()
+            } else {
+                self.scan.is_folder_visible
+            },
         }
-        lines.extend(
-            self.part
-                .lines(self.session.part(), is_part_shown, &self.preferences),
-        );
-        let saved = |path: &PathBuf| Item::SavedScan(path.clone());
-        let mut actions = vec![Action::Open];
-        if self.part.is_free(self.session.part()) {
-            actions.push(Action::AddToPart);
-        }
-        let folder = (Item::SavedScans, "Saved Scans", true);
-        lines.extend(folder_lines(folder, &self.scans, "point", saved, &actions));
-        let recording = |path: &PathBuf| Item::Recording(path.clone());
-        let folder = (Item::Recordings, "Recordings", false);
-        let open = [Action::Open];
-        lines.extend(folder_lines(
-            folder,
-            &self.recordings,
-            "recording",
-            recording,
-            &open,
-        ));
-        let part = |path: &PathBuf| Item::SavedPart(path.clone());
-        let folder = (Item::SavedParts, "Parts", true);
-        lines.extend(folder_lines(folder, &self.parts, "part", part, &open));
-        lines
     }
 
     fn react_to_browser(&mut self, choice: Choice) {
         match choice {
             Choice::Open(item) => self.open_item(item),
             Choice::Eye(Item::Body(BodyId::Scan), is_visible) => {
-                self.scan.is_cloud_visible = is_visible;
+                // It has no place in the part yet, so only one of them can be shown.
+                self.shows_part = !is_visible;
+                self.scan.is_cloud_visible = is_visible || self.is_part_shown();
             }
-            Choice::Eye(Item::Bodies(Owner::Scan), is_visible) => {
+            Choice::Eye(Item::PointClouds, is_visible) => {
                 self.scan.is_folder_visible = is_visible;
+                self.part.set_visible(&Item::PointClouds, is_visible);
             }
-            Choice::Eye(Item::Origin(_), shows_origin) => self.prefer(Preferences {
+            Choice::Eye(Item::Origin, shows_origin) => self.prefer(Preferences {
                 shows_origin,
                 ..self.preferences
             }),
-            Choice::Eye(Item::OriginPart(_, item), is_open) => self.prefer(Preferences {
+            Choice::Eye(Item::OriginPart(item), is_open) => self.prefer(Preferences {
                 origin_eyes: self.preferences.origin_eyes.with(item, is_open),
                 ..self.preferences
             }),
-            Choice::Eye(Item::Markers, is_visible) => self.scan.are_markers_visible = is_visible,
-            Choice::Eye(item, is_visible) => self.part.set_visible(&item, is_visible),
-            Choice::Show(item) => self.shows_part = item == Item::Part,
+            Choice::Eye(item, is_visible) => {
+                self.shows_part = true;
+                self.part.set_visible(&item, is_visible);
+            }
             Choice::RollTo(count) => self.part.roll_to(self.session.part(), count),
             Choice::Menu(item, action) => match (action, item) {
-                (Action::Open | Action::EditBody | Action::EditFeature, item) => {
-                    self.open_item(item);
-                }
-                (Action::DeleteFeature, Item::Feature(feature)) => {
+                (Action::EditCloud | Action::EditFeature, item) => self.open_item(item),
+                (Action::Delete, Item::Body(BodyId::OfPart(name))) => {
                     self.shows_part = true;
-                    match feature {
-                        Feature::AlignOrigin => self.change_part(PartCommand::ResetOrigin),
-                        Feature::Merge => self.change_part(PartCommand::DeleteMerge),
-                    }
+                    self.change_part(PartCommand::RemoveScan(name));
+                }
+                (Action::Delete, Item::Body(BodyId::Merged) | Item::Feature(Feature::Merge)) => {
+                    self.delete_merge();
+                }
+                (Action::Delete, Item::Feature(Feature::AlignOrigin)) => {
+                    self.shows_part = true;
+                    self.change_part(PartCommand::ResetOrigin);
                 }
                 (Action::ShowOnly, Item::Body(id)) => {
                     self.shows_part = true;
                     self.part.show_only(&id);
                 }
-                (Action::AddToPart, Item::SavedScan(path)) => {
-                    self.part.suggest(path);
-                    self.shows_part = true;
-                    self.card = Some(Card::AddScan(Placing::ByShape));
-                }
-                (Action::TakeOut, Item::Body(BodyId::OfPart(name))) => {
-                    self.change_part(PartCommand::RemoveScan(name));
-                }
-                (Action::ClosePart, _) => self.change_part(PartCommand::Close),
-                (Action::Refresh, _) => self.refresh(),
-                (
-                    Action::ShowOnly | Action::AddToPart | Action::TakeOut | Action::DeleteFeature,
-                    _,
-                ) => {}
+                (Action::ClosePart, _) => self.close_part(),
+                // The Browser tells the last one as a click on the eye.
+                (Action::Delete | Action::ShowOnly | Action::ShowHide, _) => {}
             },
         }
     }
@@ -931,23 +923,15 @@ impl Viewer {
     fn open_item(&mut self, item: Item) {
         match item {
             Item::Body(id) => self.card = Some(Card::Body(id)),
-            Item::SavedScan(path) | Item::Recording(path) | Item::SavedPart(path) => {
-                self.open(path);
-            }
             Item::Feature(Feature::Merge) => {
                 self.part.edit_merge(self.session.part());
                 self.card = Some(Card::Merge);
             }
-            Item::Scan
-            | Item::Feature(Feature::AlignOrigin)
-            | Item::Markers
-            | Item::Origin(_)
-            | Item::OriginPart(..)
-            | Item::Bodies(_)
-            | Item::Part
-            | Item::SavedScans
-            | Item::Recordings
-            | Item::SavedParts => {}
+            Item::Root
+            | Item::Origin
+            | Item::OriginPart(_)
+            | Item::PointClouds
+            | Item::Feature(Feature::AlignOrigin) => {}
         }
     }
 
@@ -1154,9 +1138,7 @@ impl Viewer {
             }
             (Phase::Ready, Some(_)) => "Press Start to scan",
             (Phase::Ready, None) if self.path.is_some() => "There are no points to show",
-            (Phase::Ready, None) => {
-                "Press New Scan or Open above, or choose something in the Browser"
-            }
+            (Phase::Ready, None) => "Press New Scan or Open above",
         }
     }
 
@@ -1281,29 +1263,6 @@ fn cloud_name(id: &BodyId) -> &str {
     }
 }
 
-/// A folder of files as lines of the Browser. `folder` is the item, its name
-/// and whether it is open at first.
-fn folder_lines(
-    folder: (Item, &str, bool),
-    entries: &[Entry],
-    icon: &'static str,
-    item: impl Fn(&PathBuf) -> Item,
-    actions: &[Action],
-) -> Vec<Line> {
-    let (folder, name, is_open) = folder;
-    let first = Line {
-        folds: Some(is_open),
-        count: entries.len().to_string(),
-        menu: vec![Action::Refresh],
-        ..Line::new(folder, 0, name, "folder")
-    };
-    let files = entries.iter().map(|entry| Line {
-        menu: actions.to_vec(),
-        ..Line::new(item(&entry.path), 1, &entry.name, icon)
-    });
-    std::iter::once(first).chain(files).collect()
-}
-
 impl eframe::App for Viewer {
     /// Also runs while the window is hidden, so that the laser goes off when
     /// the turntable is done.
@@ -1403,7 +1362,8 @@ impl eframe::App for Viewer {
         });
         // Both would cover the places to click.
         if !(self.is_part_shown() && self.part.is_clicking()) {
-            for choice in self.browser.show(&context, area, &self.lines()) {
+            let lines = self.contents().lines(&self.preferences);
+            for choice in self.browser.show(&context, area, &lines) {
                 self.react_to_browser(choice);
             }
             // Its keys would answer too.

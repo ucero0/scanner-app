@@ -169,7 +169,7 @@ A goal for later. The steps are [Epic 14](USER_STORIES.md#epic-14-joining-solidc
 | The commands of `engine` | Each gets an entry in SolidCraft's list of commands, which takes JSON. A thin layer translates it into our typed commands |
 | `toolbar.rs` | Its Scan tab becomes sections of SolidCraft's table, which has the same shape: tab, group, number of buttons, ids |
 | The cards for scanning, the turntable and merging | They move, because they use the same interface kit |
-| 3D view, Browser (built like SolidCraft's first, J-05), View tab, Edit Cloud, title bar, preferences, updates | They are dropped: SolidCraft has its own. A finished cloud becomes one of its point clouds |
+| 3D view, Browser (built like SolidCraft's, J-05), View tab, Edit Cloud, title bar, preferences, updates | They are dropped: SolidCraft has its own. A finished cloud becomes one of its point clouds |
 
 What keeps this easy:
 

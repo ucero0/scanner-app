@@ -30,7 +30,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-04 | H-01 to H-03 in progress, H-04 ⬜ |
 | [12. Release](#epic-12-release) | Q-01 to Q-05 | Q-01, Q-04, Q-05 in progress |
 | [13. Several positions](#epic-13-several-positions) | A-01 to A-10 | A-01, A-02 and A-04 to A-06 and A-08 done, A-03, A-07 and A-10 in progress |
-| [14. Joining SolidCraft](#epic-14-joining-solidcraft) | J-01 to J-11 | J-01 to J-03 done, the others planned |
+| [14. Joining SolidCraft](#epic-14-joining-solidcraft) | J-01 to J-11 | J-01 to J-03 and J-05 done, the others planned |
 
 ## Milestones
 
@@ -493,7 +493,7 @@ As a user, I want a clear signal when tracking is lost.
 As a user, I want to continue my work later.
 - [ ] A crash loses at most the last few seconds of scanning.
 - [ ] A project screen lists saved scans with name, date and preview image, and opens one with a click.
-- [ ] The list appears without waiting for previews, and loading never freezes the window. (So far: the window lists the files in `scans` and loads them in the background; the Browser lists the projects in `projects` by name. There are no previews yet.)
+- [ ] The list appears without waiting for previews, and loading never freezes the window. (So far: the window lists the files in `scans` and loads them in the background; the Open card lists them and the parts in `projects` by name. There are no previews yet.)
 - [ ] Projects and recordings can be dropped onto the window from Arke or File Explorer. (PLY files and recordings: built, dropping not tried yet.)
 - [ ] The Windows file window is only a backup, never needed for everyday use.
 
@@ -522,8 +522,8 @@ As a user, I want to control the app with the play, M, + and − buttons on the 
 As a user, I want the app to look and work like SolidCraft, so that a later move there is easy. *The app stays a program of its own.*
 - [x] The window uses SolidCraft's own interface kit, colours and typeface, dark and light, with our own icons, because theirs may only be used in SolidCraft. *Tried in the real window with a saved scan, a project and a recording (2026-12-23).*
 - [x] It is laid out the same: title bar, ribbon with tabs, Browser tree over the 3D view, compass, tool bar at the bottom and cards on the right.
-- [x] The Browser holds the open scan, the part with its merged body and scans, and all saved scans, recordings and projects. Each cloud has an eye, a point count and a menu, and a double click edits it.
-- [x] A scan and a part are built like a part there: an Origin folder with the point, axes and planes and a Bodies folder, with eyes as there. *SolidCraft keeps point clouds in a folder of their own; ours are the bodies. Seen in the real window (2026-12-23). The planes are hidden at first, because they would tint the points.*
+- [x] The Browser holds the open scan, the part with its merged body and scans, and all saved scans, recordings and projects. Each cloud has an eye, a point count and a menu, and a double click edits it. *Changed by J-05: files are only in the Open card, and the point count is in the Edit card.*
+- [x] A scan and a part are built like a part there: an Origin folder with the point, axes and planes and a Bodies folder, with eyes as there. *Changed by J-05: point clouds are in a folder of their own, as in SolidCraft. Seen in the real window (2026-12-23). The planes are hidden at first, because they would tint the points.*
 - [x] Point clouds look the same: round dots with a fixed size in pixels, coloured by the file, one colour, height, X or Y, with SolidCraft's colour ramp. The automatic range leaves out the lowest and highest 2%. Filters hide points outside a range, and hidden points can't be clicked. *The numbers are checked by tests.*
 - [x] "LASER ON", Pause, Stop and "Stop Turntable" have a strip above everything else, because another ribbon tab would hide the buttons.
 - [x] Playing `a6-bust-face-laser` still used all 88 frames per second.
@@ -765,7 +765,7 @@ As a user, I want to add, hide, align and colour scans in the window.
 ### A-11 🔨 P2: A part with bodies and features
 As a user, I want a part to be built as in SolidCraft: scans are its bodies, and a merge turns them into one clean body.
 - [x] What was called a project is a part, in the window, the commands and the code. The names on disk stay (`projects/`, `project.toml`), and `scanner project` still works.
-- [x] New scans stay separate bodies until "Merge Bodies" is pressed. *One click merges; the form that opens then only changes the point spacing. Before, the button only opened the form, and a user took that for a merge that didn't work (2026-12-23).* Like SolidCraft's Combine it uses up the bodies: the scans are then listed below the merged body.
+- [x] New scans stay separate bodies until "Merge Bodies" is pressed. *One click merges; the form that opens then only changes the point spacing. Before, the button only opened the form, and a user took that for a merge that didn't work (2026-12-23).* Like SolidCraft's Combine it uses up the bodies: the scans were then listed below the merged body. *Since J-05 they are hidden beside it.*
 - [x] What was done to the part is in a timeline below the 3D view, not in the Browser: scans as they were added, then Align Origin and Merge. *SolidCraft shows features in both places; its setting "Hide the Features folder" gives what we have.*
 - [x] The merge keeps its point spacing and is calculated again when scans change or the origin moves. *Before, it fell back to 0.2 mm.*
 - [x] Merge and Align Origin can be deleted, and no scan changes.
@@ -837,15 +837,16 @@ As the owner, I want it to be clear that our code may go into SolidCraft.
 - [ ] The Revo Scan licence terms have been read (Q-03).
 - [ ] It is written down how we learned the scanner's protocol, without decompiled code. *SolidCraft has strict rules about its independence from other products. Its makers have to know this before we offer code.*
 
-### J-05 ⬜ P1: The same tree
+### J-05 ✅ P1: The same tree
 As a user, I want our Browser to be built like SolidCraft's, so that I find my scans in the same place later. *Compared with its code on 2026-12-26.*
-- [ ] The part is the only root, with a component icon that we drew ourselves. As in SolidCraft, one scanned object is one design.
-- [ ] Scans and the merged cloud are in one flat folder "Point Clouds". "Bodies" is kept for surfaces and solids, and is left out until there are some (M-03).
-- [ ] A new scan appears inside the part. Without an open part, a new one is started.
-- [ ] Merging hides the scans, but doesn't nest them.
-- [ ] Saved scans, recordings and parts are in the Open card, not in the tree.
-- [ ] The menu has Edit Point Cloud, Delete and Show/Hide. Delete only takes a scan out of the part and says that the saved file stays.
-- [ ] The eye for the markers is on the View tab. The number of points and the colour are in the Edit card.
+- [x] The part is the only root, with a component icon that we drew ourselves. As in SolidCraft, one scanned object is one design. *Before the first scan is saved it is called "New Part". A saved scan that is opened by itself is its own root, as a file is in SolidCraft, and an open part is closed then.*
+- [x] Scans and the merged cloud are in one flat folder "Point Clouds". "Bodies" is kept for surfaces and solids, and is left out until there are some (M-03).
+- [x] A new scan appears inside the part. Without an open part, a new one is started. *Save starts it. Until then the scan has no place on the part, so the view shows either the scan or the part: opening an eye of one side switches to it.*
+- [x] Merging hides the scans, but doesn't nest them. *The merged cloud is still called "Merged Body", as on the toolbar.*
+- [x] Saved scans, recordings and parts are in the Open card, not in the tree.
+- [x] The menu has Edit Point Cloud, Delete and Show/Hide. Delete only takes a scan out of the part and says that the saved file stays.
+- [x] The eye for the markers is on the View tab. The number of points and the colour are in the Edit card.
+- [x] It is tried in the real window with copies of a part and a saved scan, and with recordings (2026-12-26): the menu, the eyes, Save into a new part, a second scan with the part open, Delete, and changing between a saved scan, a recording and a part. *With simulated clicks; the files were opened by a test build, not picked in the lists of the Open card. Adding a second scan to a part and a scan with the scanner itself were not tried with the new tree.*
 
 ### J-06 ⬜ P1: Ask SolidCraft's makers
 As the owner, I want to know early whether they would accept a scanner, because this decides between joining their project and keeping a version of our own. *Their plan for "Scan to CAD" is [tangency-labs/solidcraft#8615](https://github.com/tangency-labs/solidcraft/issues/8615). It begins with a finished cloud; reading a scanner is not in it.*

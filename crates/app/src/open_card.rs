@@ -53,7 +53,7 @@ fn name(kind: Kind) -> &'static str {
 fn explanation(kind: Kind) -> &'static str {
     match kind {
         Kind::Part => "Shows the part with its scans. An open part is closed; it is saved already.",
-        Kind::Scan => "Shows the scan in place of the one in the view.",
+        Kind::Scan => "Shows the scan by itself. An open part is closed; it is saved already.",
         Kind::Recording => {
             "Plays it as a new scan at once. The scanner's light stays off and the table still."
         }
