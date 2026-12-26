@@ -304,7 +304,7 @@ mod tests {
                     Ok(Box::new(Simulator::new().0))
                 }),
                 part: PartPanel::new(egui::Context::default()),
-                scan: ScanScene::new(),
+                scan: ScanScene::new(egui::Context::default()),
                 preferences: Preferences::default(),
                 card: None,
                 selected: None,

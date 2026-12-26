@@ -136,7 +136,7 @@ impl Viewer {
             part: PartPanel::new(context.egui_ctx.clone()),
             open_card: OpenCard::new(),
             dial: Dial::Zoom,
-            scan: ScanScene::new(),
+            scan: ScanScene::new(context.egui_ctx.clone()),
             progress: None,
             camera_panel: CameraPanel::default(),
             shows_cameras: true,
@@ -421,10 +421,7 @@ impl Viewer {
             .show_images(context, update.images.clone());
         self.camera_panel
             .show_shot(context, &update.photo, &update.depth);
-        if let Err(error) = self.scan.show_stops(&self.uploader, update) {
-            // The shots are saved, and the turn goes on.
-            self.warn(error.to_string());
-        }
+        self.scan.show_stops(update);
     }
 
     /// The scan waits for its next part, unless the user ended it.
@@ -573,6 +570,10 @@ impl Viewer {
                 }
                 Event::TurnEnded(result) => self.end_turn(&result),
             }
+        }
+        if let Err(error) = self.scan.show_prepared(&self.uploader) {
+            // The shots are saved, and the turn goes on.
+            self.warn(error.to_string());
         }
         while let Some(ready) = self.preparing.next() {
             let problem = match ready {

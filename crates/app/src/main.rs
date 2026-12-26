@@ -16,6 +16,7 @@ mod distance_gauge;
 mod forms;
 mod hd_panel;
 mod last_scan;
+mod live_shade;
 mod log_file;
 mod look;
 mod mouse;
