@@ -457,7 +457,7 @@ As a user, I want points to appear as I scan, and to rotate, pan and zoom.
 - [x] Points appear while the scanner itself is running (2026-12-21).
 - [x] A running scan has the same light and shade as a saved one, and the same switch for it. New points face the scanner until the direction of the surface is known, typically within a second. *Asked for by the user on 2026-12-26. It uses one core and rests most of the time. Playing the first 20 s of `a6-bust-face-laser` in the real window used every frame received, as before (558,000 points).*
 - [x] The shade is seen in a scan with the scanner, which used 90 of 90 frames per second (2026-12-26).
-- [ ] The shade is seen in a turn in HD. Its stops get theirs before they appear.
+- [x] The shade is seen in a turn in HD, together with the colours of the photos. Its stops get theirs before they appear. *12 stops with the scanner (2026-12-26).*
 - [x] Markers are drawn too, as flat discs on the plate: green when the scanner sees them now, gray otherwise, with both counts and a "Markers" switch. Tried with `m4-object-01`, including the switch, Pause and Stop (2026-12-23).
 - [x] Markers are tried with the scanner itself: 5 to 18 in view while tracking, 24 found in total (2026-12-23).
 - [x] Tracking comes back by itself. In that test the user moved the scanner and no marker was in view for about 12 s; what was scanned afterwards lines up.
@@ -566,7 +566,8 @@ As a user, I want every scan and point cloud tool on one toolbar that works like
 - [x] The toolbar is a table of names in `crates/app/src/toolbar.rs`, in the shape of SolidCraft's own. *See [ARCHITECTURE.md](ARCHITECTURE.md#moving-into-solidcraft).*
 - [x] It is tried in the real window with copies of a part and saved scans (2026-12-26): tooltip, menus, Edit Cloud, Open, Merge, Delete Merge, Take Out, the start of Align by 3 Points, Escape, and a narrow window. *With simulated clicks.*
 - [x] A scan with the scanner and the turntable is done with it: New Scan, Start, Pause, Resume, the end of the turn, and Merge Bodies. *One laser turn of 30 s on the bust, 2,863 of 2,863 frames placed, about 709,000 points (2026-12-26). With simulated clicks. The Save button itself was not pressed, because the dialog of U-15 saved the scan.*
-- [ ] Stop Table, Connect, Disconnect and a turn in HD are tried from the toolbar with the real devices.
+- [x] A turn in HD, Connect and Disconnect are tried from the toolbar with the real devices (2026-12-26).
+- [ ] Save and Stop Table are tried from the toolbar with the real devices.
 
 ### U-15 🔨 P1: A question before closing
 As a user, I want a small window that asks me to save or not when I close the app, as in SolidCraft, instead of a text. *Asked for by the user on 2026-12-26.*
@@ -574,7 +575,9 @@ As a user, I want a small window that asks me to save or not when I close the ap
 - [x] During a laser scan, it pauses the scan: the laser goes off and the table stops. Cancel lets it go on with Resume. *Tried with the scanner and the turntable (2026-12-26).*
 - [x] Save ends the scan, saves it, waits until the part has it, and closes the window. If one of these fails, the window stays open. *The good case is tried with the scanner (2026-12-26).*
 - [x] The scanner's buttons do nothing while the dialog is open, so that Play can't light the laser behind it.
-- [ ] Don't Save is tried in the real window, and closing during a turn in HD, which goes on until the question is answered.
+- [x] Closing during a turn in HD asks too. The turn goes on until the question is answered, and Cancel lets it finish. *Tried with 12 stops (2026-12-26).*
+- [x] Don't Save closes the window without saving. *Tried after that turn: no scan was saved, and its pictures stayed in the recordings folder (2026-12-26).*
+- [ ] Save is tried during a turn in HD.
 - [ ] The other questions about an unsaved scan, such as at New Scan, use the dialog too. They still are a text, and doing the same again discards the scan.
 
 ## Epic 10: Fusion and mesh
