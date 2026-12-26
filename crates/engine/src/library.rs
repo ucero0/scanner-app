@@ -1,6 +1,7 @@
 //! Finds saved scans, recordings and parts on disk.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -43,8 +44,34 @@ pub struct Entry {
     changed: SystemTime,
 }
 
-/// The folder next to the program, or in a folder above it.
+/// Beside an installed program, with the path of the work folder that the user
+/// chose. `packaging/installer.iss` writes it.
+const WORK_FOLDER: &str = "work-folder.txt";
+
+/// `None` for a program that was not installed.
+fn work_folder(program: &Path) -> Option<PathBuf> {
+    let file = program.with_file_name(WORK_FOLDER);
+    let text = fs::read_to_string(&file)
+        .inspect_err(|error| {
+            if error.kind() != ErrorKind::NotFound {
+                tracing::warn!("{}: {error}", file.display());
+            }
+        })
+        .ok()?;
+    let folder = PathBuf::from(text.trim());
+    folder.is_absolute().then_some(folder)
+}
+
+fn installed_work_folder() -> Option<PathBuf> {
+    work_folder(&std::env::current_exe().ok()?)
+}
+
+/// In the work folder of an installed program. Otherwise the folder next to the
+/// program, or in a folder above it.
 pub fn find_folder(kind: Kind) -> Option<PathBuf> {
+    if let Some(work) = installed_work_folder() {
+        return Some(work.join(kind.folder())).filter(|f| f.is_dir());
+    }
     let starts = [std::env::current_dir().ok(), std::env::current_exe().ok()];
     starts.iter().flatten().find_map(|start| {
         let mut folders = start.ancestors().map(|a| a.join(kind.folder()));
@@ -54,6 +81,9 @@ pub fn find_folder(kind: Kind) -> Option<PathBuf> {
 
 /// Where new things of this kind are saved. A new folder goes beside the scans.
 pub fn home(kind: Kind) -> PathBuf {
+    if let Some(work) = installed_work_folder() {
+        return work.join(kind.folder());
+    }
     find_folder(kind).unwrap_or_else(|| {
         let scans = find_folder(Kind::Scan);
         scans.unwrap_or_default().with_file_name(kind.folder())
@@ -132,6 +162,21 @@ mod tests {
             .collect();
         assert_eq!(names, ["new", "old"]);
         assert!(list(&folder.path().join("missing"), Kind::Scan).is_err());
+    }
+
+    #[test]
+    fn an_installed_program_has_the_work_folder_that_was_chosen() {
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("scanner-app.exe");
+        let write = |text: &str| fs::write(folder.path().join(WORK_FOLDER), text).unwrap();
+        assert_eq!(work_folder(&program), None);
+        let work = folder.path().join("Wörk folder");
+        write(&format!("{}\r\n", work.display()));
+        assert_eq!(work_folder(&program), Some(work));
+        for wrong in ["", "scans"] {
+            write(wrong);
+            assert_eq!(work_folder(&program), None);
+        }
     }
 
     #[test]

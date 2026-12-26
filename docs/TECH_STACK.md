@@ -97,6 +97,7 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Each device
 |---|---|---|---|
 | Build and publish | GitHub Actions, `windows-2025` | – | `.github/workflows/release.yml`, see [RELEASING.md](RELEASING.md). It uses the Rust version above: change both together |
 | Licences of all libraries | `cargo-about` | 0.9.3 | Only for packaging, not part of the app. The version is also in the workflow |
+| Installer | Inno Setup | 6.7.1 | Part of GitHub's `windows-2025`, which decides the version. Only for packaging |
 
 **Python with OpenCV and Open3D** may be used as a development tool to compare results. It won't be part of the app.
 

@@ -28,7 +28,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [9. App interface](#epic-9-app-interface) | U-01 to U-12 | U-09 to U-11 done, U-01 to U-06 and U-12 in progress |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | M-01, M-02 in progress |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-04 | H-01 to H-03 in progress, H-04 ⬜ |
-| [12. Release](#epic-12-release) | Q-01 to Q-05 | Q-04, Q-05 in progress |
+| [12. Release](#epic-12-release) | Q-01 to Q-05 | Q-01, Q-04, Q-05 in progress |
 | [13. Several positions](#epic-13-several-positions) | A-01 to A-10 | A-01, A-02 and A-04 to A-06 and A-08 done, A-03, A-07 and A-10 in progress |
 
 ## Milestones
@@ -638,10 +638,11 @@ What we know: the scanner sends HD as a running video of about 8 frames per seco
 
 ## Epic 12: Release
 
-### Q-01 ⬜ P3: Installer
-As a user, I want to install the app without developer tools.
+### Q-01 🔨 P3: Installer
+As a user, I want to install the app without developer tools. *How: [RELEASING.md](RELEASING.md#the-installer).*
+- [ ] A release has an `.exe` installer, which GitHub builds and tries. *Written on 2026-12-26, not run yet.*
 - [ ] Only the app's window opens. *Today a black text window opens beside it, because the program is built as a console program (seen 2026-12-24).*
-- [ ] The work is saved in a sensible folder, see [UPDATES.md](UPDATES.md#work-folder-of-an-installed-copy).
+- [ ] The work is saved in a sensible folder, see [UPDATES.md](UPDATES.md#work-folder-of-an-installed-copy). *Built on 2026-12-26. Reading the chosen folder is tested, but not yet with an installed app.*
 
 ### Q-02 ⬜ P3: Problem report
 As a user, I want to export logs, so that problems can be diagnosed.

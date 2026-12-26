@@ -17,7 +17,7 @@ Read in its source, commit `1ec9d702` (`crates/ui-egui/src/update.rs`, `update/i
 
 ## What we do
 
-The same look and steps, for the portable zip only:
+The same look and steps. An installed copy also updates itself from the portable zip:
 
 1. **Check** at the start and once a day. The request says nothing about the user, the scanner or the version. A failed check is silent and is repeated after an hour. A program built by hand, as during development, never checks: `package.ps1` sets `SCANNER_RELEASE` for the build.
 2. **Offer** with the same button, which the copied interface kit already has. Its card has the notes, **Update now**, **Skip this version** and **Remind me later**. **Check for Updates** and the setting are in the Preferences. The setting is kept in `logs/window.toml`, and a skipped version in `logs/update.toml`.
@@ -61,4 +61,6 @@ It was made public on 2026-12-24, so the app can read the releases without a log
 
 ## Work folder of an installed copy
 
-For the portable zip, the work stays beside the program. An installer (Q-01) can't do that in `Program Files`. It should install for one user in `%LOCALAPPDATA%\Programs`, and save in `Documents\Scanner`. That needs a change in `library.rs`: a chosen folder first, and today's search only for development. It also removes a weakness of that search: it begins at the folder from which the program was started, so a different `scans` folder there would be used.
+For the portable zip, the work stays beside the program. The [installer](RELEASING.md#the-installer) (Q-01) asks for a work folder and writes it to `work-folder.txt` beside the program. The app (`library.rs` in `engine`) uses that folder first. Only without that file does it search for `scans` beside the program, in the folder where it was started, and above.
+
+An update replaces the same files in both, and leaves `work-folder.txt` as it is.

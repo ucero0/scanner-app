@@ -1,14 +1,16 @@
 <#
 .SYNOPSIS
-  Builds the app for Windows and packs it for a release (story Q-04).
+  Builds the app for Windows and packs it for a release (stories Q-01 and Q-04).
 .DESCRIPTION
   Writes to target/release-files:
     scanner-app-<version>-windows-x64-portable.zip   the program and the licences
-    SHA256SUMS.txt                                   to check the download
+    scanner-app-<version>-windows-x64-setup.exe      the same as an installer
+    SHA256SUMS.txt                                   to check the downloads
   Only the files named here are packed, so nothing private can get in by accident.
   Names and layout follow SolidCraft's packaging/windows/package.ps1.
 
-  Needs cargo-about, which collects the licences. Its version is in docs/TECH_STACK.md.
+  Needs cargo-about, which collects the licences, and Inno Setup, which makes the
+  installer. Their versions are in docs/TECH_STACK.md.
 #>
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
@@ -19,6 +21,10 @@ $target = 'x86_64-pc-windows-msvc'
 $output = Join-Path $root 'target/release-files'
 $name = "scanner-app-$version-windows-x64-portable"
 $folder = Join-Path $output $name
+# At the start, because the build takes minutes.
+$places = ${env:ProgramFiles(x86)}, $env:ProgramFiles, "$env:LOCALAPPDATA/Programs"
+$compiler = $places | ForEach-Object { "$_/Inno Setup 6/ISCC.exe" } | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $compiler) { throw 'Inno Setup 6 is missing. Install it with: winget install JRSoftware.InnoSetup' }
 if (Test-Path $output) { Remove-Item -Recurse -Force $output }
 New-Item -ItemType Directory -Force $folder | Out-Null
 
@@ -64,8 +70,18 @@ foreach ($part in $notices.Keys) {
 $zip = "$folder.zip"
 # Not Compress-Archive: it leaves out empty folders.
 [IO.Compression.ZipFile]::CreateFromDirectory($folder, $zip, 'Optimal', $true)
+
+Write-Host "== installer"
+$setup = "scanner-app-$version-windows-x64-setup"
+& $compiler /Qp "/DVersion=$version" "/DFileVersion=$($version -replace '[-+].*')" "/DSource=$folder" `
+    "/O$output" "/F$setup" packaging/installer.iss
+if ($LASTEXITCODE -ne 0) { throw 'The installer could not be made.' }
 Remove-Item -Recurse -Force $folder
-$hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
-# The format of sha256sum, which SolidCraft's updater reads too.
-[IO.File]::WriteAllText((Join-Path $output 'SHA256SUMS.txt'), "$hash  $name.zip`n")
+
+$sums = foreach ($file in $zip, (Join-Path $output "$setup.exe")) {
+    $hash = (Get-FileHash -Algorithm SHA256 $file).Hash.ToLowerInvariant()
+    "$hash  $(Split-Path -Leaf $file)`n"
+}
+# The format of sha256sum, which the app's updater reads.
+[IO.File]::WriteAllText((Join-Path $output 'SHA256SUMS.txt'), -join $sums)
 Get-ChildItem $output | ForEach-Object { Write-Host "$($_.Name)  $($_.Length) bytes" }

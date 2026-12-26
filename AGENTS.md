@@ -131,6 +131,6 @@ Use the strongest check that is worth its cost:
 | Give a part its own origin: largest flat face down, zero under its middle or on its round axis | `cargo run --release -p cli -- part origin <part folder>`, with `--reset` to undo it |
 | Open the window with the 3D view | `cargo run --release -p app`, optionally with a PLY file, a part folder or a recording to play. New parts are saved in `projects/`, which is not in Git. **Laser on** if "Scanner" is chosen and started |
 | Play a recording | `cargo run --release -p cli -- replay <folder>` |
-| Build and pack a release on this PC, without publishing (needs `cargo-about`) | `pwsh -NoProfile -File packaging/package.ps1` |
+| Build and pack a release on this PC, without publishing (needs `cargo-about` and Inno Setup) | `pwsh -NoProfile -File packaging/package.ps1` |
 | Rehearse a release on GitHub, without publishing | `gh workflow run release.yml --ref main` |
 | Publish a release (**public: ask the user first**) | Push a version tag, see [docs/RELEASING.md](docs/RELEASING.md) |
