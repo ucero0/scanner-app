@@ -160,10 +160,18 @@ pub enum Choice {
 pub struct BrowserPanel {
     state: BrowserState,
     folds: FoldMemory,
-    selected: Option<NodeId>,
+    selected: Option<Item>,
 }
 
 impl BrowserPanel {
+    /// The point cloud that was clicked last. It can be gone by now.
+    pub fn selected_body(&self) -> Option<&BodyId> {
+        match self.selected.as_ref()? {
+            Item::Body(id) => Some(id),
+            _ => None,
+        }
+    }
+
     /// Draws the card in the top left corner of the view.
     pub fn show(&mut self, context: &egui::Context, view: Rect, lines: &[Line]) -> Vec<Choice> {
         let tokens = Tokens::get();
@@ -186,7 +194,7 @@ impl BrowserPanel {
     }
 
     fn tree(&mut self, ui: &mut egui::Ui, lines: &[Line]) -> Vec<Event> {
-        let (folds, selected) = (&self.folds, self.selected);
+        let (folds, selected) = (&self.folds, self.selected.as_ref());
         let header = Header {
             title: "Browser",
             count: "",
@@ -214,7 +222,7 @@ impl BrowserPanel {
                         icon_ink: line.color,
                         label: &line.label,
                         name: true,
-                        selected: selected == Some(id),
+                        selected: selected == Some(&line.item),
                         dim: line.is_dimmed || line.eye == Some(false),
                         radio: line.is_shown,
                         count: &line.count,
@@ -238,7 +246,7 @@ impl BrowserPanel {
         let item = |id: NodeId| find(id).map(|line| line.item.clone());
         match event {
             Event::Select { id, .. } => {
-                self.selected = Some(id);
+                self.selected = item(id);
                 None
             }
             Event::Fold { id, open } => {

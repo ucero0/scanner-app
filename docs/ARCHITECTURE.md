@@ -147,16 +147,36 @@ sequenceDiagram
 | draws, or reads mouse and keys | `app` |
 | prints, or reads arguments | `cli` |
 
-**To add something a user can do:** write the calculation in its crate, add the command and its test in `engine`, then the button in `app`, and an argument in `cli` if it is useful there.
+**To add something a user can do:** write the calculation in its crate, add the command and its test in `engine`, then the tool in `app`: its name in `toolbar.rs`, and when it is possible in `offers.rs`. Add an argument in `cli` if it is useful there.
 
 ## What differs today
 
-Checked in the code on 2026-12-24. This list may only get shorter: remove a line when it is fixed, also from `GAPS` in `layers.rs`.
+Checked in the code on 2026-12-26. This list may only get shorter: remove a line when it is fixed, also from `GAPS` in `layers.rs`.
 
 | Gap | Where |
 |---|---|
-| A greyed-out button doesn't say why. The reason is only shown when a command is refused | `ribbon.rs` in `crates/app/src/` |
 | Modules other than `main.rs` name an adapter | The diagnostics `dots.rs`, `points.rs`, `temperature.rs`, `track.rs`, `turntable_control.rs` and `video.rs` in `crates/cli/src/` |
+
+## Moving into SolidCraft
+
+A goal for later, not started. Read from SolidCraft's code, version 0.70.0, on 2026-12-26; nothing was tried in it.
+
+**Its plugins can't do it.** They run in a sandbox without access to USB, Bluetooth or files, so they can't reach the scanner. Live scanning has to be built into SolidCraft itself, as crates beside its own. Until then, our app can hand over point clouds as files (M-07).
+
+| Part of our app | What happens to it |
+|---|---|
+| The crates below `app`, and the adapters | They move as they are, because they know no interface |
+| The commands of `engine` | Each gets an entry in SolidCraft's list of commands, which takes JSON. A thin layer translates it into our typed commands |
+| `toolbar.rs` | Its Scan tab becomes sections of SolidCraft's table, which has the same shape: tab, group, number of buttons, ids |
+| The cards for scanning, the turntable and merging | They move, because they use the same interface kit |
+| 3D view, Browser, View tab, Edit Cloud, title bar, preferences, updates | They are dropped: SolidCraft has its own. A finished cloud becomes one of its point clouds |
+
+What keeps this easy:
+
+- **Tools have fixed ids**, and a tool that stands for one command has its id. `scan.align` is taken in SolidCraft; it fits a scan to a CAD model.
+- **Nothing below `app` may know the interface**, as today.
+- **`wgpu`, `egui` and the kit stay on SolidCraft's versions.**
+- Open: SolidCraft forbids `unsafe` in nearly all its code, and our video capture needs it. It also runs on other systems, and our adapters only on Windows. Its makers would have to agree to both, or we keep a version of our own.
 
 ## What we don't copy
 

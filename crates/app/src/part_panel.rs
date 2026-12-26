@@ -17,7 +17,7 @@ use crate::browser_panel::{Action, Feature, Item, Line, Owner, bodies_line, orig
 use crate::camera::{Camera, Side as View};
 use crate::cloud_look::{Axis, CloudLook, Coloring};
 use crate::cloud_view::{Place, TooManyPoints, Uploader};
-use crate::commands::{BodyId, Command};
+use crate::commands::{BodyId, Placing};
 use crate::forms;
 use crate::mouse::Mouse;
 use crate::picking::{PLACES, Picks, Side, on_screen, point_at};
@@ -526,77 +526,86 @@ impl PartPanel {
         lines.collect()
     }
 
-    /// Returns the folder of the part to start.
-    pub fn new_part_rows(&mut self, ui: &mut Ui, desk: &Desk) -> Option<PathBuf> {
+    /// The point clouds of the part that can be shown now.
+    pub fn bodies(&self) -> Vec<BodyId> {
+        let merged = self.has_merged_body().then_some(BodyId::Merged);
+        let names = self.scans.iter().map(|(name, _)| name);
+        let scans = names.filter(|name| self.is_there(name)).cloned();
+        merged
+            .into_iter()
+            .chain(scans.map(BodyId::OfPart))
+            .collect()
+    }
+
+    pub fn new_part_rows(&mut self, ui: &mut Ui) {
         ui_kit::text_row(ui, "Name", &mut self.new_part, "Name of the part");
-        let name = self.new_part.trim().to_owned();
-        let create = Button::Enabled(is_file_name(&name) && !self.is_working(desk));
-        let is_clicked = ui_kit::button(ui, "Create", create).clicked();
         forms::note(
             ui,
             "A part keeps the scans of one part together. It is saved with its first scan. \
              You can also drop a part folder on the window.",
         );
-        is_clicked.then(|| {
-            self.new_part.clear();
-            library::home(Kind::Part).join(name)
-        })
     }
 
-    /// `scans` are the saved ones.
+    /// The folder of the part to start, once it can be.
+    pub fn new_part(&self, desk: &Desk) -> Option<PathBuf> {
+        let name = self.new_part.trim();
+        let is_possible = is_file_name(name) && !self.is_working(desk);
+        is_possible.then(|| library::home(Kind::Part).join(name))
+    }
+
+    /// The form for the next part is empty.
+    pub fn forget_new_part(&mut self) {
+        self.new_part.clear();
+    }
+
+    /// `scans` are the saved ones. Returns another way to place the scan if the user
+    /// chose one.
     pub fn add_rows(
         &mut self,
         ui: &mut Ui,
         desk: &Desk,
         scans: &[Entry],
-        commands: &mut Vec<Command>,
-    ) {
+        placing: Placing,
+    ) -> Option<Placing> {
+        let mut other = None;
         ui.add_enabled_ui(self.is_free(desk), |ui| {
-            self.file_row(ui, scans);
+            let is_changed = ui_kit::row(ui, "Saved Scan", |ui| {
+                forms::file_choice(ui, "scan to add", scans, &mut self.chosen)
+            });
+            if is_changed {
+                match self.chosen.take() {
+                    Some(file) => self.suggest(file),
+                    None => self.name.clear(),
+                }
+            }
             ui_kit::text_row(ui, "Name", &mut self.name, "Name in the part");
-            self.add_buttons(ui, desk, commands);
+            other = forms::choice(ui, "Align By", placing, &Placing::ALL, Placing::name);
         });
+        forms::note(
+            ui,
+            match placing {
+                Placing::ByShape => {
+                    "Finds its place by the markers on the plate and by its shape. You may move \
+                     the part between scans."
+                }
+                Placing::ByPoints => {
+                    "When it finds no place by itself: click the same three places on the new \
+                     scan and on the part. They are asked for after OK."
+                }
+            },
+        );
+        other
     }
 
-    fn file_row(&mut self, ui: &mut Ui, scans: &[Entry]) {
-        // Something that isn't in the list can be suggested, such as a dropped file.
-        let names = std::iter::once("Choose").chain(scans.iter().map(|s| s.name.as_str()));
-        let names: Vec<_> = names.collect();
-        let current = scans
-            .iter()
-            .position(|s| Some(&s.path) == self.chosen.as_ref());
-        let current = current.map_or(0, |i| i + 1);
-        let mut index = current;
-        ui_kit::row(ui, "Saved Scan", |ui| {
-            ui_kit::dropdown_with_keyboard_close(ui, "scan to add", &mut index, &names)
-        });
-        if index != current {
-            match index.checked_sub(1).and_then(|i| scans.get(i)) {
-                Some(scan) => self.suggest(scan.path.clone()),
-                None => self.chosen = None,
-            }
+    /// Adds the chosen scan. `None` until everything is filled in.
+    pub fn add_command(&self, desk: &Desk, placing: Placing) -> Option<PartCommand> {
+        let scan = self.new_scan().filter(|_| self.is_free(desk))?;
+        match placing {
+            Placing::ByShape => Some(PartCommand::AddScan(scan)),
+            // There must be something to click on.
+            Placing::ByPoints if desk.scans().is_empty() => None,
+            Placing::ByPoints => Some(PartCommand::ReadToClick(scan)),
         }
-    }
-
-    fn add_buttons(&self, ui: &mut Ui, desk: &Desk, commands: &mut Vec<Command>) {
-        let scan = self.new_scan();
-        let has_scans = !desk.scans().is_empty();
-        ui.horizontal(|ui| {
-            let help = "Finds its place by the markers on the plate and by its shape. You may \
-                        move the part between scans.";
-            let button = ui_kit::button(ui, "Add and Align", Button::Enabled(scan.is_some()));
-            let is_clicked = button.on_hover_text(help).clicked();
-            if let (true, Some(scan)) = (is_clicked, scan.clone()) {
-                commands.push(PartCommand::AddScan(scan).into());
-            }
-            let help = "When it finds no place by itself: click the same three \
-                        places on the new scan and on the part.";
-            let can_click = scan.is_some() && has_scans;
-            let button = ui_kit::button(ui, "Click 3 Points", Button::Enabled(can_click));
-            if let (true, Some(scan)) = (button.on_hover_text(help).clicked(), scan) {
-                commands.push(PartCommand::ReadToClick(scan).into());
-            }
-        });
     }
 
     /// `None` until everything is filled in.
@@ -611,20 +620,16 @@ impl PartPanel {
         })
     }
 
-    pub fn merge_rows(&mut self, ui: &mut Ui, desk: &Desk, commands: &mut Vec<Command>) {
+    pub fn merge_rows(&mut self, ui: &mut Ui) {
         ui_kit::row(ui, "Point Spacing", |ui| {
             let field = egui::DragValue::new(&mut self.spacing).speed(0.01);
             ui.add(field.range(Spacing::LIMITS).suffix(" mm"))
         });
-        let is_ready = self.is_free(desk) && !self.scans.is_empty();
-        if ui_kit::button(ui, "Update", Button::Enabled(is_ready)).clicked() {
-            commands.extend(self.merge_command().map(Command::from));
-        }
         forms::note(
             ui,
             "All scans are joined into one body with less noise and evenly spaced points. It is \
              still a point cloud, not a mesh. The scans don't change, and the body is calculated \
-             again when you add or take out a scan. To undo it, delete Merge Bodies in the History.",
+             again when you add or take out a scan. To undo it, use Delete Merge.",
         );
     }
 

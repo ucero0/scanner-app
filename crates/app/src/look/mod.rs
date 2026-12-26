@@ -38,6 +38,12 @@ pub fn set_dark(context: &egui::Context, is_dark: bool) {
     solidcraft_theme::apply(context);
 }
 
+/// The kit draws nothing for a name that it doesn't know.
+#[cfg(test)]
+pub fn has_icon(name: &str) -> bool {
+    icons::is_drawn(name)
+}
+
 /// IBM Plex, then egui's own fonts for symbols that it lacks.
 fn fonts() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();

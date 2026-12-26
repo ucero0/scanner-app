@@ -21,6 +21,11 @@ pub enum Command {
     ClosePart,
     /// Joins the scans of the part, or opens the form when they are joined.
     MergeBodies,
+    DeleteMerge,
+    /// Takes a scan out of the part, by name.
+    TakeOut(String),
+    /// Hides the other clouds of the part.
+    ShowOnly(BodyId),
     /// Puts the part on zero along its own axes, or back to those of its first scan.
     AlignOrigin,
     ResetOrigin,
@@ -60,8 +65,10 @@ impl<T: Into<engine::Command>> From<T> for Command {
 pub enum Card {
     Scan,
     Turntable,
+    /// Saved scans, recordings and parts.
+    Open,
     NewPart,
-    AddScan,
+    AddScan(Placing),
     Merge,
     Body(BodyId),
     Preferences,
@@ -77,4 +84,24 @@ pub enum BodyId {
     Merged,
     /// A scan of the part, by name.
     OfPart(String),
+}
+
+/// How a new scan finds its place in the part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placing {
+    /// By itself, from the markers and the shape.
+    ByShape,
+    /// The user clicks the same three places on it and on the part.
+    ByPoints,
+}
+
+impl Placing {
+    pub const ALL: [Self; 2] = [Self::ByShape, Self::ByPoints];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ByShape => "Markers and Shape",
+            Self::ByPoints => "3 Points",
+        }
+    }
 }

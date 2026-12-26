@@ -25,7 +25,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | L-01 to L-04 done; L-05, L-06 in progress |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | X-01, X-04 done; X-02, X-03 in progress |
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-05, T-07, T-10 in progress |
-| [9. App interface](#epic-9-app-interface) | U-01 to U-12 | U-09 to U-11 done, U-01 to U-06 and U-12 in progress |
+| [9. App interface](#epic-9-app-interface) | U-01 to U-14 | U-09 to U-11 done, U-01 to U-06 and U-12 to U-14 in progress |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | M-01, M-02 in progress |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-04 | H-01 to H-03 in progress, H-04 ⬜ |
 | [12. Release](#epic-12-release) | Q-01 to Q-05 | Q-01, Q-04, Q-05 in progress |
@@ -553,6 +553,17 @@ As a user, I want the app to start with the scan settings of the last time, so t
 - [x] HD Turn needs a connected turntable, so the app starts with the last laser method and changes to HD Turn once it is connected. A laser scan or another method before that cancels it. *Seen in the log of the real app on 2026-12-24: it changed 4 seconds after the start, when the real turntable had connected. No test covers the change itself.*
 - [ ] Settings changed by hand in the window are there at the next start. *Starting with a prepared file, a damaged one and none was tried with the real app and turntable on 2026-12-24; saving from the window was not.*
 
+### U-14 🔨 P2: One toolbar for scans and point clouds
+As a user, I want every scan and point cloud tool on one toolbar that works like SolidCraft's, so that it can become part of SolidCraft later. *Asked for by the user on 2026-12-26: scanning and point clouds belong on the same tab.*
+- [x] The Scan tab has everything: Prepare, Capture, Turntable, Part, Point Cloud, Align, Combine and Show. The former Part tab is gone, and View stays for the picture.
+- [x] What was only in the Browser, the History or inside a card is there too: Open, Edit Cloud, Show Only This, Take Out of the Part, Delete Merge, Align by 3 Points, Stop Table, Connect and Disconnect. *Rare ones, and the simulated scanner buttons, are only in the menu below their group, which lists all its tools.*
+- [x] Resting the mouse on a tool says what it does, and why it is grey. *The reasons come from the engine, and tests check them.*
+- [x] Forms have OK and Cancel, with Enter and Escape. Cards that work at once only have Close. Merge Bodies still merges with the first click (A-11).
+- [x] No tool of the toolbar turns or tilts the table by itself: that needs a button in the Move Table card that names the movement. *A test checks it. Scans turn the table as before when it is in use.*
+- [x] The toolbar is a table of names in `crates/app/src/toolbar.rs`, in the shape of SolidCraft's own. *See [ARCHITECTURE.md](ARCHITECTURE.md#moving-into-solidcraft).*
+- [x] It is tried in the real window with copies of a part and saved scans (2026-12-26): tooltip, menus, Edit Cloud, Open, Merge, Delete Merge, Take Out, the start of Align by 3 Points, Escape, and a narrow window. *With simulated clicks.*
+- [ ] A scan with the scanner and the turntable is done with it, from New Scan to Merge Bodies.
+
 ## Epic 10: Fusion and mesh
 
 ### M-01 🔨 P2: Merge frames
@@ -745,7 +756,7 @@ As a user, I want a part to be built as in SolidCraft: scans are its bodies, and
 - [x] The timeline has SolidCraft's marker. Dragging it back shows the part as it was then: later steps are faded and kept, a merged part is separate scans again, and before Align Origin it lies as its first scan did. *Seen in the real window with a copy of a bust with three scans, at steps 2, 4 and 5 of 5 (2026-12-23). Only the view goes back, so changing the part moves the marker to the end, and it isn't saved. In SolidCraft new steps go in at the marker.*
 - [x] Dragging the marker forward to the end brings the merged body back in the real window (2026-12-23).
 - [x] Scans are one flat list, in the tree, the commands and the file. The positions they were sorted into are gone, because SolidCraft's point clouds have none and both apps may be joined one day. *`project.toml` has version 2 with a list of `[[scan]]`; a number, `setup`, remembers which scans the markers join, so that balancing keeps them together. Older parts open as before and are saved in the new form with their next change, which older versions of the app can't read.*
-- [x] "Save" also adds the scan to the open part, or starts a new one (`part-1` and so on). *Tried in the real window with recordings of a standing and a lying bust, which made one part, 0.017 mm apart (2026-12-23). A scan that finds no place, tried with a profile, is saved all the same, and "Add Scan" opens with it, ready for "Click 3 Points".*
+- [x] "Save" also adds the scan to the open part, or starts a new one (`part-1` and so on). *Tried in the real window with recordings of a standing and a lying bust, which made one part, 0.017 mm apart (2026-12-23). A scan that finds no place, tried with a profile, is saved all the same, and "Add Scan" opens with it, ready for "Click 3 Points" (now "Align by 3 Points", U-14).*
 - [x] The button "Scanner" is called "New Scan", because it empties the view for the next one. *It asks first when the last scan is not saved.*
 - [ ] Saving into a part is tried with the scanner itself.
 - [ ] A scan that was slid along itself on the plate is noticed. *A shape that can slide, such as a profile without its ends, can't show this, so the window says that its place is only right if the part was not moved.*
@@ -763,7 +774,7 @@ As a user, I want the merged part to stand straight on zero, so that its origin 
 - [x] The scans keep their places, and scans added later use the same origin. It can be undone (`scanner part origin --reset`).
 - [x] It works on real scans. *Copies of the bust project (4 scans, 0.7 s) and of two scans of the profile (0.3 s), 2026-12-23. The base that each part stands on is flat within 0.05 degrees and 0.01 mm from zero. The other faces of both profiles are square to the axes within 0.17 degrees, and their middle is within 0.1 mm of zero.*
 - [x] A part without clear faces or round shape is reported as a guess.
-- [x] The Project tab has "Align Origin" and "Reset Origin". A message says where zero is now, and whether the directions are only a guess. Chosen height ranges and filters are cleared, because they would hide the wrong points. *Tried in the real window with a copy of the bust project (2026-12-23): the bust then faces straight forward on its base.*
+- [x] The toolbar has "Align Origin" and "Reset Origin". A message says where zero is now, and whether the directions are only a guess. Chosen height ranges and filters are cleared, because they would hide the wrong points. *Tried in the real window with a copy of the bust project (2026-12-23): the bust then faces straight forward on its base.*
 - [ ] It is tried with more real parts, including a round one.
 - [ ] A bust with a single scan stands on its base. *It doesn't: made from `scan-9` alone, zero is under its middle, but the bust lies on its side with its flat base upright (2026-12-23).*
 

@@ -13,8 +13,7 @@ const TRACK_HEIGHT: f32 = 46.0;
 const REACH: f32 = 8.0;
 
 /// The rows of the card.
-pub fn rows(ui: &mut Ui, name: &str, shown: &mut Shown) {
-    ui_kit::value_row(ui, "Cloud", name);
+pub fn rows(ui: &mut Ui, shown: &mut Shown) {
     ui_kit::row(ui, "Points", |ui| ui.label(with_spaces(shown.cloud.len())));
     let look = &mut shown.look;
     let size = Slider {
