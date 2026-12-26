@@ -30,7 +30,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-04 | H-01 to H-03 in progress, H-04 ⬜ |
 | [12. Release](#epic-12-release) | Q-01 to Q-05 | Q-01, Q-04, Q-05 in progress |
 | [13. Several positions](#epic-13-several-positions) | A-01 to A-10 | A-01, A-02 and A-04 to A-06 and A-08 done, A-03, A-07 and A-10 in progress |
-| [14. Joining SolidCraft](#epic-14-joining-solidcraft) | J-01 to J-11 | J-02 done, J-01 in progress, the others planned |
+| [14. Joining SolidCraft](#epic-14-joining-solidcraft) | J-01 to J-11 | J-01 and J-02 done, the others planned |
 
 ## Milestones
 
@@ -804,14 +804,14 @@ As a user, I want the merged part to stand straight on zero, so that its origin 
 
 The stories are in order. J-01 to J-05 also help our own app and commit us to nothing. J-06 decides whether and how the rest is done. Our app stays the one to use until J-11 is done.
 
-### J-01 🔨 P1: The same Rust version
+### J-01 ✅ P1: The same Rust version
 As a developer, I want both projects built with the same Rust, so that our code compiles there without changes.
 
 SolidCraft builds with 1.99.1 and promises to work from 1.98 on. We used 1.100.1, so this was a step **back** to theirs, not to the newest. Our `rust-version` of 1.100 was only what was installed when the project began: no library asks for more than 1.95. Clippy's `incompatible_msrv` found nothing in our code that is newer than 1.98 (2026-12-26). It checks library functions, not the language itself.
 - [x] `rust-toolchain.toml` pins 1.99.1 with `rustfmt` and `clippy`, and `rust-version` is 1.98.
 - [x] The release workflow takes the version from that file, and `docs/TECH_STACK.md` agrees.
 - [x] `check.ps1` passes with it, and both programs build for release.
-- [ ] A release is rehearsed on GitHub without publishing.
+- [x] A release is rehearsed on GitHub without publishing. *Checks, installer and signature passed ([run](https://github.com/ucero0/scanner-app/actions/runs/51957428042), 2026-12-26).*
 - [x] A recording still plays at full speed, and the points made from it are identical to before. *A single, a parallel and a cross recording gave identical files. The last, a bust of 15 GB, took 22.2 s instead of 22.7 s, and the window used 89 of 89 frames per second (2026-12-26).*
 - [x] When SolidCraft changes its version, we follow. `docs/TECH_STACK.md` says so.
 
