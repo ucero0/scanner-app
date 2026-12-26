@@ -1,5 +1,9 @@
 //! Desktop window and 3D view (epic 9).
 
+// Otherwise Windows opens a terminal beside the window. Only a debug build still
+// has one, for messages and Ctrl+C.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod browser_panel;
 mod buttons;
 mod camera;
@@ -59,6 +63,12 @@ fn connect_turntable(is_wanted: &dyn Fn() -> bool) -> Result<Box<dyn Link>, Turn
 fn main() -> Result<()> {
     // The app is still useful without a log.
     let log_problem = log_file::start().err();
+    log_file::keep_panics();
+    // Without a terminal, only the log can tell why the app ended.
+    run(log_problem).inspect_err(|error| tracing::error!("the app ended: {error:#}"))
+}
+
+fn run(log_problem: Option<anyhow::Error>) -> Result<()> {
     let (installer, installs) = channel();
     let updates = updating::updates(Arc::new(Https::new()));
     let problem = updating::problem_before().or(log_problem);

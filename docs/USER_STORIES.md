@@ -640,9 +640,9 @@ What we know: the scanner sends HD as a running video of about 8 frames per seco
 
 ### Q-01 🔨 P3: Installer
 As a user, I want to install the app without developer tools. *How: [RELEASING.md](RELEASING.md#the-installer).*
-- [ ] A release has an `.exe` installer, which GitHub builds and tries. *Written on 2026-12-26, not run yet.*
-- [ ] Only the app's window opens. *Today a black text window opens beside it, because the program is built as a console program (seen 2026-12-24).*
-- [ ] The work is saved in a sensible folder, see [UPDATES.md](UPDATES.md#work-folder-of-an-installed-copy). *Built on 2026-12-26. Reading the chosen folder is tested, but not yet with an installed app.*
+- [x] A release has an `.exe` installer, which GitHub builds and tries. *[0.2.0](https://github.com/ucero0/scanner-app/releases/tag/v0.2.0): GitHub installed, repeated and uninstalled it, and the user installed and started it on this PC (2026-12-26).*
+- [x] Only the app's window opens. *In 0.2.0 a terminal still opens beside it. Corrected afterwards: a release build started on this PC without one, while 0.2.0 had one (2026-12-26). Errors that end the app are now in `logs/scanner.log`.*
+- [ ] The work is saved in a sensible folder, see [UPDATES.md](UPDATES.md#work-folder-of-an-installed-copy). *The installed 0.2.0 writes its log in the chosen folder (2026-12-26). No scan has been saved there yet.*
 
 ### Q-02 ⬜ P3: Problem report
 As a user, I want to export logs, so that problems can be diagnosed.
