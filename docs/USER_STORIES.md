@@ -30,7 +30,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-04 | H-01 to H-03 in progress, H-04 ⬜ |
 | [12. Release](#epic-12-release) | Q-01 to Q-05 | Q-01, Q-04, Q-05 in progress |
 | [13. Several positions](#epic-13-several-positions) | A-01 to A-10 | A-01, A-02 and A-04 to A-06 and A-08 done, A-03, A-07 and A-10 in progress |
-| [14. Joining SolidCraft](#epic-14-joining-solidcraft) | J-01 to J-11 | J-01 and J-02 done, the others planned |
+| [14. Joining SolidCraft](#epic-14-joining-solidcraft) | J-01 to J-11 | J-01 to J-03 done, the others planned |
 
 ## Milestones
 
@@ -820,11 +820,16 @@ As a developer, I want the kit in `vendor/` from SolidCraft's current version, s
 - [x] `vendor/` is updated as [its README](../vendor/README.md) says, and `wgpu` and `egui` match SolidCraft's.
 - [x] The window looks and works as before, compared with pictures. *The same clicks in the old and new program gave eight pictures, two of them in the dark theme. They are equal in every pixel, except for the turntable still connecting in the dark ones. A list and the dialog of U-15 were looked at in the new one, and a recording still plays at full speed.*
 
-### J-03 ⬜ P1: A saved scan opens in SolidCraft
+### J-03 ✅ P1: A saved scan opens in SolidCraft
 As a user, I want to see how my scans look there before we build anything. *Tried by hand with copies. The button for it is M-07.*
-- [ ] A laser scan and a coloured HD scan open as point clouds, at the right size and the right way up.
-- [ ] We know what happens to the number of points, the colours, the shade and the other values in our files. *It keeps 5 million points unless told otherwise, and 20 million at most.*
-- [ ] What is missing is added to J-09 to J-11.
+- [x] A laser scan and a coloured HD scan open as point clouds, at the right size and the right way up. *Tried with copies in SolidCraft 0.73.0 on 2026-12-26, also with a merged body: the limits of all three are the same as in our files.*
+- [x] We know what happens to the number of points, the colours, the shade and the other values in our files.
+  - All points arrive (708,985, 207,613 and 67,605). *By its code, it keeps 5 million unless told otherwise, and 20 million at most; that was not tried.*
+  - The photo colours of the HD scan arrive. A laser scan has none, but can be coloured by height, as here.
+  - `frame`, `distance` and the direction to the scanner arrive as values to colour or filter by.
+  - There is no shade: a merged body, which is grey, looks like a flat shape.
+  - The markers are lost. They are comments in our files, which SolidCraft skips.
+- [x] What is missing is added to J-09 to J-11.
 
 ### J-04 ⬜ P1: Licence and origin
 As the owner, I want it to be clear that our code may go into SolidCraft.
@@ -866,7 +871,7 @@ As a user, I want to see the points during the scan, as today. *SolidCraft only 
 - [ ] Scanning uses as many frames per second as in our app, also with a large design open.
 
 ### J-10 ⬜ P2: Light on the points
-As a user, I want scans to have the shade that they have here. *SolidCraft's clouds have no place for the direction of the surface, and we found no light on them in its 3D view.*
+As a user, I want scans to have the shade that they have here. *Tried in J-03: SolidCraft shows clouds without light, so a grey merged body looks flat. Our files hold the direction to the scanner, and it arrives as plain values that its 3D view doesn't use.*
 - [ ] Clouds can keep directions, and the 3D view uses them. Clouds without them look as before.
 - [ ] Older designs still open.
 
@@ -874,7 +879,7 @@ As a user, I want scans to have the shade that they have here. *SolidCraft's clo
 As a user, I want to do everything there that I can do here, so that I need only one program.
 - [ ] The Scan tab, the cards and the camera pictures are there. Our icons moved too, because we drew them.
 - [ ] Merge, Align by 3 Points, Align Origin and adding a scan by its shape work on SolidCraft's point clouds.
-- [ ] Parts made with our app can be opened there.
+- [ ] Parts made with our app can be opened there, with their markers. *A scan opened as a file loses them (J-03).*
 - [ ] Closing during a scan turns the laser off, stops the table and asks (U-15).
 - [ ] The user has made a whole scan there. Then our own window, tree, preferences and updates can go.
 
