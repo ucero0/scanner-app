@@ -6,7 +6,7 @@ use bytemuck::{Pod, Zeroable};
 use eframe::egui_wgpu::{CallbackResources, CallbackTrait, RenderState, ScreenDescriptor, wgpu};
 use eframe::epaint::PaintCallbackInfo;
 use fusion::CloudPoint;
-use nalgebra::{Matrix4, Vector3};
+use nalgebra::{Isometry3, Matrix4, Point3, Vector3};
 use thiserror::Error;
 
 use crate::cloud_look::{Axis, Paint, Style};
@@ -71,6 +71,14 @@ impl Dot {
         };
         dot.face(&normal);
         dot
+    }
+
+    #[must_use]
+    pub fn moved(mut self, motion: &Isometry3<f32>) -> Self {
+        self.position = (motion * Point3::from(self.position)).into();
+        let [x, y, z, _] = self.normal.map(|v| f32::from(v) / 127.0);
+        self.face(&(motion * Vector3::new(x, y, z)));
+        self
     }
 
     pub fn face(&mut self, normal: &Vector3<f32>) {

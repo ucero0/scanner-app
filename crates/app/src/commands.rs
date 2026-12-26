@@ -75,6 +75,17 @@ pub enum Card {
     Update,
 }
 
+impl Card {
+    /// Whether one button of the toolbar opens and closes both.
+    pub fn has_same_button(&self, other: &Self) -> bool {
+        let is_by_points = |card: &Self| match card {
+            Self::AddScan(placing) => Some(*placing == Placing::ThreePoints),
+            _ => None,
+        };
+        self == other || is_by_points(self).is_some_and(|one| Some(one) == is_by_points(other))
+    }
+}
+
 /// A body: a point cloud on screen.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum BodyId {
@@ -84,24 +95,29 @@ pub enum BodyId {
     Merged,
     /// A scan of the part, by name.
     OfPart(String),
+    /// A scan of the part that has no place yet, by name.
+    Waiting(String),
 }
 
 /// How a new scan finds its place in the part.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placing {
     /// By itself, from the markers and the shape.
-    ByShape,
+    Automatic,
+    /// The user looks through the places where it fits.
+    Places,
     /// The user clicks the same three places on it and on the part.
-    ByPoints,
+    ThreePoints,
 }
 
 impl Placing {
-    pub const ALL: [Self; 2] = [Self::ByShape, Self::ByPoints];
+    pub const ALL: [Self; 3] = [Self::Automatic, Self::Places, Self::ThreePoints];
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::ByShape => "Markers and Shape",
-            Self::ByPoints => "3 Points",
+            Self::Automatic => "Markers and Shape",
+            Self::Places => "Possible Places",
+            Self::ThreePoints => "3 Points",
         }
     }
 }

@@ -11,7 +11,10 @@ use std::io;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
-use alignment::{AlignError, Surface, align, align_by_points, balance, drift, measure, own_axes};
+use alignment::{
+    Standing, Surface, align, align_by_points, balance, choose_by_points, drift, measure, own_axes,
+    places,
+};
 use fusion::{Cloud, ColoredPoint, PlyError, merge, read_ply, write_colored_ply};
 use nalgebra::{Isometry3, Point3, Vector3};
 use rayon::prelude::*;
@@ -20,8 +23,8 @@ use thiserror::Error;
 use tracking::find_pose;
 use version_1::OldTree;
 
-pub use alignment::{Alignment, Base, Evidence, Match, OwnAxes};
-pub use tree::{Merge, Motion, Scan, Tree};
+pub use alignment::{AlignError, Alignment, Base, Evidence, Match, OwnAxes, PossiblePlace, Stance};
+pub use tree::{Merge, Motion, Scan, Tree, Waiting};
 
 const TREE_FILE: &str = "project.toml";
 const SCAN_FOLDER: &str = "scans";
@@ -53,6 +56,14 @@ impl Moved {
     fn at_part(&self) -> (&Cloud, Isometry3<f64>) {
         (&self.cloud, self.to_part)
     }
+}
+
+/// How the place of a scan is found.
+enum Way {
+    ByItself,
+    ByPoints([Match; 3]),
+    /// The user chose this movement to the part.
+    Chosen(Isometry3<f64>),
 }
 
 /// Where a new scan belongs.
@@ -118,6 +129,10 @@ pub enum Placed {
     ByShape(Alignment),
     /// By three clicked places, and then by its shape.
     ByPoints(Alignment),
+    /// The user chose one of several possible places.
+    Chosen(Alignment),
+    /// It is in the part, but nothing shows yet where it belongs.
+    Waiting(AlignError),
 }
 
 /// A scan whose points were moved to the part.
@@ -174,7 +189,7 @@ impl Part {
         let mut tree = match toml::from_str(&text).map_err(damaged)? {
             Saved { version: 1 } => toml::from_str::<OldTree>(&text).map_err(damaged)?.into(),
             Saved {
-                version: tree::VERSION,
+                version: tree::VERSION | tree::VERSION_WAITING,
             } => toml::from_str::<Tree>(&text).map_err(damaged)?,
             Saved { .. } => return Err(PartError::Newer),
         };
@@ -201,10 +216,19 @@ impl Part {
         &self.tree.scans
     }
 
+    /// Scans whose place is not known yet, with their files. Adding such a file under
+    /// its name again gives it a place.
+    pub fn waiting(&self) -> Vec<(String, PathBuf)> {
+        let waiting = self.tree.waiting.iter();
+        let waiting = waiting.map(|scan| (scan.name.clone(), self.file_path(&scan.file)));
+        waiting.collect()
+    }
+
     /// Finds the place of a scan by itself, copies it into the part and adjusts
-    /// all scans together. After an error the part is as before.
+    /// all scans together. A scan without a certain place is kept too, as waiting.
+    /// After an error the part is as before.
     pub fn add(&mut self, file: &Path, name: &str) -> Result<Placed, PartError> {
-        self.add_with(file, name, None)
+        self.add_with(file, name, &Way::ByItself)
     }
 
     /// Like [`Self::add`], when the shape alone is not enough. Each match is a
@@ -218,37 +242,77 @@ impl Part {
     ) -> Result<Placed, PartError> {
         let to_part = self.tree.to_axes().inverse();
         let matches = matches.map(|[in_file, shown]| [in_file, to_part * shown]);
-        self.add_with(file, name, Some(&matches))
+        self.add_with(file, name, &Way::ByPoints(matches))
     }
 
-    fn add_with(
+    /// Like [`Self::add`], at a place that the user chose from [`Self::places`].
+    pub fn add_at(
         &mut self,
         file: &Path,
         name: &str,
-        matches: Option<&[Match; 3]>,
+        place: &Isometry3<f64>,
     ) -> Result<Placed, PartError> {
+        let to_part = self.tree.to_axes().inverse() * place;
+        self.add_with(file, name, &Way::Chosen(to_part))
+    }
+
+    /// Every place where the scan fits about equally well, on the part as in
+    /// [`Self::placed_scans`]. The likeliest ones come first.
+    pub fn places(&self, scan: &Cloud) -> Result<Vec<PossiblePlace>, PartError> {
+        if self.tree.scans.is_empty() {
+            return Err(PartError::Empty);
+        }
+        let to_axes = self.tree.to_axes();
+        let mut places = possible_places(scan, &self.read_scans()?)?;
+        for place in &mut places {
+            place.fit.motion = to_axes * place.fit.motion;
+        }
+        Ok(places)
+    }
+
+    fn add_with(&mut self, file: &Path, name: &str, way: &Way) -> Result<Placed, PartError> {
         if name.trim().is_empty() {
             return Err(PartError::NoName);
         }
-        if self.tree.scans.iter().any(|scan| scan.name == name) {
+        let waiting = self.tree.waiting.iter().position(|scan| scan.name == name);
+        let waiting = waiting.filter(|i| self.file_path(&self.tree.waiting[*i].file) == file);
+        if waiting.is_none() && self.tree.has_name(name) {
             return Err(PartError::NameTaken(name.into()));
         }
-        let place = self.place(&read(file)?, matches)?;
-        let mut tree = self.tree.clone();
-        let scan = Scan {
-            name: name.into(),
-            file: format!("{:03}.ply", tree.next_file),
-            setup: place.setup,
-            to_part: Motion(place.to_part),
+        let place = match self.place(&read(file)?, way) {
+            Err(PartError::NotAligned(why)) if waiting.is_none() && is_scan(&why) => Err(why),
+            place => Ok(place?),
         };
-        tree.next_file += 1;
-        let copy = self.scan_path(&scan);
-        tree.scans.push(scan);
-        make_folder(&self.folder.join(SCAN_FOLDER))?;
-        fs::copy(file, &copy).map_err(|source| PartError::File { path: copy, source })?;
-        self.balance(&mut tree)?;
+        let mut tree = self.tree.clone();
+        let copy = if let Some(index) = waiting {
+            tree.waiting.remove(index).file
+        } else {
+            let copy = format!("{:03}.ply", tree.next_file);
+            tree.next_file += 1;
+            make_folder(&self.folder.join(SCAN_FOLDER))?;
+            let path = self.file_path(&copy);
+            fs::copy(file, &path).map_err(|source| PartError::File { path, source })?;
+            copy
+        };
+        let name = name.into();
+        let how = match place {
+            Ok(place) => {
+                tree.scans.push(Scan {
+                    name,
+                    file: copy,
+                    setup: place.setup,
+                    to_part: Motion(place.to_part),
+                });
+                self.balance(&mut tree)?;
+                place.how
+            }
+            Err(why) => {
+                tree.waiting.push(Waiting { name, file: copy });
+                Placed::Waiting(why)
+            }
+        };
         self.save(tree)?;
-        Ok(place.how)
+        Ok(how)
     }
 
     /// Takes out all these scans or none, and also undoes the merge if `and_merge`.
@@ -260,7 +324,7 @@ impl Part {
             let scan = tree.remove(name);
             scan.ok_or_else(|| PartError::NoScan(name.clone()))
         };
-        let scans: Vec<Scan> = names.iter().map(take).collect::<Result<_, _>>()?;
+        let files: Vec<String> = names.iter().map(take).collect::<Result<_, _>>()?;
         if and_merge {
             // The file first: while it is there, the part counts as merged.
             self.forget_merged_body()?;
@@ -272,11 +336,11 @@ impl Part {
         // one does.
         self.save(tree)?;
         // One that can't be moved doesn't keep the others back.
-        let moved: Vec<_> = scans
+        let moved: Vec<_> = files
             .iter()
-            .map(|scan| {
-                let to = folder.join(&scan.file);
-                match fs::rename(self.scan_path(scan), &to) {
+            .map(|file| {
+                let to = folder.join(file);
+                match fs::rename(self.file_path(file), &to) {
                     Ok(()) => Ok(to),
                     Err(source) => Err(PartError::File { path: to, source }),
                 }
@@ -399,7 +463,7 @@ impl Part {
         Ok(Some((path, points)))
     }
 
-    fn place(&self, cloud: &Cloud, matches: Option<&[Match; 3]>) -> Result<Place, PartError> {
+    fn place(&self, cloud: &Cloud, way: &Way) -> Result<Place, PartError> {
         // Also checks that later scans can be aligned to it.
         let moved = surface([(cloud, Isometry3::identity())])?;
         let setup = self.tree.new_setup();
@@ -411,18 +475,31 @@ impl Part {
             });
         }
         let others = self.read_scans()?;
-        if matches.is_none()
+        if matches!(way, Way::ByItself)
             && let Some(place) = place_by_markers(cloud, &moved, &others)?
         {
             return Ok(place);
         }
         let fixed = surface(others.iter().map(Moved::at_part))?;
-        let (to_part, how) = if let Some(matches) = matches {
-            let found = align_by_points(&moved, &fixed, matches)?;
-            (found.motion, Placed::ByPoints(found))
-        } else {
-            let found = align(&moved, &fixed)?;
-            (found.motion, Placed::ByShape(found))
+        let (to_part, how) = match way {
+            Way::ByItself => {
+                let found = align(&moved, &fixed)?;
+                (found.motion, Placed::ByShape(found))
+            }
+            Way::ByPoints(matches) => {
+                let found = match align_by_points(&moved, &fixed, matches) {
+                    // Good enough to tell the known places apart, or not at all.
+                    Err(AlignError::ClicksDiffer | AlignError::CanSlide(_)) => {
+                        place_near(matches, cloud, &others)?
+                    }
+                    found => found?,
+                };
+                (found.motion, Placed::ByPoints(found))
+            }
+            Way::Chosen(to_part) => {
+                let fit = measure(&moved, &fixed, to_part);
+                (*to_part, Placed::Chosen(fit))
+            }
         };
         Ok(Place {
             setup,
@@ -440,17 +517,33 @@ impl Part {
         }
         // Every setup moves with its first scan.
         let places: Vec<_> = setups.iter().map(|scans| scans[0].to_part.0).collect();
-        let surfaces = setups.par_iter().zip(&places).map(|(scans, place)| {
+        let read = setups.par_iter().map(|scans| {
             let scans = scans.iter().map(|scan| self.read_scan(scan));
-            let scans: Vec<_> = scans.collect::<Result<_, PartError>>()?;
-            let to_setup = place.inverse();
-            Ok(surface(
-                scans.iter().map(|s| (&s.cloud, to_setup * s.to_part)),
-            )?)
+            scans.collect::<Result<Vec<_>, PartError>>()
         });
-        let surfaces: Vec<_> = surfaces.collect::<Result<_, PartError>>()?;
+        let read: Vec<_> = read.collect::<Result<_, PartError>>()?;
+        let seen = read.par_iter().zip(&places).map(|(scans, place)| {
+            let to_setup = place.inverse();
+            surface(scans.iter().map(|s| (&s.cloud, to_setup * s.to_part)))
+        });
+        let seen: Vec<_> = seen.collect::<Result<_, AlignError>>()?;
+        let balanced = if let Some(balanced) = balance(&seen, &places) {
+            balanced
+        } else {
+            // The plate also holds a profile that could slide along itself.
+            let whole = read.par_iter().zip(&places).map(|(scans, place)| {
+                let to_setup = place.inverse();
+                let scans = scans.iter().map(|s| (&s.cloud, to_setup * s.to_part));
+                Ok(standing(scans)?.whole())
+            });
+            let whole: Vec<_> = whole.collect::<Result<_, AlignError>>()?;
+            match balance(&whole, &places) {
+                Some(balanced) => balanced,
+                // Their places are as good as they get.
+                None => return Ok(()),
+            }
+        };
         let numbers: Vec<_> = setups.iter().map(|scans| scans[0].setup).collect();
-        let balanced = balance(&surfaces, &places);
         // The first one is left out, so that rounding never moves it.
         for ((number, before), after) in numbers.iter().zip(&places).zip(balanced).skip(1) {
             let change = after * before.inverse();
@@ -475,11 +568,16 @@ impl Part {
     }
 
     fn scan_path(&self, scan: &Scan) -> PathBuf {
-        self.folder.join(SCAN_FOLDER).join(&scan.file)
+        self.file_path(&scan.file)
+    }
+
+    fn file_path(&self, file: &str) -> PathBuf {
+        self.folder.join(SCAN_FOLDER).join(file)
     }
 
     /// Replaces the file in one go, so that a crash never leaves half a tree.
-    fn save(&mut self, tree: Tree) -> Result<(), PartError> {
+    fn save(&mut self, mut tree: Tree) -> Result<(), PartError> {
+        tree.version = tree.version();
         let path = self.folder.join(TREE_FILE);
         let text = toml::to_string(&tree).map_err(|error| PartError::Damaged {
             path: path.clone(),
@@ -529,17 +627,61 @@ fn place_by_markers(
     Ok(None)
 }
 
+/// Whether another way may still place it. Without a surface none can.
+fn is_scan(why: &AlignError) -> bool {
+    !matches!(
+        why,
+        AlignError::TooFewPoints | AlignError::UnknownDirections
+    )
+}
+
+/// Where the scan fits on the others.
+fn possible_places(cloud: &Cloud, others: &[Moved]) -> Result<Vec<PossiblePlace>, AlignError> {
+    let moved = standing([(cloud, Isometry3::identity())])?;
+    places(&moved, &standing(others.iter().map(Moved::at_part))?)
+}
+
+/// Several scans together, with what their plates tell.
+fn standing<'a>(
+    clouds: impl IntoIterator<Item = (&'a Cloud, Isometry3<f64>)>,
+) -> Result<Standing, AlignError> {
+    let scans = clouds.into_iter().map(|(cloud, motion)| {
+        let markers = to_f64(&cloud.markers).into_iter();
+        let markers = markers.map(|marker| motion * marker);
+        (points_of(cloud, motion).collect(), markers.collect())
+    });
+    Standing::new(&scans.collect::<Vec<_>>())
+}
+
+/// Every point with its direction to the scanner.
+fn points_of(
+    cloud: &Cloud,
+    motion: Isometry3<f64>,
+) -> impl Iterator<Item = (Point3<f64>, Vector3<f64>)> {
+    cloud.points.iter().map(move |p| {
+        let to_scanner: Vector3<f64> = p.to_scanner.cast();
+        (motion * p.position.cast::<f64>(), motion * to_scanner)
+    })
+}
+
+/// The possible place that the clicks are nearest to.
+fn place_near(
+    matches: &[Match; 3],
+    cloud: &Cloud,
+    others: &[Moved],
+) -> Result<Alignment, AlignError> {
+    let mut places = possible_places(cloud, others)?;
+    let motions: Vec<_> = places.iter().map(|place| place.fit.motion).collect();
+    let index = choose_by_points(&motions, matches).ok_or(AlignError::ClicksDiffer)?;
+    Ok(places.swap_remove(index).fit)
+}
+
 /// The surface of several scans together.
 fn surface<'a>(
     clouds: impl IntoIterator<Item = (&'a Cloud, Isometry3<f64>)>,
 ) -> Result<Surface, AlignError> {
-    let points = clouds.into_iter().flat_map(|(cloud, motion)| {
-        let points = cloud.points.iter();
-        points.map(move |p| {
-            let to_scanner: Vector3<f64> = p.to_scanner.cast();
-            (motion * p.position.cast::<f64>(), motion * to_scanner)
-        })
-    });
+    let clouds = clouds.into_iter();
+    let points = clouds.flat_map(|(cloud, motion)| points_of(cloud, motion));
     Surface::new(&points.collect::<Vec<_>>())
 }
 

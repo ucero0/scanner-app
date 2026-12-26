@@ -29,7 +29,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | M-01, M-02 in progress |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-04 | H-01 to H-03 in progress, H-04 ⬜ |
 | [12. Release](#epic-12-release) | Q-01 to Q-05 | Q-01, Q-04, Q-05 in progress |
-| [13. Several positions](#epic-13-several-positions) | A-01 to A-10 | A-01, A-02 and A-04 to A-06 and A-08 done, A-03, A-07 and A-10 in progress |
+| [13. Several positions](#epic-13-several-positions) | A-01 to A-12 | A-01, A-02 and A-04 to A-06 and A-08 done, A-03, A-07 and A-10 to A-12 in progress |
 | [14. Close to SolidCraft](#epic-14-close-to-solidcraft) | J-01 to J-03, J-05 | Done |
 
 ## Milestones
@@ -787,6 +787,19 @@ As a user, I want a part to be built as in SolidCraft: scans are its bodies, and
 - [ ] Saving into a part is tried with the scanner itself.
 - [ ] A scan that was slid along itself on the plate is noticed. *A shape that can slide, such as a profile without its ends, can't show this, so the window says that its place is only right if the part was not moved.*
 - [ ] The merge can also give a clean mesh. *Needs M-03.*
+
+### A-12 🔨 P2: Parts that look the same from several sides
+As a user, I want to add scans of a symmetric part, such as an aluminium profile scanned standing on either end.
+- [x] A scan without a certain place stays in the part. The Browser shows it as "no place yet", and it can be placed or deleted later. It is left out of the merge until then. *`project.toml` lists it as `[[waiting]]` and has version 3 for as long as there is one, which older versions of the app refuse to open. Before, such a scan was only in the folder of saved scans.*
+- [x] "Possible Places" shows every place where the scan fits, one after the other on the part, and I choose one. Those where the part stands in a new way come first. *Four scans of a real profile gave the 8 expected places for each pair tried: 4 turns, standing the same way or turned over (2026-12-26).*
+- [x] The plate shows where the hidden end of the part is, so a profile that was turned over doesn't slide along itself. *On the real profile, the end that one scan sees lies within about 0.15 mm of the plate of the other one.*
+- [x] Scans that can slide along each other are not balanced by their shape alone. *Before, each new scan moved those of the profile by up to 0.2 mm along it. With the plate it was 0.07 mm in total after two more scans.*
+- [x] Three rough clicks, up to about 15 mm off, choose between the possible places. *Tested with a made-up bar only.*
+- [x] Choosing a place is tried in the real window with a copy of the profile scans (2026-12-26).
+- [ ] The form opens by itself after "Save" of such a scan in the real window.
+- [ ] The length of a joined profile is compared with a caliper.
+
+For a part that is really the same from all these sides, each of the places gives the right shape. If it has a small difference, such as a scratch or a hole, only looking at it shows the right one, or markers on it (A-09).
 
 ### A-09 ⬜ P2: Markers on the object
 As a user, I want objects without a clear shape aligned by markers stuck on them.

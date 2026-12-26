@@ -43,6 +43,8 @@ pub enum Item {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     EditCloud,
+    /// Finds a place for a scan of the part that has none yet.
+    PlaceScan,
     EditFeature,
     /// Hides the other clouds.
     ShowOnly,
@@ -56,6 +58,7 @@ impl Action {
     pub fn name(self) -> &'static str {
         match self {
             Self::EditCloud => "Edit Point Cloud",
+            Self::PlaceScan => "Place Scan",
             Self::EditFeature => "Edit Feature",
             Self::ShowOnly => "Show Only This",
             Self::Delete => "Delete",
@@ -67,6 +70,7 @@ impl Action {
     fn icon(self) -> &'static str {
         match self {
             Self::EditCloud => "cloud_edit",
+            Self::PlaceScan => "add_scan",
             Self::EditFeature => "settings",
             Self::ShowOnly | Self::ShowHide => "eye",
             Self::Delete => "delete",
@@ -363,8 +367,9 @@ impl Contents {
             });
         }
         lines.extend(self.clouds.into_iter().map(|cloud| Line {
-            eye: Some(cloud.is_visible),
-            is_dimmed: !self.is_folder_visible,
+            // Without a place it can't be drawn on the part.
+            eye: (!is_waiting(&cloud.id)).then_some(cloud.is_visible),
+            is_dimmed: !self.is_folder_visible || is_waiting(&cloud.id),
             menu: cloud_menu(&cloud.id),
             ..Line::new(Item::Body(cloud.id), 2, cloud.name, "point")
         }));
@@ -372,10 +377,15 @@ impl Contents {
     }
 }
 
+fn is_waiting(id: &BodyId) -> bool {
+    matches!(id, BodyId::Waiting(_))
+}
+
 fn cloud_menu(id: &BodyId) -> Vec<Action> {
     match id {
         // It is not in the part yet, so it can't be taken out.
         BodyId::Scan => vec![Action::EditCloud, Action::ShowHide],
+        BodyId::Waiting(_) => vec![Action::PlaceScan, Action::Delete],
         BodyId::Merged | BodyId::OfPart(_) => {
             vec![Action::EditCloud, Action::Delete, Action::ShowHide]
         }
@@ -488,6 +498,24 @@ mod tests {
         );
         let clouds: Vec<_> = clouds.iter().map(|line| line.label.as_str()).collect();
         assert_eq!(clouds, ["one", "Merged Body", "New Scan"]);
+    }
+
+    #[test]
+    fn a_scan_without_a_place_can_only_be_placed_or_deleted() {
+        let contents = Contents {
+            name: "Bar".to_owned(),
+            is_part: true,
+            clouds: vec![cloud(
+                BodyId::Waiting("two".to_owned()),
+                "two (no place yet)",
+            )],
+            is_folder_visible: true,
+        };
+        let lines = contents.lines(&Preferences::default());
+        let line = find(&lines, "two (no place yet)");
+        assert_eq!(line.menu, [Action::PlaceScan, Action::Delete]);
+        assert_eq!(line.eye, None, "it is not drawn");
+        assert!(line.is_dimmed);
     }
 
     #[test]

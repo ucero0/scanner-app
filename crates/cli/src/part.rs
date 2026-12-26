@@ -8,7 +8,7 @@ use clap::Subcommand;
 use engine::{Event, NewScan, News, Notice, PartCommand};
 use part::{Evidence, Merge, OwnAxes, Part, PartError, Placed, Spacing, is_part};
 
-use crate::align::describe;
+use crate::align::{describe, stance_name};
 use crate::front::Front;
 
 #[derive(Subcommand)]
@@ -23,6 +23,15 @@ pub enum PartAction {
         /// Name of the scan [default: its file name]
         #[arg(long)]
         name: Option<String>,
+    },
+    /// List every place where a scan fits that is in the part without a place, or
+    /// put it at one of them
+    Place {
+        part: PathBuf,
+        name: String,
+        /// Put it at the place with this number in the list
+        #[arg(long)]
+        number: Option<usize>,
     },
     /// Take a scan out. Its file is kept in the folder "removed"
     Remove { part: PathBuf, name: String },
@@ -66,6 +75,7 @@ pub fn perform(front: &mut Front, action: PartAction) -> Result<()> {
             };
             (part, PartCommand::AddScan(NewScan { file: scan, name }))
         }
+        PartAction::Place { part, name, number } => return place(front, part, &name, number),
         PartAction::Remove { part, name } => (
             part,
             PartCommand::RemoveScans {
@@ -84,10 +94,11 @@ pub fn perform(front: &mut Front, action: PartAction) -> Result<()> {
     if !matches!(command, PartCommand::AddScan(_)) && !is_part(&folder) {
         bail!(PartError::NoPart(folder));
     }
-    front.run(PartCommand::Open(folder), false, |event| match event {
-        Event::Part(News::Done(notice)) => finish(notice),
-        _ => Ok(false),
-    })?;
+    open(front, folder)?;
+    change(front, command)
+}
+
+fn change(front: &mut Front, command: PartCommand) -> Result<()> {
     let start = Instant::now();
     front.run(command, false, |event| match event {
         Event::Part(News::Done(notice)) => {
@@ -99,6 +110,45 @@ pub fn perform(front: &mut Front, action: PartAction) -> Result<()> {
             describe_news(&news);
             Ok(false)
         }
+        _ => Ok(false),
+    })
+}
+
+/// Lists the places first, so that a number means the same as in the list before.
+fn place(front: &mut Front, part: PathBuf, name: &str, number: Option<usize>) -> Result<()> {
+    let opened = Part::open(&part)?;
+    let mut waiting = opened.waiting().into_iter();
+    let (name, file) = waiting
+        .find(|(waiting, _)| waiting == name)
+        .with_context(|| format!("no scan called {name} waits for a place"))?;
+    let scan = NewScan { file, name };
+    open(front, part)?;
+    let mut found = Vec::new();
+    let find = PartCommand::FindPlaces(scan.clone());
+    front.run(find, false, |event| match event {
+        Event::Part(News::Places(_, _, places)) => {
+            found = places;
+            Ok(false)
+        }
+        Event::Part(News::Done(notice)) => finish(notice),
+        _ => Ok(false),
+    })?;
+    for (place, number) in found.iter().zip(1..) {
+        print!("{number}: {}. ", stance_name(place.stance));
+        describe(&place.fit);
+    }
+    let Some(number) = number else {
+        println!("Choose one with --number");
+        return Ok(());
+    };
+    let chosen = number.checked_sub(1).and_then(|index| found.get(index));
+    let chosen = chosen.with_context(|| format!("there is no place {number}"))?;
+    change(front, PartCommand::AddAt(scan, chosen.fit.motion))
+}
+
+fn open(front: &mut Front, folder: PathBuf) -> Result<()> {
+    front.run(PartCommand::Open(folder), false, |event| match event {
+        Event::Part(News::Done(notice)) => finish(notice),
         _ => Ok(false),
     })
 }
@@ -115,14 +165,19 @@ fn finish(notice: Option<Notice>) -> Result<bool> {
 /// Numbers that the text at the end leaves out.
 fn describe_news(news: &News) {
     match news {
-        News::Added(Placed::ByMarkers(_, fit) | Placed::ByShape(fit) | Placed::ByPoints(fit)) => {
-            describe(fit)
-        }
+        News::Added(
+            Placed::ByMarkers(_, fit)
+            | Placed::ByShape(fit)
+            | Placed::ByPoints(fit)
+            | Placed::Chosen(fit),
+        ) => describe(fit),
         News::Turned(Some(found)) => describe_axes(found),
         News::Merged(Some(body)) => {
             println!("The merged body has {} points", body.cloud.points.len());
         }
-        News::Added(Placed::First)
+        News::Added(Placed::First | Placed::Waiting(_))
+        | News::Waits(_)
+        | News::Places(..)
         | News::Turned(None)
         | News::Merged(None)
         | News::Scans(_)
@@ -157,6 +212,9 @@ fn list(part: &Part) {
     }
     for scan in part.scans() {
         println!("{} ({})", scan.name, scan.file);
+    }
+    for (name, _) in part.waiting() {
+        println!("{name} (no place yet: see `part place`)");
     }
     if let Some(Merge { spacing }) = part.merge() {
         println!(

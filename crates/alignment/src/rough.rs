@@ -16,15 +16,14 @@ const ROTATIONS: usize = 1_500;
 /// Spots of the moved scan. More make it slower, but not more reliable.
 const SPOTS: usize = 300;
 const STEPS: usize = 25;
-/// How many of the best places are fitted in detail.
-const PLACES: usize = 12;
 /// Distance between spots, as a share of the object's radius.
 const SPACING: f64 = 0.12;
 /// How far a spot looks for its partner at first, as a share of the radius.
 const REACH: f64 = 0.8;
 
-/// The most promising places, already fitted to about a tenth of a millimetre.
-pub(crate) fn places(moved: &Surface, fixed: &Surface) -> Vec<Fit> {
+/// The most promising places, up to `count`, already fitted to about a tenth of a
+/// millimetre.
+pub(crate) fn places(moved: &Surface, fixed: &Surface, count: usize) -> Vec<Fit> {
     let spacing = SPACING * moved.radius;
     let spots = some(&thin(&moved.spots, spacing, |s| s.position), SPOTS);
     let field = Field::new(fixed, spacing, REACH * moved.radius);
@@ -45,7 +44,7 @@ pub(crate) fn places(moved: &Surface, fixed: &Surface) -> Vec<Fit> {
             let shift = (motion * moved.center - other * moved.center).norm();
             turn * moved.radius + shift < 2.0 * spacing
         };
-        if best.len() < PLACES && !best.iter().any(is_near) {
+        if best.len() < count && !best.iter().any(is_near) {
             best.push(motion);
         }
     }

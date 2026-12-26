@@ -105,12 +105,12 @@ impl Situation<'_> {
             Tool::AddScan => {
                 // The part takes a scan whenever it could be closed.
                 self.check_part(PartCommand::Close)?;
-                Command::Toggle(Card::AddScan(Placing::ByShape))
+                Command::Toggle(Card::AddScan(Placing::Automatic))
             }
             Tool::AlignByPoints => {
                 // Like a merge, it needs a scan to fit to.
                 self.check_part(PartCommand::Merge(Merge::default()))?;
-                Command::Toggle(Card::AddScan(Placing::ByPoints))
+                Command::Toggle(Card::AddScan(Placing::ThreePoints))
             }
             Tool::EditCloud => match (self.card, self.cloud_to_edit()) {
                 (Some(Card::Body(open)), _) => Command::Toggle(Card::Body(open.clone())),
@@ -127,10 +127,11 @@ impl Situation<'_> {
             Tool::TakeOut => {
                 self.check_part(PartCommand::Close)?;
                 let bodies = self.part.bodies();
-                let chosen = self.selected.iter().filter(|id| bodies.contains(id));
+                let chosen = self.selected.iter();
                 let scans = chosen.filter_map(|id| match id {
-                    BodyId::OfPart(name) => Some(name.clone()),
-                    BodyId::Merged | BodyId::Scan => None,
+                    BodyId::OfPart(name) if bodies.contains(id) => Some(name.clone()),
+                    BodyId::Waiting(name) => Some(name.clone()),
+                    BodyId::OfPart(_) | BodyId::Merged | BodyId::Scan => None,
                 });
                 let scans: Vec<_> = scans.collect();
                 if scans.is_empty() {
@@ -182,15 +183,15 @@ impl Situation<'_> {
     }
 
     fn is_on(&self, tool: Tool) -> bool {
-        let is_open = |card: Card| self.card == Some(&card);
+        let is_open = |card: Card| self.card.is_some_and(|open| open.has_same_button(&card));
         match tool {
             Tool::ScanSettings => is_open(Card::Scan),
             Tool::UseTable => self.session.table().is_used(),
             Tool::MoveTable => is_open(Card::Turntable),
             Tool::NewPart => is_open(Card::NewPart),
             Tool::Open => is_open(Card::Open),
-            Tool::AddScan => is_open(Card::AddScan(Placing::ByShape)),
-            Tool::AlignByPoints => is_open(Card::AddScan(Placing::ByPoints)),
+            Tool::AddScan => is_open(Card::AddScan(Placing::Automatic)),
+            Tool::AlignByPoints => is_open(Card::AddScan(Placing::ThreePoints)),
             Tool::EditCloud => matches!(self.card, Some(Card::Body(_))),
             Tool::MergeBodies => is_open(Card::Merge),
             Tool::ShowScans => self.is_part_shown && self.part.are_scans_visible(),
@@ -234,6 +235,7 @@ impl Situation<'_> {
             BodyId::Scan => !self.is_part_shown,
             BodyId::Merged => self.is_part_shown && is_merged_shown,
             BodyId::OfPart(_) => self.is_part_shown && !is_merged_shown,
+            BodyId::Waiting(_) => false,
         });
         selected.or(on_screen).or(bodies.first()).cloned()
     }
@@ -265,10 +267,10 @@ impl Situation<'_> {
         }
     }
 
-    /// No card is shown while places are clicked.
+    /// No card is shown while a scan is being placed.
     fn check_clicking(&self) -> Result<(), String> {
-        if self.part.is_clicking() {
-            return Err("Three points are being clicked. Press Align or Cancel first.".to_owned());
+        if self.part.is_placing() {
+            return Err("A scan is being placed. Finish that or press Cancel first.".to_owned());
         }
         Ok(())
     }
@@ -411,7 +413,7 @@ mod tests {
         let open = PartCommand::Open(folder.path().join("new"));
         window.session.execute(open.into()).unwrap();
         window.wait_until(|w| w.part.is_free(w.session.part()));
-        let add = Command::Toggle(Card::AddScan(Placing::ByShape));
+        let add = Command::Toggle(Card::AddScan(Placing::Automatic));
         assert_eq!(window.command(Tool::AddScan), Ok(add));
         assert_eq!(window.command(Tool::ClosePart), Ok(Command::ClosePart));
         for tool in [Tool::MergeBodies, Tool::AlignOrigin, Tool::AlignByPoints] {

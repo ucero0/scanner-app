@@ -35,8 +35,10 @@ impl OpenCard {
             // The entries are still those of the other kind.
             return;
         }
+        let entries = entries.iter().map(|e| (e.name.as_str(), e.path.as_path()));
+        let entries: Vec<_> = entries.collect();
         ui_kit::row(ui, "Name", |ui| {
-            forms::file_choice(ui, "file to open", entries, &mut self.chosen)
+            forms::file_choice(ui, "file to open", &entries, &mut self.chosen)
         });
         forms::note(ui, explanation(self.kind));
     }

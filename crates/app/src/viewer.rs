@@ -696,7 +696,11 @@ impl Viewer {
                     // Files can have come or gone.
                     self.refresh();
                 }
-                self.card = (self.card.as_ref() != Some(&card)).then_some(card);
+                let is_open = self
+                    .card
+                    .as_ref()
+                    .is_some_and(|open| open.has_same_button(&card));
+                self.card = (!is_open).then(|| self.with_selected_scan(card));
             }
             Command::ClosePart => self.close_part(),
             Command::MergeBodies => {
@@ -937,7 +941,9 @@ impl Viewer {
             Choice::Delete(clouds) => self.delete_clouds(&clouds),
             Choice::RollTo(count) => self.part.roll_to(self.session.part(), count),
             Choice::Menu(item, action) => match (action, item) {
-                (Action::EditCloud | Action::EditFeature, item) => self.open_item(item),
+                (Action::EditCloud | Action::PlaceScan | Action::EditFeature, item) => {
+                    self.open_item(item)
+                }
                 (Action::Delete, Item::Body(id)) => self.delete_clouds(&[id]),
                 (Action::Delete, Item::Feature(Feature::Merge)) => {
                     self.delete_clouds(&[BodyId::Merged]);
@@ -959,6 +965,10 @@ impl Viewer {
 
     fn open_item(&mut self, item: Item) {
         match item {
+            Item::Body(BodyId::Waiting(name)) => {
+                self.part.choose_waiting(self.session.part(), &name);
+                self.card = Some(self.placing_card());
+            }
             Item::Body(id) => self.card = Some(Card::Body(id)),
             Item::Feature(Feature::Merge) => {
                 self.part.edit_merge(self.session.part());
@@ -972,6 +982,30 @@ impl Viewer {
         }
     }
 
+    /// The form for adding starts with the scan chosen in the Browser, if that has no
+    /// place yet.
+    fn with_selected_scan(&mut self, card: Card) -> Card {
+        let selected = self.browser.selected_bodies();
+        let (Card::AddScan(placing), [BodyId::Waiting(name)]) = (&card, &selected[..]) else {
+            return card;
+        };
+        self.part.choose_waiting(self.session.part(), name);
+        match placing {
+            Placing::ThreePoints => card,
+            Placing::Automatic | Placing::Places => self.placing_card(),
+        }
+    }
+
+    /// For a scan that found no place by itself.
+    fn placing_card(&self) -> Card {
+        let has_scans = !self.session.part().scans().is_empty();
+        Card::AddScan(if has_scans {
+            Placing::Places
+        } else {
+            Placing::Automatic
+        })
+    }
+
     /// The open form, below the compass.
     fn show_card(&mut self, context: &egui::Context, view: Rect) {
         let Some(mut card) = self.card.clone() else {
@@ -982,8 +1016,8 @@ impl Viewer {
             Card::Turntable => ("turntable", "Turntable"),
             Card::Open => ("open", "Open"),
             Card::NewPart => ("new", "New Part"),
-            Card::AddScan(Placing::ByShape) => ("add_scan", "Add Scan"),
-            Card::AddScan(Placing::ByPoints) => ("points", "Align by 3 Points"),
+            Card::AddScan(Placing::Automatic | Placing::Places) => ("add_scan", "Add Scan"),
+            Card::AddScan(Placing::ThreePoints) => ("points", "Align by 3 Points"),
             Card::Merge => ("merge", "Merge Bodies"),
             Card::Body(_) => ("cloud_edit", "Edit Point Cloud"),
             Card::Preferences => ("settings", "Preferences"),
@@ -1112,7 +1146,7 @@ impl Viewer {
             if let Some(command) = command {
                 self.send(command);
             }
-            if self.part.is_clicking() {
+            if self.part.is_placing() {
                 return;
             }
         } else {
@@ -1296,7 +1330,7 @@ fn cloud_name(id: &BodyId) -> &str {
     match id {
         BodyId::Scan => "New or opened scan",
         BodyId::Merged => "Merged body",
-        BodyId::OfPart(name) => name,
+        BodyId::OfPart(name) | BodyId::Waiting(name) => name,
     }
 }
 
@@ -1316,15 +1350,10 @@ impl eframe::App for Viewer {
         match is_added {
             // The part can be a new one.
             Some(true) => self.refresh(),
-            // The form has the scan, and three points can place it.
+            // The form has the scan, and there are other ways to place it.
             Some(false) => {
                 self.shows_part = true;
-                let has_scans = !self.session.part().scans().is_empty();
-                self.card = Some(Card::AddScan(if has_scans {
-                    Placing::ByPoints
-                } else {
-                    Placing::ByShape
-                }));
+                self.card = Some(self.placing_card());
             }
             None => {}
         }
@@ -1397,8 +1426,8 @@ impl eframe::App for Viewer {
             area = ui.max_rect();
             self.view(ui, area);
         });
-        // Both would cover the places to click.
-        if !(self.is_part_shown() && self.part.is_clicking()) {
+        // Both would cover the scan that is being placed.
+        if !(self.is_part_shown() && self.part.is_placing()) {
             let lines = self.contents().lines(&self.preferences);
             for choice in self.browser.show(&context, area, &lines) {
                 self.react_to_browser(choice);

@@ -8,6 +8,7 @@ mod browser_panel;
 mod buttons;
 mod camera;
 mod camera_panel;
+mod choosing;
 mod closing;
 mod cloud_card;
 mod cloud_look;

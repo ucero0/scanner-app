@@ -29,7 +29,7 @@ impl Deletion {
     /// `None` if nothing of it is in the part.
     pub fn of(clouds: &[BodyId]) -> Option<Self> {
         let scans = clouds.iter().filter_map(|id| match id {
-            BodyId::OfPart(name) => Some(name.clone()),
+            BodyId::OfPart(name) | BodyId::Waiting(name) => Some(name.clone()),
             BodyId::Merged | BodyId::Scan => None,
         });
         let deletion = Self {
@@ -128,6 +128,8 @@ mod tests {
     fn only_several_clouds_need_a_question() {
         assert_eq!(Deletion::of(&[]), None);
         assert_eq!(Deletion::of(&[BodyId::Scan]), None, "not in the part yet");
+        let waiting = Deletion::of(&[BodyId::Waiting("scan".to_owned())]).unwrap();
+        assert_eq!(waiting.scans, ["scan"]);
         let one = Deletion::of(&scans(1)).unwrap();
         assert!(!one.needs_question());
         let names = vec!["scan-0".to_owned()];

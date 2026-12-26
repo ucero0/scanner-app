@@ -3,15 +3,15 @@
 use std::path::Path;
 use std::time::Instant;
 
-use alignment::{AlignError, Alignment, Surface};
+use alignment::{AlignError, Alignment, Stance, Standing, Surface};
 use anyhow::{Context, Result};
-use fusion::{CloudPoint, ColoredPoint, read_ply, write_colored_ply};
+use fusion::{Cloud, CloudPoint, ColoredPoint, read_ply, write_colored_ply};
 
 const FIXED_COLOR: [u8; 3] = [230, 150, 60];
 const MOVED_COLOR: [u8; 3] = [70, 150, 230];
 
 pub fn align(fixed: &Path, moved: &Path, save: Option<&Path>) -> Result<()> {
-    let (fixed_points, moved_points) = (read(fixed)?, read(moved)?);
+    let (fixed_points, moved_points) = (read(fixed)?.points, read(moved)?.points);
     let start = Instant::now();
     let (fixed, moved) = rayon::join(|| surface(&fixed_points), || surface(&moved_points));
     let (fixed, moved) = (fixed?, moved?);
@@ -31,9 +31,41 @@ pub fn align(fixed: &Path, moved: &Path, save: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
-fn read(path: &Path) -> Result<Vec<CloudPoint>> {
-    let cloud = read_ply(path).with_context(|| format!("could not read {}", path.display()))?;
-    Ok(cloud.points)
+/// Lists all places where the scan fits, for parts that look the same from
+/// several sides. Saves the one with this number, counted from 1.
+pub fn list_places(fixed: &Path, moved: &Path, save: Option<&Path>, number: usize) -> Result<()> {
+    let (fixed, moved) = (read(fixed)?, read(moved)?);
+    let start = Instant::now();
+    let standing = |cloud: &Cloud| {
+        let points = cloud.points.iter();
+        let points = points.map(|p| (p.position.cast(), p.to_scanner.cast()));
+        let markers = cloud.markers.iter().map(|m| m.cast());
+        Standing::new(&[(points.collect(), markers.collect())])
+    };
+    let found = alignment::places(&standing(&moved)?, &standing(&fixed)?);
+    let found = found.context("the scans were not aligned")?;
+    println!("Found in {:.2} s", start.elapsed().as_secs_f64());
+    for (place, number) in found.iter().zip(1..) {
+        print!("{number}: {}. ", stance_name(place.stance));
+        describe(&place.fit);
+    }
+    if let (Some(path), Some(place)) = (save, found.get(number.saturating_sub(1))) {
+        save_both(path, &fixed.points, &moved.points, &place.fit)?;
+    }
+    Ok(())
+}
+
+pub fn stance_name(stance: Stance) -> &'static str {
+    match stance {
+        Stance::Same => "Standing as in the first scan",
+        Stance::TurnedOver => "Turned over",
+        Stance::OnItsSide => "On its side",
+        Stance::Unknown => "Way of standing unknown",
+    }
+}
+
+fn read(path: &Path) -> Result<Cloud> {
+    read_ply(path).with_context(|| format!("could not read {}", path.display()))
 }
 
 fn surface(points: &[CloudPoint]) -> Result<Surface, AlignError> {

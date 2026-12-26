@@ -5,6 +5,7 @@ mod balance;
 mod by_points;
 mod nearest;
 mod own_axes;
+mod places;
 mod refine;
 mod rough;
 mod surface;
@@ -15,14 +16,17 @@ use nalgebra::Isometry3;
 use thiserror::Error;
 
 pub use balance::balance;
-pub use by_points::{Match, align_by_points};
+pub use by_points::{Match, align_by_points, choose_by_points};
 pub use own_axes::{Base, Evidence, OwnAxes, own_axes};
+pub use places::{PossiblePlace, Stance, Standing, places};
 pub use surface::Surface;
 
 use refine::Fit;
 
 /// Less shared surface than this can be a coincidence.
 const MIN_OVERLAP: f64 = 0.5;
+/// How many of the best places are fitted in detail.
+const PLACES: usize = 12;
 /// Another place with this share of the best one's overlap could be right too.
 const RIVAL_SHARE: f64 = 0.8;
 /// At least this share of the surface must stand in the way of every small
@@ -62,12 +66,9 @@ pub enum AlignError {
     UnknownDirections,
     #[error("the scans share too little surface: {:.0}%", .0.overlap * 100.0)]
     TooLittleShared(Box<Alignment>),
-    #[error(
-        "the object can slide or turn without changing its shape, so its place is not certain; \
-         stick markers on it"
-    )]
+    #[error("the object can slide or turn without changing its shape, so its place is not certain")]
     CanSlide(Box<Alignment>),
-    #[error("the object fits in more than one place; stick markers on it")]
+    #[error("the object fits in more than one place")]
     MoreThanOnePlace(Box<[Alignment; 2]>),
     #[error("the three points are too close to one line; choose them further apart")]
     ClicksInLine,
@@ -78,7 +79,7 @@ pub enum AlignError {
 /// Finds the place of `moved` on `fixed`, from any starting position.
 pub fn align(moved: &Surface, fixed: &Surface) -> Result<Alignment, AlignError> {
     let mut fits: Vec<Fit> = Vec::new();
-    for fit in rough::places(moved, fixed) {
+    for fit in rough::places(moved, fixed, PLACES) {
         if !fits.iter().any(|known| known.is_same_place(&fit, moved)) {
             fits.push(fit);
         }

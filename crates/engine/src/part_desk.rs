@@ -7,7 +7,9 @@ use std::thread;
 
 use fusion::{Cloud, CloudPoint, Extent};
 use nalgebra::Isometry3;
-use part::{Base, Evidence, Match, Merge, OwnAxes, Part, PartError, Placed, Scan};
+use part::{
+    AlignError, Base, Evidence, Match, Merge, OwnAxes, Part, PartError, Placed, PossiblePlace, Scan,
+};
 
 use crate::{EngineError, Notice, PartCommand, Refusal, Wake};
 
@@ -25,6 +27,7 @@ pub struct NewScan {
 enum Task {
     Add(NewScan),
     AddByPoints(NewScan, [Match; 3]),
+    AddAt(NewScan, Isometry3<f64>),
     Remove { names: Vec<String>, and_merge: bool },
     Merge(Merge),
     DeleteMerge,
@@ -46,8 +49,12 @@ pub enum News {
     Merged(Option<Body>),
     /// A scan that is not in the part yet, to click on.
     ToClick(NewScan, Cloud),
-    /// The scan is in the part now.
+    /// Where a scan fits that has no place yet. At least one, the likeliest first.
+    Places(NewScan, Cloud, Vec<PossiblePlace>),
+    /// The scan has its place in the part now.
     Added(Placed),
+    /// The scan is in the part and waits for a place. This is the part's own copy.
+    Waits(NewScan),
     /// The part has other axes, so all clouds that follow are in new places.
     /// `None` for the axes of its first scan.
     Turned(Option<OwnAxes>),
@@ -68,6 +75,7 @@ pub struct Desk {
     part: Option<Part>,
     /// As they were before the running work.
     scans: Vec<Scan>,
+    waiting: Vec<NewScan>,
     own_axes: Option<Isometry3<f64>>,
     merge: Option<Merge>,
     work: Option<Receiver<Message>>,
@@ -80,6 +88,7 @@ impl Desk {
             folder: None,
             part: None,
             scans: Vec::new(),
+            waiting: Vec::new(),
             own_axes: None,
             merge: None,
             work: None,
@@ -99,6 +108,11 @@ impl Desk {
         &self.scans
     }
 
+    /// Scans of the part that have no place yet.
+    pub fn waiting(&self) -> &[NewScan] {
+        &self.waiting
+    }
+
     /// Moves the part from the axes of its first scan to its own.
     pub fn own_axes(&self) -> Option<Isometry3<f64>> {
         self.own_axes
@@ -116,9 +130,11 @@ impl Desk {
             return Err(Refusal::NoPart);
         }
         let is_missing = match command {
-            PartCommand::Merge(_) | PartCommand::AlignOrigin | PartCommand::AddByPoints(..) => {
-                self.scans.is_empty().then_some(Refusal::NoScans)
-            }
+            PartCommand::Merge(_)
+            | PartCommand::AlignOrigin
+            | PartCommand::AddByPoints(..)
+            | PartCommand::FindPlaces(_)
+            | PartCommand::AddAt(..) => self.scans.is_empty().then_some(Refusal::NoScans),
             PartCommand::DeleteMerge => self.merge.is_none().then_some(Refusal::NotMerged),
             PartCommand::ResetOrigin => self.own_axes.is_none().then_some(Refusal::NoOwnAxes),
             PartCommand::Open(_)
@@ -136,6 +152,8 @@ impl Desk {
             PartCommand::Open(folder) => self.open(folder),
             PartCommand::Close => self.close(),
             PartCommand::ReadToClick(scan) => self.read_to_click(scan),
+            PartCommand::FindPlaces(scan) => self.find_places(scan),
+            PartCommand::AddAt(scan, place) => self.start(Task::AddAt(scan, place)),
             PartCommand::AddScan(scan) => self.start(Task::Add(scan)),
             PartCommand::AddByPoints(scan, matches) => self.start(Task::AddByPoints(scan, matches)),
             PartCommand::RemoveScans { names, and_merge } => {
@@ -168,6 +186,7 @@ impl Desk {
     ) {
         self.part = None;
         self.scans.clear();
+        self.waiting.clear();
         self.own_axes = None;
         self.merge = None;
         self.folder = Some(folder.clone());
@@ -185,6 +204,7 @@ impl Desk {
     fn close(&mut self) {
         self.part = None;
         self.scans.clear();
+        self.waiting.clear();
         self.own_axes = None;
         self.merge = None;
         self.folder = None;
@@ -217,6 +237,25 @@ impl Desk {
         });
     }
 
+    fn find_places(&mut self, scan: NewScan) {
+        let Some(part) = self.part.take() else {
+            return;
+        };
+        self.run(move |report| {
+            let find = || {
+                let cloud = fusion::read_ply(&scan.file).map_err(|source| EngineError::Cloud {
+                    path: scan.file.clone(),
+                    source,
+                })?;
+                let places = part.places(&cloud)?;
+                report(News::Places(scan, cloud, places));
+                Ok(String::new())
+            };
+            let result = find();
+            (Some(part), result)
+        });
+    }
+
     /// The next news from the running work.
     pub(crate) fn next_news(&mut self) -> Option<News> {
         let notice = match self.work.as_ref()?.try_recv() {
@@ -224,6 +263,8 @@ impl Desk {
             Ok(Message::Done(part, result)) => {
                 let scans = part.as_ref().map(|p| p.scans().to_vec());
                 self.scans = scans.unwrap_or_default();
+                let waiting = part.as_ref().map(waiting);
+                self.waiting = waiting.unwrap_or_default();
                 self.own_axes = part.as_ref().and_then(Part::own_axes);
                 self.merge = part.as_ref().and_then(Part::merge);
                 if part.is_none() {
@@ -240,6 +281,7 @@ impl Desk {
             Err(TryRecvError::Disconnected) => {
                 self.part = None;
                 self.scans.clear();
+                self.waiting.clear();
                 self.folder = None;
                 let problem = "The calculations stopped early. Open the part again.";
                 Some(Notice::Problem(problem.to_owned()))
@@ -278,15 +320,15 @@ fn perform(part: &mut Part, task: Task, report: Report) -> Result<String> {
     let done = match task {
         Task::Add(NewScan { file, name }) => {
             let placed = part.add(&file, &name)?;
-            let text = added(&name, &placed);
-            report(News::Added(placed));
-            text
+            tell_added(part, name, placed, report)
         }
         Task::AddByPoints(NewScan { file, name }, matches) => {
             let placed = part.add_by_points(&file, &name, &matches)?;
-            let text = added(&name, &placed);
-            report(News::Added(placed));
-            text
+            tell_added(part, name, placed, report)
+        }
+        Task::AddAt(NewScan { file, name }, place) => {
+            let placed = part.add_at(&file, &name, &place)?;
+            tell_added(part, name, placed, report)
         }
         Task::Remove { names, and_merge } => {
             let kept = part.remove(&names, and_merge)?;
@@ -325,6 +367,30 @@ fn perform(part: &mut Part, task: Task, report: Report) -> Result<String> {
             source: Box::new(error),
         })?;
     Ok(done)
+}
+
+fn waiting(part: &Part) -> Vec<NewScan> {
+    let waiting = part.waiting().into_iter();
+    waiting.map(|(name, file)| NewScan { file, name }).collect()
+}
+
+/// Returns the text about it.
+fn tell_added(part: &Part, name: String, placed: Placed, report: Report) -> String {
+    let text = added(&name, &placed);
+    let waiting = waiting(part).into_iter().find(|scan| scan.name == name);
+    report(match waiting {
+        Some(scan) => News::Waits(scan),
+        None => News::Added(placed),
+    });
+    text
+}
+
+fn waits(name: &str, why: &AlignError) -> String {
+    let next = match why {
+        AlignError::TooLittleShared(_) => "Click 3 points on both, or scan it from more sides.",
+        _ => "Choose one of its possible places, or click 3 points on both.",
+    };
+    format!("{name} is saved in the part, but it has no place yet: {why}. {next}")
 }
 
 fn removed(names: &[String], kept: &[PathBuf], and_merge: bool) -> String {
@@ -369,6 +435,8 @@ fn describe_origin(found: &OwnAxes) -> String {
 fn added(name: &str, placed: &Placed) -> String {
     let (how, fit) = match placed {
         Placed::First => return format!("Added {name}. The next scans are placed on it."),
+        Placed::Waiting(why) => return waits(name, why),
+        Placed::Chosen(fit) => ("your choice".to_owned(), fit),
         Placed::ByMarkers(count, fit) => (format!("{count} markers on the plate"), fit),
         Placed::ByShape(fit) => ("its shape".to_owned(), fit),
         Placed::ByPoints(fit) => ("your points and its shape".to_owned(), fit),
@@ -533,6 +601,64 @@ mod tests {
         assert!(text(0.001).contains("only right if the part was not moved"));
         assert!(!text(0.2).contains("only right"));
         assert!(!added("a", &Placed::ByShape(fit(0.2))).contains("only right"));
+    }
+
+    /// Looks the same after a half turn around z.
+    fn save_twofold(path: &Path, at: Isometry3<f32>) {
+        let half = path.with_extension("half");
+        save_lump(&half, Isometry3::identity(), |_| true);
+        let half = fusion::read_ply(&half).unwrap().points;
+        let half = half.into_iter().filter(|p| p.position.x > 0.0);
+        let turned = at * Isometry3::rotation(Vector3::z() * std::f32::consts::PI);
+        let points = half.flat_map(|point| {
+            [at, turned].map(|at| CloudPoint {
+                position: at * point.position,
+                to_scanner: at * point.to_scanner,
+                ..point
+            })
+        });
+        fusion::write_ply(path, &points.collect::<Vec<_>>(), &[]).unwrap();
+    }
+
+    #[test]
+    fn a_scan_without_a_certain_place_waits_until_one_is_chosen() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = |name: &str| folder.path().join(name);
+        let lying = Isometry3::new(Vector3::new(5.0, 8.0, 30.0), Vector3::new(1.5, 0.3, 0.0));
+        save_twofold(&file("a.ply"), Isometry3::identity());
+        save_twofold(&file("b.ply"), lying);
+        let new = |name: &str| NewScan {
+            file: file(&format!("{name}.ply")),
+            name: name.to_owned(),
+        };
+        let mut desk = Desk::new(Arc::new(|| {}));
+        let mut notice = None;
+        desk.create(file("part"), new("a"));
+        finish(&mut desk, &mut notice);
+        desk.start(Task::Add(new("b")));
+        let news = finish(&mut desk, &mut notice);
+        assert_eq!(scan_names(&news), ["a"]);
+        let Some(News::Waits(waiting)) = news.first() else {
+            panic!("it should wait");
+        };
+        assert_eq!(desk.waiting(), std::slice::from_ref(waiting));
+        assert!(matches!(
+            notice.as_ref(),
+            Some(Notice::Done(text)) if text.starts_with("b is saved in the part")
+        ));
+
+        desk.find_places(waiting.clone());
+        let news = finish(&mut desk, &mut notice);
+        let [News::Places(_, _, places)] = &news[..] else {
+            panic!("no places");
+        };
+        assert_eq!(places.len(), 2);
+        assert_eq!(desk.scans().len(), 1, "nothing has changed");
+        desk.start(Task::AddAt(waiting.clone(), places[1].fit.motion));
+        let news = finish(&mut desk, &mut notice);
+        assert!(matches!(news[0], News::Added(Placed::Chosen(_))));
+        assert_eq!(scan_names(&news), ["a", "b"]);
+        assert!(desk.waiting().is_empty());
     }
 
     #[test]

@@ -48,6 +48,7 @@ impl From<OldTree> for Tree {
             to_axes: old.to_axes,
             merge: old.merge,
             scans,
+            waiting: Vec::new(),
         }
     }
 }

@@ -2,19 +2,20 @@
 //! (story A-08). What is in the part comes from the engine's [`Desk`].
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Stroke, Ui};
 use engine::library::{self, Entry, Kind};
 use engine::{Adding, Desk, NewScan, News, Notice, PartCommand};
 use nalgebra::{Isometry3, Point3, Vector2};
-use part::{Merge, Spacing};
+use part::{Merge, PossiblePlace, Spacing};
 use rayon::prelude::*;
 use solidcraft_theme::Tokens;
 use solidcraft_ui_kit::{self as ui_kit, Button};
 
 use crate::browser_panel::{CloudEntry, Feature, Item, Line};
 use crate::camera::{Camera, Side as View};
+use crate::choosing::{Choosing, Pressed};
 use crate::cloud_look::{Axis, CloudLook, Coloring};
 use crate::cloud_view::{Place, TooManyPoints, Uploader};
 use crate::commands::{BodyId, Placing};
@@ -79,6 +80,8 @@ enum Ready {
     Scans(Vec<(String, Drawing)>),
     Merged(Option<Drawing>),
     ToClick(NewScan, Drawing),
+    Places(NewScan, Drawing, Vec<PossiblePlace>),
+    Waits(NewScan),
     Added,
     Turned,
 }
@@ -94,6 +97,8 @@ fn prepare(news: News) -> Option<Ready> {
             Ready::Merged(body.map(|body| Drawing::new(&body.cloud, body.spacing)))
         }
         News::ToClick(scan, cloud) => Ready::ToClick(scan, Drawing::new(&cloud, 0.0)),
+        News::Places(scan, cloud, places) => Ready::Places(scan, Drawing::new(&cloud, 0.0), places),
+        News::Waits(scan) => Ready::Waits(scan),
         News::Added(_) => Ready::Added,
         News::Turned(_) => Ready::Turned,
         News::Done(_) => return None,
@@ -125,6 +130,7 @@ pub struct PartPanel {
     /// A scan is being added now.
     is_adding: bool,
     clicking: Option<Clicking>,
+    choosing: Option<Choosing>,
     rolled_back: Option<RolledBack>,
 }
 
@@ -148,6 +154,7 @@ impl PartPanel {
             spacing: Spacing::default().millimetres(),
             is_adding: false,
             clicking: None,
+            choosing: None,
             rolled_back: None,
         }
     }
@@ -159,11 +166,13 @@ impl PartPanel {
 
     /// Whether the part can be changed now.
     pub fn is_free(&self, desk: &Desk) -> bool {
-        desk.folder().is_some() && !self.is_working(desk) && self.clicking.is_none()
+        desk.folder().is_some() && !self.is_working(desk) && !self.is_placing()
     }
 
-    pub fn is_clicking(&self) -> bool {
-        self.clicking.is_some()
+    /// Whether the view is for placing a scan now: three points are clicked, or one of
+    /// the possible places is chosen.
+    pub fn is_placing(&self) -> bool {
+        self.clicking.is_some() || self.choosing.is_some()
     }
 
     pub fn has_merged_body(&self) -> bool {
@@ -215,6 +224,18 @@ impl PartPanel {
         let name = file.file_stem().unwrap_or_default();
         self.name = name.to_string_lossy().into_owned();
         self.chosen = Some(file);
+    }
+
+    /// The form for adding has this scan of the part, which has no place yet.
+    pub fn choose_waiting(&mut self, desk: &Desk, name: &str) {
+        if let Some(scan) = desk.waiting().iter().find(|scan| scan.name == name) {
+            self.choose(scan.clone());
+        }
+    }
+
+    fn choose(&mut self, scan: NewScan) {
+        self.name = scan.name;
+        self.chosen = Some(scan.file);
     }
 
     /// A scan was just saved, and perhaps the engine adds it already.
@@ -318,6 +339,7 @@ impl PartPanel {
         self.is_merged_visible = false;
         self.is_folder_visible = true;
         self.clicking = None;
+        self.choosing = None;
         self.rolled_back = None;
         self.is_new_view = true;
         self.is_just_opened = true;
@@ -333,6 +355,10 @@ impl PartPanel {
 
     /// Shows what is ready by now.
     pub fn show_ready(&mut self, uploader: &Uploader) {
+        if let Some(Err(problem)) = self.choosing.as_mut().map(|c| c.follow(uploader)) {
+            self.notice = Some(Notice::Problem(problem.to_string()));
+            self.choosing = None;
+        }
         while let Some(ready) = self.preparing.next() {
             let problem = match ready {
                 Ok(Some(ready)) => self.show(ready, uploader).err().map(|e| e.to_string()),
@@ -402,8 +428,23 @@ impl PartPanel {
                     picks: Picks::default(),
                 });
             }
+            Ready::Places(scan, drawing, places) => {
+                self.show_scans();
+                let look = CloudLook::single(NEW_SCAN_COLOR);
+                let choosing = Choosing::new(uploader, scan, drawing, places, look)?;
+                self.choosing = Some(choosing);
+                self.show_all();
+            }
+            Ready::Waits(scan) => {
+                if let Some(clicking) = &mut self.clicking {
+                    // The next try is with the part's own copy.
+                    clicking.scan = scan.clone();
+                }
+                self.choose(scan);
+            }
             Ready::Added => {
                 self.clicking = None;
+                self.choosing = None;
                 self.chosen = None;
                 self.name.clear();
             }
@@ -483,7 +524,7 @@ impl PartPanel {
 
     pub fn cloud(&mut self, id: &BodyId) -> Option<&mut Shown> {
         match id {
-            BodyId::Scan => None,
+            BodyId::Scan | BodyId::Waiting(_) => None,
             BodyId::Merged => self.merged.as_mut(),
             BodyId::OfPart(name) => {
                 let mut scans = self.scans.iter_mut();
@@ -502,12 +543,17 @@ impl PartPanel {
             name: scan.name.clone(),
             is_visible: !self.hidden.contains(&scan.name),
         });
+        let waiting = desk.waiting().iter().map(|scan| CloudEntry {
+            id: BodyId::Waiting(scan.name.clone()),
+            name: format!("{} (no place yet)", scan.name),
+            is_visible: false,
+        });
         let merged = self.has_merged_body().then(|| CloudEntry {
             id: BodyId::Merged,
             name: "Merged Body".to_owned(),
             is_visible: self.is_merged_visible,
         });
-        scans.chain(merged).collect()
+        scans.chain(waiting).chain(merged).collect()
     }
 
     /// The point clouds of the part that can be shown now.
@@ -552,27 +598,43 @@ impl PartPanel {
         placing: Placing,
     ) -> Option<Placing> {
         let mut other = None;
+        let waiting = desk.waiting().iter();
+        let waiting = waiting.map(|scan| (scan.name.as_str(), scan.file.as_path()));
+        let files: Vec<_> = waiting
+            .chain(scans.iter().map(|e| (e.name.as_str(), e.path.as_path())))
+            .collect();
         ui.add_enabled_ui(self.is_free(desk), |ui| {
             let is_changed = ui_kit::row(ui, "Saved Scan", |ui| {
-                forms::file_choice(ui, "scan to add", scans, &mut self.chosen)
+                forms::file_choice(ui, "scan to add", &files, &mut self.chosen)
             });
             if is_changed {
                 match self.chosen.take() {
-                    Some(file) => self.suggest(file),
+                    Some(file) => match self.waiting_at(desk, &file) {
+                        Some(scan) => self.choose(scan),
+                        None => self.suggest(file),
+                    },
                     None => self.name.clear(),
                 }
             }
-            ui_kit::text_row(ui, "Name", &mut self.name, "Name in the part");
+            let chosen = self.chosen.as_deref();
+            let is_named = chosen.is_some_and(|file| self.waiting_at(desk, file).is_some());
+            ui.add_enabled_ui(!is_named, |ui| {
+                ui_kit::text_row(ui, "Name", &mut self.name, "Name in the part");
+            });
             other = forms::choice(ui, "Align By", placing, &Placing::ALL, Placing::name);
         });
         forms::note(
             ui,
             match placing {
-                Placing::ByShape => {
+                Placing::Automatic => {
                     "Finds its place by the markers on the plate and by its shape. You may move \
                      the part between scans."
                 }
-                Placing::ByPoints => {
+                Placing::Places => {
+                    "For a part that looks the same from several sides, such as a profile: shows \
+                     every place where the scan fits, and you choose the right one."
+                }
+                Placing::ThreePoints => {
                     "When it finds no place by itself: click the same three places on the new \
                      scan and on the part. They are asked for after OK."
                 }
@@ -581,14 +643,21 @@ impl PartPanel {
         other
     }
 
+    /// The scan of the part without a place that has this file.
+    fn waiting_at(&self, desk: &Desk, file: &Path) -> Option<NewScan> {
+        let mut waiting = desk.waiting().iter();
+        waiting.find(|scan| scan.file == file).cloned()
+    }
+
     /// Adds the chosen scan. `None` until everything is filled in.
     pub fn add_command(&self, desk: &Desk, placing: Placing) -> Option<PartCommand> {
         let scan = self.new_scan().filter(|_| self.is_free(desk))?;
         match placing {
-            Placing::ByShape => Some(PartCommand::AddScan(scan)),
-            // There must be something to click on.
-            Placing::ByPoints if desk.scans().is_empty() => None,
-            Placing::ByPoints => Some(PartCommand::ReadToClick(scan)),
+            Placing::Automatic => Some(PartCommand::AddScan(scan)),
+            // There must be something to fit it to.
+            Placing::Places | Placing::ThreePoints if desk.scans().is_empty() => None,
+            Placing::Places => Some(PartCommand::FindPlaces(scan)),
+            Placing::ThreePoints => Some(PartCommand::ReadToClick(scan)),
         }
     }
 
@@ -623,7 +692,7 @@ impl PartPanel {
         Some(PartCommand::Merge(Merge { spacing }))
     }
 
-    /// The 3D view. Two beside each other while places are clicked.
+    /// The 3D view. Two beside each other while three points are clicked.
     pub fn view(
         &mut self,
         ui: &mut Ui,
@@ -632,7 +701,7 @@ impl PartPanel {
         mouse: Mouse,
         guides: Guides,
     ) -> Option<PartCommand> {
-        if self.clicking.is_none() {
+        if !self.is_placing() {
             self.part_view(ui, desk, area, mouse, guides);
             return None;
         }
@@ -641,8 +710,12 @@ impl PartPanel {
         ui.painter().rect_filled(bar, 0.0, Tokens::get().panel);
         let inside = egui::UiBuilder::new().max_rect(bar.shrink(6.0));
         let command = ui
-            .scope_builder(inside, |ui| self.click_bar(ui, desk))
+            .scope_builder(inside, |ui| self.placing_bar(ui, desk))
             .inner;
+        if self.clicking.is_none() {
+            self.part_view(ui, desk, area, mouse, guides);
+            return command;
+        }
         ui.painter().rect_filled(area, 0.0, Color32::BLACK);
         let width = (area.width() - GAP) / 2.0;
         let half = |left: f32| {
@@ -652,6 +725,21 @@ impl PartPanel {
         self.new_scan_view(ui, half(area.left()), mouse);
         self.part_view(ui, desk, half(area.right() - width), mouse, Guides::NONE);
         command
+    }
+
+    fn placing_bar(&mut self, ui: &mut Ui, desk: &Desk) -> Option<PartCommand> {
+        let is_free = !self.is_working(desk);
+        let Some(choosing) = &mut self.choosing else {
+            return self.click_bar(ui, desk);
+        };
+        match choosing.bar(ui, is_free) {
+            Pressed::Nothing => None,
+            Pressed::Use(command) => Some(command),
+            Pressed::Cancel => {
+                self.choosing = None;
+                None
+            }
+        }
     }
 
     fn click_bar(&mut self, ui: &mut Ui, desk: &Desk) -> Option<PartCommand> {
@@ -703,7 +791,8 @@ impl PartPanel {
 
     fn part_view(&mut self, ui: &mut Ui, desk: &Desk, area: Rect, mouse: Mouse, guides: Guides) {
         let mut camera = self.camera;
-        let clouds: Vec<_> = self.visible().collect();
+        let new = self.choosing.iter().map(Choosing::shown);
+        let clouds: Vec<_> = self.visible().chain(new).collect();
         let is_empty = clouds.iter().all(|shown| shown.cloud.is_empty());
         let scene = Scene {
             place: Place::Main,

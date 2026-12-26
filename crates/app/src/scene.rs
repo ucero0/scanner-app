@@ -45,6 +45,17 @@ impl Drawing {
             has_colors: cloud.colors.is_some(),
         }
     }
+
+    pub fn moved(&self, motion: &Isometry3<f32>) -> Self {
+        let dots = self.dots.par_iter().map(|dot| dot.moved(motion));
+        let dots: Vec<_> = dots.collect();
+        let positions: Vec<_> = dots.iter().map(|dot| Point3::from(dot.position)).collect();
+        Self {
+            extent: Extent::new(positions.iter()),
+            has_colors: self.has_colors,
+            dots,
+        }
+    }
 }
 
 /// A point cloud on the graphics card, and here to click on and to count.

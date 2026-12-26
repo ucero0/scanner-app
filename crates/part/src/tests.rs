@@ -262,8 +262,9 @@ fn clicked_points_place_a_scan_that_shares_little() {
     keep(&upper, &|z| z > -4.0, rest);
     keep(&lower, &|z| z < 5.0, lying);
     part.add(&upper, "upper").unwrap();
-    let result = part.add(&lower, "lower");
-    assert!(matches!(result, Err(PartError::NotAligned(_))));
+    let result = part.add(&lower, "lower").unwrap();
+    assert!(matches!(result, Placed::Waiting(_)), "{result:?}");
+    let (_, lower) = part.waiting().remove(0);
 
     let middle = lump().into_iter().filter(|p| p.position.z.abs() < 2.0);
     let middle: Vec<_> = middle.map(|p| p.position.cast::<f64>()).collect();
@@ -394,7 +395,7 @@ fn explains_what_is_wrong() {
         fs::write(&path, bad).unwrap();
         assert!(matches!(open(), PartError::Damaged { .. }));
     }
-    fs::write(&path, good.replace("version = 2", "version = 3")).unwrap();
+    fs::write(&path, good.replace("version = 2", "version = 4")).unwrap();
     assert!(matches!(open(), PartError::Newer));
 }
 
@@ -536,4 +537,126 @@ fn a_part_from_before_the_merge_feature_is_still_merged() {
     fs::copy(&scan, desk.part().join(COMBINED_FILE)).unwrap();
     let part = Part::open(&desk.part()).unwrap();
     assert_eq!(part.merge(), Some(Merge::default()));
+}
+
+/// What a scanner sees of a square bar that stands on the plate, with its markers.
+fn save_bar(path: &Path, at: Isometry3<f64>) {
+    let steps = |length: f32| (0..=(length / 0.4) as i16).map(|i| f32::from(i) * 0.4);
+    let mut points = Vec::new();
+    let mut add = |position: [f32; 3], to_scanner: Vector3<f32>| {
+        let (position, to_scanner) = (Point3::from(position), to_scanner);
+        let at = at.cast::<f32>();
+        points.push(CloudPoint {
+            position: at * position,
+            frame: 0,
+            distance: 0.0,
+            to_scanner: at * to_scanner,
+        });
+    };
+    for x in steps(20.0).map(|x| x - 10.0) {
+        for y in steps(20.0).map(|y| y - 10.0) {
+            add([x, y, 40.0], Vector3::z());
+        }
+        for z in steps(39.0).map(|z| z + 1.0) {
+            add([x, -10.0, z], -Vector3::y());
+            add([x, 10.0, z], Vector3::y());
+            add([-10.0, x, z], -Vector3::x());
+            add([10.0, x, z], Vector3::x());
+        }
+    }
+    let on_plate = |m: Point3<f32>| at.cast() * Point3::new(m.x, m.y, 0.0);
+    // Others than in the scan before, so that they don't join the two.
+    let markers = markers().into_iter().map(on_plate).take(8);
+    write_ply(path, &points, &markers.collect::<Vec<_>>()).unwrap();
+}
+
+/// The bug report: an aluminium profile, scanned standing on either end, was not
+/// kept at all.
+#[test]
+fn a_part_that_fits_in_several_places_waits_until_one_is_chosen() {
+    let desk = Desk::new();
+    let [first, second] = ["first", "second"].map(|n| desk.folder.path().join(n));
+    save_bar(&first, Isometry3::identity());
+    save_bar(&second, motion([0.0, 0.0, 0.4], [7.0, -4.0, 0.0]));
+    let mut part = Part::new(&desk.part());
+    part.add(&first, "first").unwrap();
+    assert_eq!(part.tree.version(), 2, "older versions can read it");
+    // The plate has the same markers, but the bar was moved on it.
+    let mut cloud = read(&second).unwrap();
+    cloud.markers.rotate_left(1);
+    cloud.markers.iter_mut().for_each(|m| m.x *= 1.3);
+    write_ply(&second, &cloud.points, &cloud.markers).unwrap();
+
+    let placed = part.add(&second, "second").unwrap();
+    assert!(matches!(placed, Placed::Waiting(_)), "{placed:?}");
+    let mut part = Part::open(&desk.part()).unwrap();
+    assert_eq!(part.scans().len(), 1, "not among those with a place");
+    assert_eq!(part.placed_scans().unwrap().len(), 1);
+    let again = part.add(&second, "second");
+    assert!(matches!(again, Err(PartError::NameTaken(_))), "{again:?}");
+    let (name, copy) = part.waiting().remove(0);
+    assert_eq!(name, "second");
+    // Still uncertain, and it still waits.
+    assert!(matches!(
+        part.add(&copy, &name),
+        Err(PartError::NotAligned(_))
+    ));
+
+    let places = part.places(&cloud).unwrap();
+    assert_eq!(places.len(), 8);
+    assert_eq!(places[0].stance, Stance::TurnedOver);
+    let placed = part.add_at(&copy, &name, &places[0].fit.motion).unwrap();
+    assert!(matches!(placed, Placed::Chosen(_)), "{placed:?}");
+    assert!(part.waiting().is_empty());
+    let part = Part::open(&desk.part()).unwrap();
+    let place = part.scans()[1].to_part.0;
+    assert!(
+        (place.inverse() * places[0].fit.motion)
+            .translation
+            .vector
+            .norm()
+            < 1e-9
+    );
+    assert_eq!(fs::read_dir(desk.part().join("scans")).unwrap().count(), 2);
+}
+
+#[test]
+fn rough_clicks_choose_one_of_the_places() {
+    let desk = Desk::new();
+    let [first, second] = ["first", "second"].map(|n| desk.folder.path().join(n));
+    save_bar(&first, Isometry3::identity());
+    save_bar(&second, Isometry3::identity());
+    let mut part = Part::new(&desk.part());
+    part.add(&first, "first").unwrap();
+    let over = motion([std::f64::consts::PI, 0.0, 0.0], [0.0, 0.0, 40.0]);
+    let corners = [[10.0, -10.0, 5.0], [10.0, 10.0, 35.0], [-10.0, 10.0, 5.0]];
+    let slips = [[0.0, 5.0, 3.0], [0.0, -4.0, -4.0], [3.0, 0.0, 6.0]];
+    let matches = [0, 1, 2].map(|i| {
+        let corner = Point3::from(corners[i]);
+        [corner, over * corner + Vector3::from(slips[i])]
+    });
+    let placed = part.add_by_points(&second, "second", &matches).unwrap();
+    assert!(matches!(placed, Placed::ByPoints(_)), "{placed:?}");
+    let found = part.scans()[1].to_part.0;
+    let far = Point3::new(10.0, 10.0, 40.0);
+    assert!((found * far - over * far).norm() < 0.1, "{found}");
+}
+
+#[test]
+fn a_waiting_scan_can_be_taken_out() {
+    let desk = Desk::new();
+    let [first, second] = ["first", "second"].map(|n| desk.folder.path().join(n));
+    save_bar(&first, Isometry3::identity());
+    save_bar(&second, motion([0.0, 0.0, 0.4], [7.0, -4.0, 9.0]));
+    let mut part = Part::new(&desk.part());
+    part.add(&first, "first").unwrap();
+    let mut cloud = read(&second).unwrap();
+    cloud.markers.clear();
+    write_ply(&second, &cloud.points, &[]).unwrap();
+    let placed = part.add(&second, "second").unwrap();
+    assert!(matches!(placed, Placed::Waiting(_)), "{placed:?}");
+    let kept = part.remove(&["second".to_owned()], false).unwrap();
+    assert!(kept[0].is_file());
+    assert!(part.waiting().is_empty());
+    assert_eq!(part.scans().len(), 1);
 }

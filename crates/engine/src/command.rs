@@ -5,6 +5,7 @@ use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
 use device_api::{FullFieldBrightness, LaserPattern, Surface};
+use nalgebra::Isometry3;
 use part::{Match, Merge};
 use scanning::{DistanceRange, ScanSettings};
 use thiserror::Error;
@@ -166,11 +167,17 @@ pub enum PartCommand {
     /// Opens a part, or starts an empty one that is written with its first scan.
     Open(PathBuf),
     Close,
-    /// Finds the place of the scan by its markers and its shape.
+    /// Finds the place of the scan by its markers and its shape. Without a certain
+    /// place it waits in the part, and the other commands can place it.
     AddScan(NewScan),
     /// Reads a scan to click on. The part stays as it is.
     ReadToClick(NewScan),
     AddByPoints(NewScan, [Match; 3]),
+    /// Looks for every place where the scan fits. The part stays as it is.
+    FindPlaces(NewScan),
+    /// Adds the scan where this movement puts it on the shown part, one of those from
+    /// [`Self::FindPlaces`].
+    AddAt(NewScan, Isometry3<f64>),
     /// Takes out all these scans or none, and undoes the merge too if `and_merge`.
     RemoveScans {
         names: Vec<String>,
@@ -263,6 +270,8 @@ impl Command {
                 PartCommand::AddScan(_) => "part.add_scan",
                 PartCommand::ReadToClick(_) => "part.read_to_click",
                 PartCommand::AddByPoints(..) => "part.add_by_points",
+                PartCommand::FindPlaces(_) => "part.find_places",
+                PartCommand::AddAt(..) => "part.add_at",
                 PartCommand::RemoveScans { .. } => "part.remove_scan",
                 PartCommand::Merge(_) => "part.merge",
                 PartCommand::DeleteMerge => "part.delete_merge",
