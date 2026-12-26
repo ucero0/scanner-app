@@ -355,6 +355,7 @@ impl PartPanel {
                 self.is_new_view = true;
             }
             Ready::Scans(scans) => {
+                self.hide_merged(scans.iter().map(|(name, _)| name));
                 // The old ones are out of date, but not how they look.
                 for (name, shown) in self.scans.drain(..) {
                     self.looks.insert(BodyId::OfPart(name), shown.look);
@@ -408,6 +409,15 @@ impl PartPanel {
             }
         }
         Ok(())
+    }
+
+    /// Hides scans that just came, because the merged body on screen has them already.
+    fn hide_merged<'a>(&mut self, scans: impl Iterator<Item = &'a String>) {
+        if self.is_merged_visible {
+            let is_new = |name: &&String| self.scans.iter().all(|(known, _)| known != *name);
+            let new: Vec<_> = scans.filter(is_new).cloned().collect();
+            self.hidden.extend(new);
+        }
     }
 
     /// The clouds that are not hidden.
@@ -831,6 +841,19 @@ fn is_file_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_scan_does_not_cover_the_merged_body() {
+        let mut panel = PartPanel::new(egui::Context::default());
+        let scans = ["one".to_owned()];
+        panel.hide_merged(scans.iter());
+        assert!(panel.hidden.is_empty(), "separate scans are all visible");
+        panel.show_only(&BodyId::Merged);
+        panel.hide_merged(scans.iter());
+        assert!(panel.hidden.contains("one"));
+        panel.show_scans();
+        assert!(panel.hidden.is_empty());
+    }
 
     #[test]
     fn a_part_name_can_not_leave_its_folder() {

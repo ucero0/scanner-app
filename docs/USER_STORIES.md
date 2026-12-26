@@ -569,7 +569,7 @@ As a user, I want every scan and point cloud tool on one toolbar that works like
 - [x] It is tried in the real window with copies of a part and saved scans (2026-12-26): tooltip, menus, Edit Cloud, Open, Merge, Delete Merge, Take Out, the start of Align by 3 Points, Escape, and a narrow window. *With simulated clicks.*
 - [x] A scan with the scanner and the turntable is done with it: New Scan, Start, Pause, Resume, the end of the turn, and Merge Bodies. *One laser turn of 30 s on the bust, 2,863 of 2,863 frames placed, about 709,000 points (2026-12-26). With simulated clicks. The Save button itself was not pressed, because the dialog of U-15 saved the scan.*
 - [x] A turn in HD, Connect and Disconnect are tried from the toolbar with the real devices (2026-12-26).
-- [ ] Save and Stop Table are tried from the toolbar with the real devices.
+- [ ] Save and Stop Table are tried from the toolbar with the real devices. *Save works (2026-12-26). Stop Table is not tried yet.*
 
 ### U-15 🔨 P1: A question before closing
 As a user, I want a small window that asks me to save or not when I close the app, as in SolidCraft, instead of a text. *Asked for by the user on 2026-12-26.*
@@ -846,7 +846,8 @@ As a user, I want our Browser to be built like SolidCraft's, so that I find my s
 - [x] Saved scans, recordings and parts are in the Open card, not in the tree.
 - [x] The menu has Edit Point Cloud, Delete and Show/Hide. Delete only takes a scan out of the part and says that the saved file stays.
 - [x] The eye for the markers is on the View tab. The number of points and the colour are in the Edit card.
-- [x] It is tried in the real window with copies of a part and a saved scan, and with recordings (2026-12-26): the menu, the eyes, Save into a new part, a second scan with the part open, Delete, and changing between a saved scan, a recording and a part. *With simulated clicks; the files were opened by a test build, not picked in the lists of the Open card. Adding a second scan to a part and a scan with the scanner itself were not tried with the new tree.*
+- [x] It is tried in the real window with copies of a part and a saved scan, and with recordings (2026-12-26): the menu, the eyes, Save into a new part, a second scan with the part open, Delete, and changing between a saved scan, a recording and a part. *With simulated clicks; the files were opened by a test build, not picked in the lists of the Open card.*
+- [x] It is tried with the scanner (2026-12-26): a laser turn of 30 s with `part-1` open, then Stop and Save on the toolbar. *All 2,652 frames were placed. The scan became the second one of the part, placed by 30 markers, typically 0.007 mm from the first. Found and fixed: the new scan was drawn over the merged body, which has it already. Now it is added hidden while the merged body is on screen; tried with a recording.*
 
 ### J-06 ⬜ P1: Ask SolidCraft's makers
 As the owner, I want to know early whether they would accept a scanner, because this decides between joining their project and keeping a version of our own. *Their plan for "Scan to CAD" is [tangency-labs/solidcraft#8615](https://github.com/tangency-labs/solidcraft/issues/8615). It begins with a finished cloud; reading a scanner is not in it.*
