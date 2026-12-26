@@ -29,6 +29,16 @@ pub fn start() -> Result<()> {
     Ok(())
 }
 
+/// Also writes the message of a panic to the log, because a release has no
+/// terminal that shows it.
+pub fn keep_panics() {
+    let show = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        tracing::error!("{panic}");
+        show(panic);
+    }));
+}
+
 fn open(folder: &Path) -> std::io::Result<File> {
     fs::create_dir_all(folder)?;
     let path: PathBuf = folder.join(NAME);
