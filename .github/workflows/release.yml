@@ -1,4 +1,4 @@
-# Builds the app for Windows and publishes it as a GitHub release (story Q-04).
+# Builds the app for Windows and publishes it as a GitHub release (stories Q-01 and Q-04).
 #
 # A tag such as v0.1.0 starts it. The tag must match the version in Cargo.toml.
 # Started by hand, it does the same without publishing: a rehearsal.
@@ -71,7 +71,35 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
       - run: cargo install --locked cargo-about@$env:CARGO_ABOUT_VERSION --features cli
+      # Inno Setup, which makes the installer, is part of this Windows image.
       - run: ./packaging/package.ps1
+      - name: Try the installer
+        run: |
+          $setup = (Get-Item target/release-files/*-setup.exe).FullName
+          $app = "$env:LOCALAPPDATA/Programs/Scanner"
+          $work = "$env:RUNNER_TEMP\Wörk folder"
+          $silent = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          function Invoke-Setup($program, $options = @()) {
+              (Start-Process $program -ArgumentList ($silent + $options) -Wait -PassThru).ExitCode
+          }
+          if (Invoke-Setup $setup "/WORKFOLDER=`"$work`"") { throw 'Installing failed.' }
+          foreach ($file in 'scanner-app.exe', 'README.txt', 'THIRD-PARTY-LICENSES.txt', 'licences/winit/LICENSE') {
+              if (-not (Test-Path "$app/$file")) { throw "$file was not installed." }
+          }
+          if ((Get-Content -Raw "$app/work-folder.txt").Trim() -cne $work) { throw 'The work folder is wrong.' }
+          Set-Content "$work/scans/mine.ply" 'work'
+
+          # Like a running program, this file can't be written.
+          $running = [IO.File]::Open("$app/scanner-app.exe", 'Open', 'Read', 'Read')
+          $refused = Invoke-Setup $setup
+          $running.Close()
+          if (-not $refused) { throw 'A running app was replaced.' }
+
+          if (Invoke-Setup $setup) { throw 'Installing again failed.' }
+          if ((Get-Content -Raw "$app/work-folder.txt").Trim() -cne $work) { throw 'The work folder was forgotten.' }
+          if (Invoke-Setup "$app/unins000.exe") { throw 'Uninstalling failed.' }
+          if (Test-Path $app) { throw "Left behind: $(Get-ChildItem -Recurse -Name $app)" }
+          if (-not (Test-Path "$work/scans/mine.ply")) { throw 'Uninstalling deleted a scan.' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-files
