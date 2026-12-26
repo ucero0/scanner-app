@@ -21,8 +21,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  # Versions as in docs/TECH_STACK.md.
-  RUSTUP_TOOLCHAIN: 1.100.1
+  # As in docs/TECH_STACK.md. The Rust version is in rust-toolchain.toml.
   CARGO_ABOUT_VERSION: 0.9.3
 
 defaults:
@@ -57,7 +56,7 @@ jobs:
           $result = Install-WindowsFeature Server-Media-Foundation
           $result | Format-List Success, RestartNeeded, ExitCode
           if (-not (Test-Path "$env:SystemRoot/System32/mfplat.dll")) { throw 'Media Foundation is missing.' }
-      - run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component rustfmt,clippy
+      - run: rustup toolchain install
       - run: ./check.ps1
 
   package:
@@ -69,7 +68,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+      - run: rustup toolchain install
       - run: cargo install --locked cargo-about@$env:CARGO_ABOUT_VERSION --features cli
       # Inno Setup, which makes the installer, is part of this Windows image.
       - run: ./packaging/package.ps1

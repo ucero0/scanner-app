@@ -21,7 +21,7 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Each device
 
 | Tool | Version | Status on this PC |
 |---|---|---|
-| Rust (stable, `x86_64-pc-windows-msvc`) | 1.100.1 | Installed 2026-12-21 |
+| Rust (`x86_64-pc-windows-msvc`) | 1.99.1 | Pinned in `rust-toolchain.toml`; `rustup` installs it on the first build. It is SolidCraft's version and changes only together with it (J-01). The code should build from 1.98 on, as theirs |
 | Microsoft C++ build tools | 2022 | Present |
 | Git | 2.38.1 | Present |
 | GPU | RTX 2070 SUPER, 8 GB | Present |
@@ -53,7 +53,7 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Each device
 | Need | Library | Version | Notes |
 |---|---|---|---|
 | Window and controls | `eframe` / `egui` | 0.38.1 | Simple and suited to live data. SolidCraft's changed copy in `vendor/`, with `winit` 0.30.13, because the kit needs it |
-| Ribbon, tree, cards, theme | SolidCraft's `ui-kit`, `theme` and `ui-text` | 0.70.0 | Copied to `vendor/`, see [its README](../vendor/README.md). MIT or Apache 2.0 |
+| Ribbon, tree, cards, theme | SolidCraft's `ui-kit`, `theme` and `ui-text` | 0.73.0 | Copied to `vendor/`, see [its README](../vendor/README.md). MIT or Apache 2.0 |
 | Typefaces | IBM Plex Sans and Mono | – | In `crates/app/fonts/`. SIL Open Font Licence |
 | 3D view | `wgpu` | **30.x** | Shares the GPU with processing |
 | Opening files | Our own project screen | – | Main way to open scans (U-06) |
@@ -95,7 +95,7 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Each device
 
 | Need | Tool | Version | Notes |
 |---|---|---|---|
-| Build and publish | GitHub Actions, `windows-2025` | – | `.github/workflows/release.yml`, see [RELEASING.md](RELEASING.md). It uses the Rust version above: change both together |
+| Build and publish | GitHub Actions, `windows-2025` | – | `.github/workflows/release.yml`, see [RELEASING.md](RELEASING.md). It uses the Rust version in `rust-toolchain.toml` |
 | Licences of all libraries | `cargo-about` | 0.9.3 | Only for packaging, not part of the app. The version is also in the workflow |
 | Installer | Inno Setup | 6.7.1 | Part of GitHub's `windows-2025`, which decides the version. Only for packaging |
 

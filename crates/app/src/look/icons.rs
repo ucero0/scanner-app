@@ -206,14 +206,9 @@ const DRAWINGS: &[(&str, &str, &str)] = &[
         "<svg><path d='M8 44C16 24 26 18 34 20C44 22 50 30 56 44Z' fill='#4090e0'/><circle cx='16' cy='52' r='3.5' fill='currentColor'/><circle cx='28' cy='52' r='3.5' fill='currentColor'/><circle cx='40' cy='52' r='3.5' fill='currentColor'/><circle cx='52' cy='52' r='3.5' fill='currentColor'/><circle cx='10' cy='30' r='3.5' fill='currentColor'/><circle cx='18' cy='18' r='3.5' fill='currentColor'/><circle cx='48' cy='18' r='3.5' fill='currentColor'/></svg>",
     ),
     (
-        "part",
+        "component",
         "app",
-        "<svg><path d='M32 6L55 19L32 32L9 19Z' fill='#a0a0a0'/><path d='M9 19L32 32L32 58L9 45Z' fill='#4090e0'/><path d='M55 19L32 32L32 58L55 45Z' fill='#2070c0'/></svg>",
-    ),
-    (
-        "recording",
-        "app",
-        "<svg><path d='M6 16L42 16L42 48L6 48Z' fill='#a0a0a0'/><path d='M46 27L58 19L58 45L46 37Z' fill='#a0a0a0'/><circle cx='24' cy='32' r='9' fill='#d05050'/></svg>",
+        "<svg><path d='M32 26L60 40L32 54L4 40Z' fill='#a0a0a0'/><path d='M4 40L32 54L32 62L4 48Z' fill='#4090e0'/><path d='M60 40L32 54L32 62L60 48Z' fill='#2070c0'/><path d='M20 12L20 38C20 44 44 44 44 38L44 12Z' fill='#4090e0'/><path d='M20 12C20 5 44 5 44 12C44 19 20 19 20 12Z' fill='#a0a0a0'/></svg>",
     ),
     (
         "markers",
@@ -315,6 +310,36 @@ const DRAWINGS: &[(&str, &str, &str)] = &[
         "app",
         "<svg><circle cx='32' cy='32' r='22' fill='none' stroke='currentColor' stroke-width='5'/><path d='M32 10C44 10 54 20 54 32C54 44 44 54 32 54Z' fill='currentColor'/></svg>",
     ),
+    (
+        "table_stop",
+        "app",
+        "<svg><path d='M6 30C6 22 18 17 32 17C46 17 58 22 58 30C58 38 46 43 32 43C18 43 6 38 6 30Z' fill='#a0a0a0'/><path d='M6 30C6 22 18 17 32 17C46 17 58 22 58 30C58 38 46 43 32 43C18 43 6 38 6 30Z' fill='none' stroke='currentColor' stroke-width='3'/><path d='M36 34L60 34L60 58L36 58Z' fill='#d05050'/></svg>",
+    ),
+    (
+        "connect",
+        "app",
+        "<svg><path d='M6 32L20 32M44 32L58 32' fill='none' stroke='currentColor' stroke-width='5'/><path d='M20 18L31 18L31 46L20 46Z' fill='#4090e0'/><path d='M33 18L44 18L44 46L33 46Z' fill='#a0a0a0'/></svg>",
+    ),
+    (
+        "disconnect",
+        "app",
+        "<svg><path d='M4 32L12 32M52 32L60 32' fill='none' stroke='currentColor' stroke-width='5'/><path d='M12 18L23 18L23 46L12 46Z' fill='#4090e0'/><path d='M41 18L52 18L52 46L41 46Z' fill='#a0a0a0'/><path d='M36 14L28 50' fill='none' stroke='#d05050' stroke-width='4'/></svg>",
+    ),
+    (
+        "cloud_edit",
+        "app",
+        "<svg><circle cx='10' cy='24' r='4.5' fill='#a0a0a0'/><circle cx='22' cy='12' r='4.5' fill='#4090e0'/><circle cx='36' cy='18' r='4.5' fill='#4090e0'/><circle cx='50' cy='10' r='4.5' fill='#a0a0a0'/><circle cx='24' cy='28' r='4.5' fill='#a0a0a0'/><path d='M6 46L58 46' fill='none' stroke='currentColor' stroke-width='4.5'/><circle cx='38' cy='46' r='8' fill='#4090e0' stroke='currentColor' stroke-width='3'/></svg>",
+    ),
+    (
+        "take_out",
+        "app",
+        "<svg><circle cx='10' cy='44' r='4.5' fill='#a0a0a0'/><circle cx='18' cy='28' r='4.5' fill='#a0a0a0'/><circle cx='28' cy='44' r='4.5' fill='#a0a0a0'/><circle cx='34' cy='20' r='4.5' fill='#a0a0a0'/><circle cx='14' cy='56' r='4.5' fill='#a0a0a0'/><circle cx='28' cy='57' r='4.5' fill='#a0a0a0'/><path d='M35 43L61 43' fill='none' stroke='#d05050' stroke-width='6'/></svg>",
+    ),
+    (
+        "points",
+        "app",
+        "<svg><path d='M14 48L32 14L52 42Z' fill='none' stroke='currentColor' stroke-width='4'/><circle cx='14' cy='48' r='8' fill='#4090e0'/><circle cx='32' cy='14' r='8' fill='#4090e0'/><circle cx='52' cy='42' r='8' fill='#4090e0'/></svg>",
+    ),
 ];
 
 static ICONS: IconSet = IconSet::new(IconData {
@@ -337,6 +362,11 @@ static ICONS: IconSet = IconSet::new(IconData {
 
 pub fn install() {
     icons::install(&ICONS);
+}
+
+#[cfg(test)]
+pub fn is_drawn(name: &str) -> bool {
+    DRAWINGS.iter().any(|(drawn, ..)| *drawn == name)
 }
 
 #[cfg(test)]

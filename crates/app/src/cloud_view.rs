@@ -64,18 +64,25 @@ pub struct Dot {
 
 impl Dot {
     pub fn new(position: [f32; 3], [red, green, blue]: [u8; 3], normal: Vector3<f32>) -> Self {
-        let [x, y, z] = normal.map(|v| (v * 127.0).round() as i8).into();
-        Self {
+        let mut dot = Self {
             position,
             color: [red, green, blue, 255],
-            normal: [x, y, z, 0],
-        }
+            normal: [0; 4],
+        };
+        dot.face(&normal);
+        dot
+    }
+
+    pub fn face(&mut self, normal: &Vector3<f32>) {
+        let [x, y, z] = normal.map(|v| (v * 127.0).round() as i8).into();
+        self.normal = [x, y, z, 0];
     }
 }
 
+/// Faces the scanner, until the direction of the surface is known.
 impl From<&CloudPoint> for Dot {
     fn from(point: &CloudPoint) -> Self {
-        Self::new(point.position.into(), [255; 3], Vector3::zeros())
+        Self::new(point.position.into(), [255; 3], point.to_scanner)
     }
 }
 
@@ -127,6 +134,13 @@ impl Uploader {
             .write_buffer(&cloud.buffer, end, bytemuck::cast_slice(points));
         cloud.count = count;
         Ok(())
+    }
+
+    /// Sends the first points of a cloud again, after they changed.
+    pub fn renew(&self, cloud: &Cloud, points: &[Dot]) {
+        debug_assert!(points.len() <= cloud.len());
+        self.queue
+            .write_buffer(&cloud.buffer, 0, bytemuck::cast_slice(points));
     }
 
     fn room_for(&self, points: u64) -> Result<wgpu::Buffer, TooManyPoints> {

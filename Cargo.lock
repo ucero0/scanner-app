@@ -3787,18 +3787,18 @@ version = "0.1.0"
 
 [[package]]
 name = "solidcraft-color"
-version = "0.70.0"
+version = "0.73.0"
 
 [[package]]
 name = "solidcraft-icon-svg"
-version = "0.70.0"
+version = "0.73.0"
 dependencies = [
  "tiny-skia",
 ]
 
 [[package]]
 name = "solidcraft-panel-layout"
-version = "0.70.0"
+version = "0.73.0"
 dependencies = [
  "schemars",
  "serde",
@@ -3808,14 +3808,14 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-space-mouse"
-version = "0.70.0"
+version = "0.73.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "solidcraft-theme"
-version = "0.70.0"
+version = "0.73.0"
 dependencies = [
  "egui",
  "serde",
@@ -3825,7 +3825,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-ui-intent"
-version = "0.70.0"
+version = "0.73.0"
 dependencies = [
  "schemars",
  "serde",
@@ -3835,7 +3835,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-ui-kit"
-version = "0.70.0"
+version = "0.73.0"
 dependencies = [
  "arboard",
  "egui",
@@ -3863,7 +3863,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-ui-kit-macros"
-version = "0.70.0"
+version = "0.73.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3872,14 +3872,14 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-ui-registry"
-version = "0.70.0"
+version = "0.73.0"
 dependencies = [
  "egui",
 ]
 
 [[package]]
 name = "solidcraft-ui-text"
-version = "0.70.0"
+version = "0.73.0"
 dependencies = [
  "flate2",
  "log",
@@ -3890,7 +3890,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-viewport"
-version = "0.70.0"
+version = "0.73.0"
 dependencies = [
  "cad-geom",
  "cad-mesh",
@@ -3903,7 +3903,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-viewport-egui"
-version = "0.70.0"
+version = "0.73.0"
 dependencies = [
  "egui",
  "egui-wgpu",
@@ -3914,7 +3914,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-viewport-gpu"
-version = "0.70.0"
+version = "0.73.0"
 dependencies = [
  "cad-mesh",
  "cad-values",
@@ -3929,7 +3929,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-window-gpu"
-version = "0.70.0"
+version = "0.73.0"
 dependencies = [
  "egui",
  "egui-wgpu",

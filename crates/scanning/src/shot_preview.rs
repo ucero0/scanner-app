@@ -205,8 +205,10 @@ impl Joiner {
             .map(|(points, to_plate)| place_on_plate(points, to_plate, plate, above))
             .collect();
         let mut points = blend(&placed);
+        let turn = shift.rotation.cast::<f32>();
         for point in &mut points {
             point.position = (shift * point.position.cast::<f64>()).cast();
+            point.to_scanner = turn * point.to_scanner;
         }
         let newest = placement.to_plate.last().and_then(Option::as_ref);
         let in_view: Vec<_> = newest

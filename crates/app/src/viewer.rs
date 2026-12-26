@@ -10,11 +10,10 @@ use eframe::egui_wgpu::{RenderState, depth_format_from_bits};
 use engine::library::{self, Entry, Kind};
 use engine::{
     Adding, EngineError, Event, JoinNews, Method, Notice, PartCommand, Phase, Refusal, ScanCommand,
-    Session, Source, Table, TurntableCommand, UpdateCommand,
+    Session, Source, Table, UpdateCommand,
 };
 use fusion::Cloud;
 use nalgebra::Point3;
-use part::Merge;
 use recording::turn_of_result;
 use scanning::{Progress, ShotUpdate};
 use solidcraft_theme::Tokens;
@@ -23,26 +22,30 @@ use turntable::{Connect, Status};
 use update::{Staged, Updates};
 
 use crate::browser_panel::{
-    self, Action, BrowserPanel, Choice, Feature, Item, Line, Owner, bodies_line, origin_lines,
+    self, Action, BrowserPanel, Choice, CloudEntry, Contents, Feature, Item,
 };
 use crate::buttons::{Dial, Reaction, react};
-use crate::camera::{Camera, Side};
+use crate::camera::Camera;
 use crate::camera_panel::CameraPanel;
+use crate::closing::{Closing, Question};
 use crate::cloud_view::Uploader;
-use crate::commands::{BodyId, Card, Command};
+use crate::commands::{BodyId, Card, Command, Placing};
 use crate::hd_panel::HdPanel;
 use crate::last_scan::{self, LastScan};
 use crate::mouse::{Motion, Mouse, Preset};
+use crate::offers::Situation;
+use crate::open_card::OpenCard;
 use crate::part_panel::{self, PartPanel, draw_message};
 use crate::preferences::Preferences;
 use crate::preparing::{Preparing, wake};
-use crate::ribbon::{self, Group, Ribbon, Tab, Tool};
+use crate::ribbon::{self, Ribbon};
 use crate::scan_scene::ScanScene;
 use crate::scan_strip::{self, Strip};
 use crate::scene::Drawing;
 use crate::settings_file;
 use crate::status_bar::{self, with_spaces};
 use crate::timeline::{self, Timeline};
+use crate::toolbar::Tab;
 use crate::turntable_panel::TurntablePanel;
 use crate::update_card::{self, UpdatePanel};
 use crate::{
@@ -56,9 +59,6 @@ const DISCARD_QUESTION: &str =
 const NEXT_TURN: &str = "The turn is done and the scan is paused. For another turn, tilt the table \
      or choose another object or method if you like, then press Resume. Stop ends the scan.";
 
-const CLOSING_QUESTION: &str = "The HD scan is not finished. Close again to stop it: the light goes \
-     off, the table stops, and the shots so far stay in the recordings folder.";
-
 pub struct Viewer {
     scans: Vec<Entry>,
     recordings: Vec<Entry>,
@@ -71,11 +71,13 @@ pub struct Viewer {
     /// The user was asked whether the last scan may be lost. Doing the same
     /// again says yes.
     asks_to_discard: bool,
+    closing: Closing,
     /// The finished or opened scan, on its way to the graphics card.
     preparing: Preparing<Arc<Cloud>, (Drawing, Vec<Point3<f32>>)>,
     turntable: TurntablePanel,
     hd: HdPanel,
     part: PartPanel,
+    open_card: OpenCard,
     dial: Dial,
     scan: ScanScene,
     /// Only for new scans.
@@ -125,14 +127,16 @@ impl Viewer {
             session,
             notice: None,
             asks_to_discard: false,
+            closing: Closing::No,
             preparing: Preparing::new(context.egui_ctx.clone(), |cloud| {
                 (Drawing::new(&cloud, 0.0), cloud.markers.clone())
             }),
             turntable: TurntablePanel::new(),
             hd,
             part: PartPanel::new(context.egui_ctx.clone()),
+            open_card: OpenCard::new(),
             dial: Dial::Zoom,
-            scan: ScanScene::new(),
+            scan: ScanScene::new(context.egui_ctx.clone()),
             progress: None,
             camera_panel: CameraPanel::default(),
             shows_cameras: true,
@@ -176,6 +180,7 @@ impl Viewer {
     fn install_update(&mut self, context: &egui::Context) {
         let discards = self.asks_to_discard;
         if self.send(UpdateCommand::Install { discards }) {
+            self.closing = Closing::Allowed;
             context.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
@@ -302,42 +307,61 @@ impl Viewer {
         self.notice = None;
     }
 
-    /// Opens a saved scan or a part, or starts scanning from a recording.
-    fn open(&mut self, path: PathBuf) {
+    /// Opens a saved scan or a part, or starts scanning from a recording. Returns
+    /// whether that was possible.
+    fn open(&mut self, path: PathBuf) -> bool {
         match Kind::of(&path) {
             Some(Kind::Scan) => {
+                let has_part = self.session.part().folder().is_some();
+                if has_part && !self.part.is_free(self.session.part()) {
+                    self.warn(EngineError::from(Refusal::PartBusy).sentence());
+                    return false;
+                }
                 let command = ScanCommand::Open {
                     path: path.clone(),
                     discards: self.asks_to_discard,
                 };
-                if self.send(command) {
+                let is_opened = self.send(command);
+                if is_opened {
                     self.forget_question();
                     self.clear();
-                    self.shows_part = false;
                     self.path = Some(path);
+                    if has_part {
+                        // Only one thing is open, and the part is saved.
+                        self.close_part();
+                    }
                 }
+                is_opened
             }
             Some(Kind::Recording) => {
-                if self.choose(Source::Recording(path)) {
+                let is_chosen = self.choose(Source::Recording(path));
+                if is_chosen {
                     self.start();
                 }
+                is_chosen
             }
             Some(Kind::Part) => self.open_part(path),
             None => {
                 let problem = "That is neither a PLY file nor a recording or a part";
                 self.warn(problem.to_owned());
+                false
             }
         }
     }
 
-    fn open_part(&mut self, folder: PathBuf) {
-        self.send(PartCommand::Open(folder));
-        self.show_part();
+    fn close_part(&mut self) {
+        self.change_part(PartCommand::Close);
+        self.card = None;
     }
 
-    fn show_part(&mut self) {
+    fn open_part(&mut self, folder: PathBuf) -> bool {
+        let is_opened = self.send(PartCommand::Open(folder));
+        if is_opened && self.is_saved_scan_open() {
+            // Only one thing is open. A new scan stays, because it can join the part.
+            self.clear();
+        }
         self.shows_part = true;
-        self.ribbon.tab = Tab::Part;
+        is_opened
     }
 
     /// Returns whether the next scan comes from there now.
@@ -415,10 +439,7 @@ impl Viewer {
             .show_images(context, update.images.clone());
         self.camera_panel
             .show_shot(context, &update.photo, &update.depth);
-        if let Err(error) = self.scan.show_stops(&self.uploader, update) {
-            // The shots are saved, and the turn goes on.
-            self.warn(error.to_string());
-        }
+        self.scan.show_stops(update);
     }
 
     /// The scan waits for its next part, unless the user ended it.
@@ -436,21 +457,60 @@ impl Viewer {
         self.asks_to_discard = false;
     }
 
-    /// A running scan stops first, and then waits to be saved.
+    /// Opens the dialog if something would be lost. **Turns the laser off and stops
+    /// the table** during a laser scan, which can go on after Cancel.
     fn may_close(&mut self) -> bool {
-        if self.is_hd_turn_active() && !self.asks_to_discard {
-            self.asks_to_discard = true;
-            self.warn(CLOSING_QUESTION.to_owned());
-            return false;
+        if self.closing != Closing::No {
+            return self.closing == Closing::Allowed;
         }
         let scan = self.session.scan();
-        let is_live = scan.source() == Some(&Source::Scanner) && scan.phase() != Phase::Ready;
-        if self.asks_to_discard || !(is_live || scan.has_unique_scan()) {
+        let is_scanner = scan.source() == Some(&Source::Scanner);
+        let is_scanning = is_scanner && scan.phase() == Phase::Scanning;
+        let question = Question::about(scan.phase(), is_scanner, scan.has_unique_scan());
+        let Some(question) = question else {
             return true;
+        };
+        if is_scanning {
+            self.send(ScanCommand::Pause);
         }
-        self.send(ScanCommand::Stop);
-        self.ask_to_discard();
+        self.closing = Closing::Asking(question);
         false
+    }
+
+    /// Shows the dialog, and closes the window once the scan is where it belongs.
+    /// `is_added` tells once whether the part has it.
+    fn follow_closing(&mut self, context: &egui::Context, is_added: Option<bool>) {
+        let before = self.closing;
+        self.closing = before.show(context);
+        let scan = self.session.scan();
+        match self.closing {
+            Closing::Saving if before != self.closing => {
+                self.send(ScanCommand::Stop);
+            }
+            Closing::Saving if scan.phase() == Phase::Ready && !scan.is_loading() => {
+                self.closing = if !scan.can_save() {
+                    // It often says already why there is no scan.
+                    if self.notice.is_none() {
+                        self.warn("There is nothing to save, so the window stays open.".to_owned());
+                    }
+                    Closing::No
+                } else if self.save() {
+                    Closing::Adding
+                } else {
+                    Closing::No
+                };
+            }
+            // The scan is saved, but the user has to place it.
+            Closing::Adding if is_added == Some(false) => self.closing = Closing::No,
+            // The news that it is saved comes with the next picture.
+            Closing::Adding if before == self.closing && !self.part.is_adding() => {
+                self.closing = Closing::Allowed;
+            }
+            _ => {}
+        }
+        if self.closing == Closing::Allowed && before != self.closing {
+            context.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
     }
 
     /// Whoever wants a new scan wants to see it, and not the part or what
@@ -458,13 +518,14 @@ impl Viewer {
     fn make_room(&mut self) {
         self.shows_part = false;
         self.part.forget_notice();
-        if self.card == Some(Card::AddScan) {
+        if matches!(self.card, Some(Card::AddScan(_))) {
             self.card = None;
         }
         self.clear();
     }
 
-    fn save(&mut self) {
+    /// Returns whether that was possible.
+    fn save(&mut self) -> bool {
         let part = self.session.part();
         // Places are being clicked, or the newest clouds are not shown yet.
         let is_busy = part.folder().is_some() && !self.part.is_free(part);
@@ -472,9 +533,11 @@ impl Viewer {
             folder: library::home(Kind::Scan),
             parts: (!is_busy).then(|| library::home(Kind::Part)),
         };
-        if let Err(error) = self.session.execute(command.into()) {
+        let result = self.session.execute(command.into());
+        if let Err(error) = &result {
             self.warn(format!("Could not save: {}", error.whole_text()));
         }
+        result.is_ok()
     }
 
     fn show_saved(&mut self, path: PathBuf, adding: Adding) {
@@ -541,6 +604,8 @@ impl Viewer {
         }
         while let Some(event) = self.session.next_event() {
             match event {
+                // Play must not light the laser behind the dialog.
+                Event::Pressed(_) if self.closing.is_open() => {}
                 Event::Pressed(button) => self.react_to(button),
                 Event::Warning(problem) => self.warn(problem),
                 Event::Growing(update) => {
@@ -550,10 +615,10 @@ impl Viewer {
                         self.warn(error.to_string());
                     }
                 }
+                // A part was opened before the saved scan was read.
+                Event::Complete { .. } if self.scan_name().is_none() => {}
                 Event::Complete { cloud, problem } => {
-                    // A question about closing the window is still open.
-                    let question = self.asks_to_discard.then(|| DISCARD_QUESTION.to_owned());
-                    self.notice = problem.or(question).map(Notice::Problem);
+                    self.notice = problem.map(Notice::Problem);
                     self.preparing.add(cloud);
                 }
                 Event::Saved { path, adding } => self.show_saved(path, adding),
@@ -567,6 +632,10 @@ impl Viewer {
                 }
                 Event::TurnEnded(result) => self.end_turn(&result),
             }
+        }
+        if let Err(error) = self.scan.show_prepared(&self.uploader) {
+            // The shots are saved, and the turn goes on.
+            self.warn(error.to_string());
         }
         while let Some(ready) = self.preparing.next() {
             let problem = match ready {
@@ -612,15 +681,18 @@ impl Viewer {
             Command::Engine(command) => {
                 self.send(command);
             }
-            Command::Save => self.save(),
+            Command::Save => {
+                self.save();
+            }
             Command::Press(button) => self.react_to(button),
             Command::Toggle(card) => {
+                if matches!(card, Card::Open | Card::AddScan(_)) {
+                    // Files can have come or gone.
+                    self.refresh();
+                }
                 self.card = (self.card.as_ref() != Some(&card)).then_some(card);
             }
-            Command::ClosePart => {
-                self.change_part(PartCommand::Close);
-                self.card = None;
-            }
+            Command::ClosePart => self.close_part(),
             Command::MergeBodies => {
                 self.shows_part = true;
                 self.part.edit_merge(self.session.part());
@@ -630,6 +702,15 @@ impl Viewer {
                 }
                 let is_open = self.card == Some(Card::Merge);
                 self.card = (is_new || !is_open).then_some(Card::Merge);
+            }
+            Command::DeleteMerge => self.delete_merge(),
+            Command::TakeOut(name) => {
+                self.shows_part = true;
+                self.change_part(PartCommand::RemoveScan(name));
+            }
+            Command::ShowOnly(id) => {
+                self.shows_part = true;
+                self.part.show_only(&id);
             }
             Command::AlignOrigin => {
                 self.shows_part = true;
@@ -704,6 +785,14 @@ impl Viewer {
         }
     }
 
+    fn delete_merge(&mut self) {
+        self.shows_part = true;
+        self.change_part(PartCommand::DeleteMerge);
+        if self.card == Some(Card::Merge) {
+            self.card = None;
+        }
+    }
+
     fn prefer(&mut self, preferences: Preferences) {
         self.preferences = preferences;
         if let Err(error) = preferences.save() {
@@ -712,163 +801,18 @@ impl Viewer {
         }
     }
 
-    fn groups(&self) -> Vec<Group> {
-        match self.ribbon.tab {
-            Tab::Scan => self.scan_groups(),
-            Tab::Part => self.part_groups(),
-            Tab::View => self.view_groups(),
+    fn situation(&self) -> Situation<'_> {
+        Situation {
+            session: &self.session,
+            part: &self.part,
+            scan: &self.scan,
+            preferences: &self.preferences,
+            card: self.card.as_ref(),
+            selected: self.browser.selected_body(),
+            saved_scan: self.path.as_deref(),
+            is_part_shown: self.is_part_shown(),
+            shows_cameras: self.shows_cameras,
         }
-    }
-
-    /// A button that opens a card.
-    fn card_tool(&self, card: Card, label: &'static str, icon: &'static str) -> Tool {
-        let is_open = self.card.as_ref() == Some(&card);
-        Tool::new(Command::Toggle(card), label, icon).on(is_open)
-    }
-
-    fn scan_groups(&self) -> Vec<Group> {
-        let scan = self.session.scan();
-        let phase = scan.phase();
-        let is_ready = phase == Phase::Ready;
-        // They make no difference to a saved scan. Before New Scan they do, because
-        // that lights the laser unless the method is a turn in HD.
-        let has_settings = scan.source().is_some() || self.path.is_none();
-        let is_table_used = self.session.table().is_used();
-        let start = if phase == Phase::Paused {
-            "Resume"
-        } else {
-            "Start"
-        };
-        let can_start_hd = matches!(phase, Phase::Ready | Phase::Paused)
-            && self.is_hd_chosen()
-            && self.session.table().is_connected();
-        let can_start = can_start_hd
-            || self.can(ScanCommand::Resume)
-            || self.can(ScanCommand::Start { discards: true });
-        let is_active = matches!(phase, Phase::Scanning | Phase::Paused | Phase::HdTurn);
-        let use_table = TurntableCommand::Use(!is_table_used);
-        let can_use_table = self.can(use_table.clone());
-        let press = |button, label, icon| Tool::new(Command::Press(button), label, icon);
-        vec![
-            Group {
-                name: "Prepare",
-                tools: vec![
-                    Tool::new(Command::NewScan, "New Scan", "new_scan").enabled(is_ready),
-                    self.card_tool(Card::Scan, "Scan Settings", "settings")
-                        .enabled(has_settings),
-                ],
-            },
-            Group {
-                name: "Scan",
-                tools: vec![
-                    Tool::new(Command::Start, start, "play").enabled(can_start),
-                    Tool::new(ScanCommand::Pause, "Pause", "pause")
-                        .enabled(self.can(ScanCommand::Pause)),
-                    Tool::new(ScanCommand::Stop, "Stop", "stop").enabled(is_active),
-                    Tool::new(Command::Save, "Save", "save").enabled(scan.can_save()),
-                ],
-            },
-            Group {
-                name: "Turntable",
-                tools: vec![
-                    Tool::new(use_table, "Use Turntable", "turntable")
-                        .enabled(can_use_table)
-                        .on(is_table_used),
-                    self.card_tool(Card::Turntable, "Move Table", "orbit"),
-                ],
-            },
-            Group {
-                name: "Scanner Buttons",
-                tools: vec![
-                    press(Button::Play, "Play", "remote"),
-                    press(Button::Mode, "Mode", "refresh"),
-                    press(Button::Plus, "Plus", "plus"),
-                    press(Button::Minus, "Minus", "minus"),
-                ],
-            },
-        ]
-    }
-
-    fn part_groups(&self) -> Vec<Group> {
-        let is_free = self.part.is_free(self.session.part());
-        let can_merge = self.can(PartCommand::Merge(Merge::default()));
-        let has_merged = self.part.has_merged_body() && !self.part.is_clicking();
-        let shows_merged = self.part.is_merged_visible();
-        vec![
-            Group {
-                name: "Part",
-                tools: vec![
-                    self.card_tool(Card::NewPart, "New Part", "new"),
-                    Tool::new(Command::ClosePart, "Close Part", "close").enabled(is_free),
-                ],
-            },
-            Group {
-                name: "Build",
-                tools: vec![
-                    self.card_tool(Card::AddScan, "Add Scan", "add_scan")
-                        .enabled(is_free),
-                    Tool::new(Command::MergeBodies, "Merge Bodies", "merge")
-                        .enabled(is_free && can_merge)
-                        .on(self.card == Some(Card::Merge)),
-                ],
-            },
-            Group {
-                name: "Origin",
-                tools: vec![
-                    Tool::new(Command::AlignOrigin, "Align Origin", "origin")
-                        .enabled(is_free && self.can(PartCommand::AlignOrigin)),
-                    Tool::new(Command::ResetOrigin, "Reset Origin", "origin_reset")
-                        .enabled(is_free && self.can(PartCommand::ResetOrigin)),
-                ],
-            },
-            Group {
-                name: "Show",
-                tools: vec![
-                    Tool::new(Command::ShowPartScans, "Scans", "layers")
-                        .enabled(is_free)
-                        .on(is_free && self.part.are_scans_visible()),
-                    Tool::new(Command::ShowMergedBody, "Merged Body", "merged")
-                        .enabled(has_merged)
-                        .on(shows_merged),
-                ],
-            },
-        ]
-    }
-
-    fn view_groups(&self) -> Vec<Group> {
-        let look = |side, label, icon| Tool::new(Command::LookFrom(side), label, icon);
-        vec![
-            Group {
-                name: "Look From",
-                tools: vec![
-                    look(Side::Corner, "Home", "view_corner"),
-                    look(Side::Top, "Top", "view_top"),
-                    look(Side::Front, "Front", "view_front"),
-                    look(Side::Right, "Right", "view_right"),
-                    Tool::new(Command::Fit, "Fit", "fit"),
-                ],
-            },
-            Group {
-                name: "Show",
-                tools: vec![
-                    Tool::new(Command::ToggleMarkers, "Markers", "markers")
-                        .on(self.scan.are_markers_visible),
-                    Tool::new(Command::ToggleCameras, "Camera Images", "camera")
-                        .on(self.shows_cameras),
-                    Tool::new(Command::ToggleGrid, "Grid", "grid").on(self.preferences.shows_grid),
-                    Tool::new(Command::ToggleOrigin, "Origin", "axes")
-                        .on(self.preferences.shows_origin),
-                ],
-            },
-            Group {
-                name: "Window",
-                tools: vec![
-                    Tool::new(Command::ToggleTheme, "Dark Theme", "theme")
-                        .on(self.preferences.is_dark),
-                    self.card_tool(Card::Preferences, "Preferences", "settings"),
-                ],
-            },
-        ]
     }
 
     fn scan_name(&self) -> Option<String> {
@@ -883,121 +827,95 @@ impl Viewer {
         }
     }
 
-    fn document(&self) -> String {
-        let name = if self.is_part_shown() {
-            part_panel::name(self.session.part())
-        } else {
-            self.scan_name()
-        };
-        name.unwrap_or_else(|| "Nothing open".to_owned())
+    /// Opened from disk, and not a new scan.
+    fn is_saved_scan_open(&self) -> bool {
+        self.path.is_some() && self.session.scan().source().is_none()
     }
 
-    fn lines(&self) -> Vec<Line> {
+    /// The name of the root in the Browser.
+    fn document(&self) -> String {
+        let part = part_panel::name(self.session.part());
+        let scan = || self.scan_name().filter(|_| self.is_saved_scan_open());
+        // Save starts a part for the first scan.
+        part.or_else(scan).unwrap_or_else(|| "New Part".to_owned())
+    }
+
+    /// The scan that is not in the part, if there is one or it is awaited.
+    fn scan_entry(&self) -> Option<CloudEntry> {
         let is_part_shown = self.is_part_shown();
-        let mut lines = Vec::new();
-        if let Some(name) = self.scan_name() {
-            lines.push(Line {
-                folds: Some(true),
-                is_shown: Some(!is_part_shown),
-                ..Line::new(Item::Scan, 0, name, "scanner")
-            });
-            lines.extend(origin_lines(Owner::Scan, &self.preferences));
-            if let Some(count) = self.scan.len() {
-                let is_folder_visible = self.scan.is_folder_visible;
-                lines.push(bodies_line(Owner::Scan, is_folder_visible));
-                lines.push(Line {
-                    eye: Some(self.scan.is_cloud_visible),
-                    is_dimmed: !is_folder_visible,
-                    count: with_spaces(count),
-                    menu: vec![Action::EditBody],
-                    ..Line::new(Item::Body(BodyId::Scan), 2, "Points", "point")
-                });
-            }
-            if !self.scan.markers.is_empty() {
-                lines.push(Line {
-                    eye: Some(self.scan.are_markers_visible),
-                    count: self.scan.markers.len().to_string(),
-                    ..Line::new(Item::Markers, 1, "Markers", "markers")
-                });
-            }
+        let is_running = self.session.scan().phase() != Phase::Ready;
+        let is_there = self.scan.len().is_some() || is_running || !is_part_shown;
+        Some(CloudEntry {
+            id: BodyId::Scan,
+            name: self.scan_name().filter(|_| is_there)?,
+            is_visible: !is_part_shown && self.scan.is_cloud_visible,
+        })
+    }
+
+    fn contents(&self) -> Contents {
+        let is_part_shown = self.is_part_shown();
+        let clouds = self.part.entries(self.session.part()).into_iter();
+        let clouds = clouds.map(|cloud| CloudEntry {
+            is_visible: cloud.is_visible && is_part_shown,
+            ..cloud
+        });
+        Contents {
+            name: self.document(),
+            is_part: self.session.part().folder().is_some(),
+            clouds: clouds.chain(self.scan_entry()).collect(),
+            is_folder_visible: if is_part_shown {
+                self.part.is_folder_visible()
+            } else {
+                self.scan.is_folder_visible
+            },
         }
-        lines.extend(
-            self.part
-                .lines(self.session.part(), is_part_shown, &self.preferences),
-        );
-        let saved = |path: &PathBuf| Item::SavedScan(path.clone());
-        let mut actions = vec![Action::Open];
-        if self.part.is_free(self.session.part()) {
-            actions.push(Action::AddToPart);
-        }
-        let folder = (Item::SavedScans, "Saved Scans", true);
-        lines.extend(folder_lines(folder, &self.scans, "point", saved, &actions));
-        let recording = |path: &PathBuf| Item::Recording(path.clone());
-        let folder = (Item::Recordings, "Recordings", false);
-        let open = [Action::Open];
-        lines.extend(folder_lines(
-            folder,
-            &self.recordings,
-            "recording",
-            recording,
-            &open,
-        ));
-        let part = |path: &PathBuf| Item::SavedPart(path.clone());
-        let folder = (Item::SavedParts, "Parts", true);
-        lines.extend(folder_lines(folder, &self.parts, "part", part, &open));
-        lines
     }
 
     fn react_to_browser(&mut self, choice: Choice) {
         match choice {
             Choice::Open(item) => self.open_item(item),
             Choice::Eye(Item::Body(BodyId::Scan), is_visible) => {
-                self.scan.is_cloud_visible = is_visible;
+                // It has no place in the part yet, so only one of them can be shown.
+                self.shows_part = !is_visible;
+                self.scan.is_cloud_visible = is_visible || self.is_part_shown();
             }
-            Choice::Eye(Item::Bodies(Owner::Scan), is_visible) => {
+            Choice::Eye(Item::PointClouds, is_visible) => {
                 self.scan.is_folder_visible = is_visible;
+                self.part.set_visible(&Item::PointClouds, is_visible);
             }
-            Choice::Eye(Item::Origin(_), shows_origin) => self.prefer(Preferences {
+            Choice::Eye(Item::Origin, shows_origin) => self.prefer(Preferences {
                 shows_origin,
                 ..self.preferences
             }),
-            Choice::Eye(Item::OriginPart(_, item), is_open) => self.prefer(Preferences {
+            Choice::Eye(Item::OriginPart(item), is_open) => self.prefer(Preferences {
                 origin_eyes: self.preferences.origin_eyes.with(item, is_open),
                 ..self.preferences
             }),
-            Choice::Eye(Item::Markers, is_visible) => self.scan.are_markers_visible = is_visible,
-            Choice::Eye(item, is_visible) => self.part.set_visible(&item, is_visible),
-            Choice::Show(item) => self.shows_part = item == Item::Part,
+            Choice::Eye(item, is_visible) => {
+                self.shows_part = true;
+                self.part.set_visible(&item, is_visible);
+            }
             Choice::RollTo(count) => self.part.roll_to(self.session.part(), count),
             Choice::Menu(item, action) => match (action, item) {
-                (Action::Open | Action::EditBody | Action::EditFeature, item) => {
-                    self.open_item(item);
-                }
-                (Action::DeleteFeature, Item::Feature(feature)) => {
+                (Action::EditCloud | Action::EditFeature, item) => self.open_item(item),
+                (Action::Delete, Item::Body(BodyId::OfPart(name))) => {
                     self.shows_part = true;
-                    match feature {
-                        Feature::AlignOrigin => self.change_part(PartCommand::ResetOrigin),
-                        Feature::Merge => self.change_part(PartCommand::DeleteMerge),
-                    }
+                    self.change_part(PartCommand::RemoveScan(name));
+                }
+                (Action::Delete, Item::Body(BodyId::Merged) | Item::Feature(Feature::Merge)) => {
+                    self.delete_merge();
+                }
+                (Action::Delete, Item::Feature(Feature::AlignOrigin)) => {
+                    self.shows_part = true;
+                    self.change_part(PartCommand::ResetOrigin);
                 }
                 (Action::ShowOnly, Item::Body(id)) => {
                     self.shows_part = true;
                     self.part.show_only(&id);
                 }
-                (Action::AddToPart, Item::SavedScan(path)) => {
-                    self.part.suggest(path);
-                    self.show_part();
-                    self.card = Some(Card::AddScan);
-                }
-                (Action::TakeOut, Item::Body(BodyId::OfPart(name))) => {
-                    self.change_part(PartCommand::RemoveScan(name));
-                }
-                (Action::ClosePart, _) => self.change_part(PartCommand::Close),
-                (Action::Refresh, _) => self.refresh(),
-                (
-                    Action::ShowOnly | Action::AddToPart | Action::TakeOut | Action::DeleteFeature,
-                    _,
-                ) => {}
+                (Action::ClosePart, _) => self.close_part(),
+                // The Browser tells the last one as a click on the eye.
+                (Action::Delete | Action::ShowOnly | Action::ShowHide, _) => {}
             },
         }
     }
@@ -1005,38 +923,32 @@ impl Viewer {
     fn open_item(&mut self, item: Item) {
         match item {
             Item::Body(id) => self.card = Some(Card::Body(id)),
-            Item::SavedScan(path) | Item::Recording(path) | Item::SavedPart(path) => {
-                self.open(path)
-            }
             Item::Feature(Feature::Merge) => {
                 self.part.edit_merge(self.session.part());
                 self.card = Some(Card::Merge);
             }
-            Item::Scan
-            | Item::Feature(Feature::AlignOrigin)
-            | Item::Markers
-            | Item::Origin(_)
-            | Item::OriginPart(..)
-            | Item::Bodies(_)
-            | Item::Part
-            | Item::SavedScans
-            | Item::Recordings
-            | Item::SavedParts => {}
+            Item::Root
+            | Item::Origin
+            | Item::OriginPart(_)
+            | Item::PointClouds
+            | Item::Feature(Feature::AlignOrigin) => {}
         }
     }
 
     /// The open form, below the compass.
     fn show_card(&mut self, context: &egui::Context, view: Rect) {
-        let Some(card) = self.card.clone() else {
+        let Some(mut card) = self.card.clone() else {
             return;
         };
         let (icon, title) = match &card {
             Card::Scan => ("settings", "Scan Settings"),
             Card::Turntable => ("turntable", "Turntable"),
+            Card::Open => ("open", "Open"),
             Card::NewPart => ("new", "New Part"),
-            Card::AddScan => ("add_scan", "Add Scan"),
+            Card::AddScan(Placing::ByShape) => ("add_scan", "Add Scan"),
+            Card::AddScan(Placing::ByPoints) => ("points", "Align by 3 Points"),
             Card::Merge => ("merge", "Merge Bodies"),
-            Card::Body(_) => ("point", "Edit Point Cloud"),
+            Card::Body(_) => ("cloud_edit", "Edit Point Cloud"),
             Card::Preferences => ("settings", "Preferences"),
             Card::Update => ("update", "Update"),
         };
@@ -1044,29 +956,44 @@ impl Viewer {
         // Another id for another width, so that it stays at the edge of the view.
         let id = Id::unique(("card", title, view.right() as i32));
         let window = ui_kit::Window::new(id, icon, title).placed(Align2::RIGHT_TOP, corner);
-        let (mut is_done, mut new_part) = (false, None);
+        let window = match &card {
+            Card::Open | Card::NewPart | Card::AddScan(_) => window,
+            // It has merged already, so there is nothing to cancel.
+            Card::Merge => window.actions("Update", "Close", None),
+            // These work at once. Enter must not do anything, above all not move the table.
+            Card::Scan | Card::Turntable | Card::Body(_) | Card::Preferences | Card::Update => {
+                window.fields().actions("", "Close", None)
+            }
+        };
+        let is_ready = self.is_card_ready(&card);
+        let bodies = self.situation().bodies();
         let mut commands = Vec::new();
         let (table, part) = (self.session.table(), self.session.part());
-        let is_closed = window.show_body(context, |ui| match &card {
+        let (is_closed, action) = window.show(context, is_ready, |ui| match &mut card {
             Card::Scan => scan_card::rows(ui, &self.session, &mut self.hd, &mut commands),
             Card::Turntable => self.turntable.rows(ui, table, &mut commands),
-            Card::NewPart => {
-                new_part = self.part.new_part_rows(ui, part);
-                is_done = new_part.is_some();
+            Card::Open => {
+                let entries = match self.open_card.kind {
+                    Kind::Scan => &self.scans,
+                    Kind::Recording => &self.recordings,
+                    Kind::Part => &self.parts,
+                };
+                self.open_card.rows(ui, entries);
             }
-            Card::AddScan => {
-                self.part.add_rows(ui, part, &self.scans, &mut commands);
-                // The places are clicked where the card is.
-                is_done = self.part.is_clicking();
+            Card::NewPart => self.part.new_part_rows(ui),
+            Card::AddScan(placing) => {
+                let other = self.part.add_rows(ui, part, &self.scans, *placing);
+                *placing = other.unwrap_or(*placing);
             }
-            Card::Merge => self.part.merge_rows(ui, part, &mut commands),
+            Card::Merge => self.part.merge_rows(ui),
             Card::Body(id) => {
+                choose_body(ui, &bodies, id);
                 let shown = match id {
                     BodyId::Scan => self.scan.editable(),
                     id => self.part.cloud(id),
                 };
                 match shown {
-                    Some(shown) => cloud_card::rows(ui, cloud_name(id), shown),
+                    Some(shown) => cloud_card::rows(ui, shown),
                     None => forms::note(ui, "This cloud is being read or is gone."),
                 }
             }
@@ -1078,14 +1005,62 @@ impl Viewer {
             }
             Card::Update => update_card::rows(ui, &self.session, &mut commands),
         });
+        self.card = Some(card.clone());
         for command in commands {
             self.run(command, context);
         }
-        if let Some(folder) = new_part {
-            self.open_part(folder);
-        }
+        let is_done = match action {
+            ui_kit::Action::Ok => self.confirm(&card),
+            ui_kit::Action::Cancel => true,
+            ui_kit::Action::None | ui_kit::Action::Apply => false,
+        };
         if is_closed || is_done {
             self.card = None;
+        }
+    }
+
+    /// Whether the main button of the card can be pressed.
+    fn is_card_ready(&self, card: &Card) -> bool {
+        let part = self.session.part();
+        match card {
+            Card::Open => self.open_card.chosen().is_some(),
+            Card::NewPart => self.part.new_part(part).is_some(),
+            Card::AddScan(placing) => self.part.add_command(part, *placing).is_some(),
+            Card::Merge => self.part.is_free(part) && !part.scans().is_empty(),
+            Card::Scan | Card::Turntable | Card::Body(_) | Card::Preferences | Card::Update => true,
+        }
+    }
+
+    /// The main button of the card was pressed. Returns whether the card is done.
+    fn confirm(&mut self, card: &Card) -> bool {
+        match card {
+            Card::Open => {
+                let chosen = self.open_card.chosen().map(Path::to_path_buf);
+                chosen.is_some_and(|path| self.open(path))
+            }
+            Card::NewPart => {
+                let folder = self.part.new_part(self.session.part());
+                let is_opened = folder.is_some_and(|folder| self.open_part(folder));
+                if is_opened {
+                    self.part.forget_new_part();
+                }
+                is_opened
+            }
+            Card::AddScan(placing) => {
+                let command = self.part.add_command(self.session.part(), *placing);
+                let is_sent = command.is_some_and(|command| self.send(command));
+                // The new scan appears there, and three points are clicked there.
+                self.shows_part |= is_sent;
+                is_sent
+            }
+            Card::Merge => {
+                if let Some(merge) = self.part.merge_command() {
+                    self.change_part(merge);
+                }
+                // Another spacing can be tried.
+                false
+            }
+            Card::Scan | Card::Turntable | Card::Body(_) | Card::Preferences | Card::Update => true,
         }
     }
 
@@ -1163,7 +1138,7 @@ impl Viewer {
             }
             (Phase::Ready, Some(_)) => "Press Start to scan",
             (Phase::Ready, None) if self.path.is_some() => "There are no points to show",
-            (Phase::Ready, None) => "Press New Scan above, or open something in the Browser",
+            (Phase::Ready, None) => "Press New Scan or Open above",
         }
     }
 
@@ -1202,7 +1177,7 @@ impl Viewer {
             let kind = if is_good { Plain } else { Warning };
             parts.push((text.to_owned(), kind));
         }
-        if self.ribbon.tab == Tab::Scan {
+        if self.ribbon.tab == Tab::Scan && !self.is_part_shown() {
             let dial = self.dial.name();
             parts.push((format!("Plus and Minus change the {dial}"), Plain));
         }
@@ -1265,35 +1240,27 @@ fn table_connection(table: &Table) -> Option<(&'static str, bool)> {
     })
 }
 
+/// A row to go on with another cloud, as long as the current one is there.
+fn choose_body(ui: &mut Ui, bodies: &[BodyId], id: &mut BodyId) {
+    let Some(current) = bodies.iter().position(|body| body == id) else {
+        return;
+    };
+    let names: Vec<_> = bodies.iter().map(cloud_name).collect();
+    let mut index = current;
+    ui_kit::row(ui, "Cloud", |ui| {
+        ui_kit::dropdown_with_keyboard_close(ui, "cloud to edit", &mut index, &names)
+    });
+    if let Some(body) = bodies.get(index) {
+        *id = body.clone();
+    }
+}
+
 fn cloud_name(id: &BodyId) -> &str {
     match id {
         BodyId::Scan => "New or opened scan",
         BodyId::Merged => "Merged body",
         BodyId::OfPart(name) => name,
     }
-}
-
-/// A folder of files as lines of the Browser. `folder` is the item, its name
-/// and whether it is open at first.
-fn folder_lines(
-    folder: (Item, &str, bool),
-    entries: &[Entry],
-    icon: &'static str,
-    item: impl Fn(&PathBuf) -> Item,
-    actions: &[Action],
-) -> Vec<Line> {
-    let (folder, name, is_open) = folder;
-    let first = Line {
-        folds: Some(is_open),
-        count: entries.len().to_string(),
-        menu: vec![Action::Refresh],
-        ..Line::new(folder, 0, name, "folder")
-    };
-    let files = entries.iter().map(|entry| Line {
-        menu: actions.to_vec(),
-        ..Line::new(item(&entry.path), 1, &entry.name, icon)
-    });
-    std::iter::once(first).chain(files).collect()
 }
 
 impl eframe::App for Viewer {
@@ -1308,13 +1275,19 @@ impl eframe::App for Viewer {
         self.choose_awaited_hd_turn();
         self.look_for_due_update(ui.ctx());
         self.part.show_ready(&self.uploader);
-        match self.part.take_added(self.session.part()) {
+        let is_added = self.part.take_added(self.session.part());
+        match is_added {
             // The part can be a new one.
             Some(true) => self.refresh(),
             // The form has the scan, and three points can place it.
             Some(false) => {
                 self.shows_part = true;
-                self.card = Some(Card::AddScan);
+                let has_scans = !self.session.part().scans().is_empty();
+                self.card = Some(Card::AddScan(if has_scans {
+                    Placing::ByPoints
+                } else {
+                    Placing::ByShape
+                }));
             }
             None => {}
         }
@@ -1343,8 +1316,11 @@ impl eframe::App for Viewer {
         });
         bar("ribbon", ribbon::HEIGHT).show(ui, |ui| {
             let area = ui.max_rect();
-            let groups = self.groups();
-            commands.extend(self.ribbon.show(ui, area, &groups));
+            // Its open menu changes while the rest is read.
+            let mut ribbon = std::mem::replace(&mut self.ribbon, Ribbon::new());
+            let situation = self.situation();
+            commands.extend(ribbon.show(ui, area, |tool| situation.offer(tool)));
+            self.ribbon = ribbon;
         });
         egui::Panel::bottom("status")
             .exact_size(status_bar::HEIGHT)
@@ -1386,15 +1362,20 @@ impl eframe::App for Viewer {
         });
         // Both would cover the places to click.
         if !(self.is_part_shown() && self.part.is_clicking()) {
-            for choice in self.browser.show(&context, area, &self.lines()) {
+            let lines = self.contents().lines(&self.preferences);
+            for choice in self.browser.show(&context, area, &lines) {
                 self.react_to_browser(choice);
             }
-            self.show_card(&context, area);
+            // Its keys would answer too.
+            if !self.closing.is_open() {
+                self.show_card(&context, area);
+            }
         }
         commands.extend(self.strip().show(&context, area));
         for command in commands {
             self.run(command, &context);
         }
+        self.follow_closing(&context, is_added);
         self.keep_last_scan(&context);
         window_chrome::resize_zones(ui);
     }

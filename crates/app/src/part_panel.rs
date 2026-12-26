@@ -1,4 +1,4 @@
-//! A part: its lines in the Browser, its cards and its 3D view
+//! A part: its clouds in the Browser, its cards and its 3D view
 //! (story A-08). What is in the part comes from the engine's [`Desk`].
 
 use std::collections::{HashMap, HashSet};
@@ -13,15 +13,14 @@ use rayon::prelude::*;
 use solidcraft_theme::Tokens;
 use solidcraft_ui_kit::{self as ui_kit, Button};
 
-use crate::browser_panel::{Action, Feature, Item, Line, Owner, bodies_line, origin_lines};
+use crate::browser_panel::{CloudEntry, Feature, Item, Line};
 use crate::camera::{Camera, Side as View};
 use crate::cloud_look::{Axis, CloudLook, Coloring};
 use crate::cloud_view::{Place, TooManyPoints, Uploader};
-use crate::commands::{BodyId, Command};
+use crate::commands::{BodyId, Placing};
 use crate::forms;
 use crate::mouse::Mouse;
 use crate::picking::{PLACES, Picks, Side, on_screen, point_at};
-use crate::preferences::Preferences;
 use crate::preparing::Preparing;
 use crate::scene::{Drawing, Guides, Scene, Shown, extent, wants_everything};
 use crate::status_bar::with_spaces;
@@ -171,6 +170,11 @@ impl PartPanel {
         self.merged.is_some() && self.rolled_back.is_none()
     }
 
+    /// The eye of the folder.
+    pub fn is_folder_visible(&self) -> bool {
+        self.is_folder_visible
+    }
+
     pub fn is_merged_visible(&self) -> bool {
         self.is_merged_visible && self.is_folder_visible
     }
@@ -223,6 +227,11 @@ impl PartPanel {
         }
         self.notice = None;
         self.is_adding = true;
+    }
+
+    /// Whether [`Self::take_added`] has something to tell later.
+    pub fn is_adding(&self) -> bool {
+        self.is_adding
     }
 
     /// Once after every try to add a scan: whether it is in the part now.
@@ -346,6 +355,7 @@ impl PartPanel {
                 self.is_new_view = true;
             }
             Ready::Scans(scans) => {
+                self.hide_merged(scans.iter().map(|(name, _)| name));
                 // The old ones are out of date, but not how they look.
                 for (name, shown) in self.scans.drain(..) {
                     self.looks.insert(BodyId::OfPart(name), shown.look);
@@ -401,6 +411,15 @@ impl PartPanel {
         Ok(())
     }
 
+    /// Hides scans that just came, because the merged body on screen has them already.
+    fn hide_merged<'a>(&mut self, scans: impl Iterator<Item = &'a String>) {
+        if self.is_merged_visible {
+            let is_new = |name: &&String| self.scans.iter().all(|(known, _)| known != *name);
+            let new: Vec<_> = scans.filter(is_new).cloned().collect();
+            self.hidden.extend(new);
+        }
+    }
+
     /// The clouds that are not hidden.
     fn visible(&self) -> impl Iterator<Item = &Shown> {
         let scans = self.scans.iter();
@@ -450,7 +469,7 @@ impl PartPanel {
 
     pub fn set_visible(&mut self, item: &Item, is_visible: bool) {
         match item {
-            Item::Bodies(_) => self.is_folder_visible = is_visible,
+            Item::PointClouds => self.is_folder_visible = is_visible,
             Item::Body(BodyId::Merged) => self.is_merged_visible = is_visible,
             Item::Body(BodyId::OfPart(name)) if is_visible => {
                 self.hidden.remove(name);
@@ -473,130 +492,104 @@ impl PartPanel {
         }
     }
 
-    /// The part as SolidCraft shows one: its origin and its bodies. What was done
-    /// to them is in the timeline.
-    pub fn lines(&self, desk: &Desk, is_shown: bool, preferences: &Preferences) -> Vec<Line> {
-        let Some(name) = name(desk) else {
-            return Vec::new();
-        };
-        let mut lines = vec![Line {
-            folds: Some(true),
-            is_shown: Some(is_shown),
-            menu: vec![Action::ClosePart],
-            ..Line::new(Item::Part, 0, name, "part")
-        }];
-        lines.extend(origin_lines(Owner::Part, preferences));
-        lines.push(bodies_line(Owner::Part, self.is_folder_visible));
-        let merged = self.merged.as_ref();
-        let Some(merged) = merged.filter(|_| self.rolled_back.is_none()) else {
-            lines.extend(self.scan_lines(desk, 2));
-            return lines;
-        };
-        lines.push(Line {
-            folds: Some(false),
-            eye: Some(self.is_merged_visible),
-            is_dimmed: !self.is_folder_visible,
-            count: with_spaces(merged.cloud.len()),
-            menu: vec![Action::EditBody, Action::ShowOnly],
-            ..Line::new(Item::Body(BodyId::Merged), 2, "Merged Body", "merged")
-        });
-        // As with SolidCraft's Combine, the merge uses up the bodies it joins.
-        lines.extend(self.scan_lines(desk, 3));
-        lines
-    }
-
-    fn scan_lines(&self, desk: &Desk, depth: usize) -> Vec<Line> {
+    /// The scans in the order in which they were added, then the merged body. What
+    /// was done to them is in the timeline.
+    pub fn entries(&self, desk: &Desk) -> Vec<CloudEntry> {
         let scans = desk.scans().iter();
         let scans = scans.filter(|scan| self.is_there(&scan.name));
-        let lines = scans.map(|scan| {
-            let shown = self.scans.iter().find(|(name, _)| *name == scan.name);
-            let shown = shown.map(|(_, shown)| shown);
-            let color = shown.filter(|s| s.look.coloring == Coloring::Single);
-            let count = shown.map(|shown| with_spaces(shown.cloud.len()));
-            let item = Item::Body(BodyId::OfPart(scan.name.clone()));
-            Line {
-                eye: Some(!self.hidden.contains(&scan.name)),
-                is_dimmed: !self.is_folder_visible,
-                color: color.map(|s| rgb(s.look.single)),
-                count: count.unwrap_or_default(),
-                menu: vec![Action::EditBody, Action::ShowOnly, Action::TakeOut],
-                ..Line::new(item, depth, &scan.name, "point")
-            }
+        let scans = scans.map(|scan| CloudEntry {
+            id: BodyId::OfPart(scan.name.clone()),
+            name: scan.name.clone(),
+            is_visible: !self.hidden.contains(&scan.name),
         });
-        lines.collect()
+        let merged = self.has_merged_body().then(|| CloudEntry {
+            id: BodyId::Merged,
+            name: "Merged Body".to_owned(),
+            is_visible: self.is_merged_visible,
+        });
+        scans.chain(merged).collect()
     }
 
-    /// Returns the folder of the part to start.
-    pub fn new_part_rows(&mut self, ui: &mut Ui, desk: &Desk) -> Option<PathBuf> {
+    /// The point clouds of the part that can be shown now.
+    pub fn bodies(&self) -> Vec<BodyId> {
+        let merged = self.has_merged_body().then_some(BodyId::Merged);
+        let names = self.scans.iter().map(|(name, _)| name);
+        let scans = names.filter(|name| self.is_there(name)).cloned();
+        merged
+            .into_iter()
+            .chain(scans.map(BodyId::OfPart))
+            .collect()
+    }
+
+    pub fn new_part_rows(&mut self, ui: &mut Ui) {
         ui_kit::text_row(ui, "Name", &mut self.new_part, "Name of the part");
-        let name = self.new_part.trim().to_owned();
-        let create = Button::Enabled(is_file_name(&name) && !self.is_working(desk));
-        let is_clicked = ui_kit::button(ui, "Create", create).clicked();
         forms::note(
             ui,
             "A part keeps the scans of one part together. It is saved with its first scan. \
              You can also drop a part folder on the window.",
         );
-        is_clicked.then(|| {
-            self.new_part.clear();
-            library::home(Kind::Part).join(name)
-        })
     }
 
-    /// `scans` are the saved ones.
+    /// The folder of the part to start, once it can be.
+    pub fn new_part(&self, desk: &Desk) -> Option<PathBuf> {
+        let name = self.new_part.trim();
+        let is_possible = is_file_name(name) && !self.is_working(desk);
+        is_possible.then(|| library::home(Kind::Part).join(name))
+    }
+
+    /// The form for the next part is empty.
+    pub fn forget_new_part(&mut self) {
+        self.new_part.clear();
+    }
+
+    /// `scans` are the saved ones. Returns another way to place the scan if the user
+    /// chose one.
     pub fn add_rows(
         &mut self,
         ui: &mut Ui,
         desk: &Desk,
         scans: &[Entry],
-        commands: &mut Vec<Command>,
-    ) {
+        placing: Placing,
+    ) -> Option<Placing> {
+        let mut other = None;
         ui.add_enabled_ui(self.is_free(desk), |ui| {
-            self.file_row(ui, scans);
+            let is_changed = ui_kit::row(ui, "Saved Scan", |ui| {
+                forms::file_choice(ui, "scan to add", scans, &mut self.chosen)
+            });
+            if is_changed {
+                match self.chosen.take() {
+                    Some(file) => self.suggest(file),
+                    None => self.name.clear(),
+                }
+            }
             ui_kit::text_row(ui, "Name", &mut self.name, "Name in the part");
-            self.add_buttons(ui, desk, commands);
+            other = forms::choice(ui, "Align By", placing, &Placing::ALL, Placing::name);
         });
+        forms::note(
+            ui,
+            match placing {
+                Placing::ByShape => {
+                    "Finds its place by the markers on the plate and by its shape. You may move \
+                     the part between scans."
+                }
+                Placing::ByPoints => {
+                    "When it finds no place by itself: click the same three places on the new \
+                     scan and on the part. They are asked for after OK."
+                }
+            },
+        );
+        other
     }
 
-    fn file_row(&mut self, ui: &mut Ui, scans: &[Entry]) {
-        // Something that isn't in the list can be suggested, such as a dropped file.
-        let names = std::iter::once("Choose").chain(scans.iter().map(|s| s.name.as_str()));
-        let names: Vec<_> = names.collect();
-        let current = scans
-            .iter()
-            .position(|s| Some(&s.path) == self.chosen.as_ref());
-        let current = current.map_or(0, |i| i + 1);
-        let mut index = current;
-        ui_kit::row(ui, "Saved Scan", |ui| {
-            ui_kit::dropdown_with_keyboard_close(ui, "scan to add", &mut index, &names)
-        });
-        if index != current {
-            match index.checked_sub(1).and_then(|i| scans.get(i)) {
-                Some(scan) => self.suggest(scan.path.clone()),
-                None => self.chosen = None,
-            }
+    /// Adds the chosen scan. `None` until everything is filled in.
+    pub fn add_command(&self, desk: &Desk, placing: Placing) -> Option<PartCommand> {
+        let scan = self.new_scan().filter(|_| self.is_free(desk))?;
+        match placing {
+            Placing::ByShape => Some(PartCommand::AddScan(scan)),
+            // There must be something to click on.
+            Placing::ByPoints if desk.scans().is_empty() => None,
+            Placing::ByPoints => Some(PartCommand::ReadToClick(scan)),
         }
-    }
-
-    fn add_buttons(&self, ui: &mut Ui, desk: &Desk, commands: &mut Vec<Command>) {
-        let scan = self.new_scan();
-        let has_scans = !desk.scans().is_empty();
-        ui.horizontal(|ui| {
-            let help = "Finds its place by the markers on the plate and by its shape. You may \
-                        move the part between scans.";
-            let button = ui_kit::button(ui, "Add and Align", Button::Enabled(scan.is_some()));
-            let is_clicked = button.on_hover_text(help).clicked();
-            if let (true, Some(scan)) = (is_clicked, scan.clone()) {
-                commands.push(PartCommand::AddScan(scan).into());
-            }
-            let help = "When it finds no place by itself: click the same three \
-                        places on the new scan and on the part.";
-            let can_click = scan.is_some() && has_scans;
-            let button = ui_kit::button(ui, "Click 3 Points", Button::Enabled(can_click));
-            if let (true, Some(scan)) = (button.on_hover_text(help).clicked(), scan) {
-                commands.push(PartCommand::ReadToClick(scan).into());
-            }
-        });
     }
 
     /// `None` until everything is filled in.
@@ -611,20 +604,16 @@ impl PartPanel {
         })
     }
 
-    pub fn merge_rows(&mut self, ui: &mut Ui, desk: &Desk, commands: &mut Vec<Command>) {
+    pub fn merge_rows(&mut self, ui: &mut Ui) {
         ui_kit::row(ui, "Point Spacing", |ui| {
             let field = egui::DragValue::new(&mut self.spacing).speed(0.01);
             ui.add(field.range(Spacing::LIMITS).suffix(" mm"))
         });
-        let is_ready = self.is_free(desk) && !self.scans.is_empty();
-        if ui_kit::button(ui, "Update", Button::Enabled(is_ready)).clicked() {
-            commands.extend(self.merge_command().map(Command::from));
-        }
         forms::note(
             ui,
             "All scans are joined into one body with less noise and evenly spaced points. It is \
              still a point cloud, not a mesh. The scans don't change, and the body is calculated \
-             again when you add or take out a scan. To undo it, delete Merge Bodies in the History.",
+             again when you add or take out a scan. To undo it, use Delete Merge.",
         );
     }
 
@@ -843,10 +832,6 @@ fn scan_color(index: usize) -> [u8; 3] {
     SCAN_COLORS[index % SCAN_COLORS.len()]
 }
 
-fn rgb([red, green, blue]: [u8; 3]) -> Color32 {
-    Color32::from_rgb(red, green, blue)
-}
-
 /// Whether Windows accepts it as the name of one folder.
 fn is_file_name(name: &str) -> bool {
     let is_allowed = |c: char| !c.is_control() && !r#"<>:"/\|?*"#.contains(c);
@@ -856,6 +841,19 @@ fn is_file_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_scan_does_not_cover_the_merged_body() {
+        let mut panel = PartPanel::new(egui::Context::default());
+        let scans = ["one".to_owned()];
+        panel.hide_merged(scans.iter());
+        assert!(panel.hidden.is_empty(), "separate scans are all visible");
+        panel.show_only(&BodyId::Merged);
+        panel.hide_merged(scans.iter());
+        assert!(panel.hidden.contains("one"));
+        panel.show_scans();
+        assert!(panel.hidden.is_empty());
+    }
 
     #[test]
     fn a_part_name_can_not_leave_its_folder() {
