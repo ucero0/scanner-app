@@ -30,7 +30,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-04 | H-01 to H-03 in progress, H-04 ⬜ |
 | [12. Release](#epic-12-release) | Q-01 to Q-05 | Q-01, Q-04, Q-05 in progress |
 | [13. Several positions](#epic-13-several-positions) | A-01 to A-10 | A-01, A-02 and A-04 to A-06 and A-08 done, A-03, A-07 and A-10 in progress |
-| [14. Joining SolidCraft](#epic-14-joining-solidcraft) | J-01 to J-11 | J-01 in progress, the others planned |
+| [14. Joining SolidCraft](#epic-14-joining-solidcraft) | J-01 to J-11 | J-02 done, J-01 in progress, the others planned |
 
 ## Milestones
 
@@ -815,10 +815,10 @@ SolidCraft builds with 1.99.1 and promises to work from 1.98 on. We used 1.100.1
 - [x] A recording still plays at full speed, and the points made from it are identical to before. *A single, a parallel and a cross recording gave identical files. The last, a bust of 15 GB, took 22.2 s instead of 22.7 s, and the window used 89 of 89 frames per second (2026-12-26).*
 - [x] When SolidCraft changes its version, we follow. `docs/TECH_STACK.md` says so.
 
-### J-02 ⬜ P2: The same interface kit
-As a developer, I want the kit in `vendor/` from SolidCraft's current version, so that our cards fit when they move. *Ours is from 0.70.0; SolidCraft was at 0.73.0 on 2026-12-26.*
-- [ ] `vendor/` is updated as [its README](../vendor/README.md) says, and `wgpu` and `egui` match SolidCraft's.
-- [ ] The window looks and works as before, compared with pictures.
+### J-02 ✅ P2: The same interface kit
+As a developer, I want the kit in `vendor/` from SolidCraft's current version, so that our cards fit when they move. *Updated from 0.70.0 to 0.73.0 on 2026-12-26. Our own code needed no change.*
+- [x] `vendor/` is updated as [its README](../vendor/README.md) says, and `wgpu` and `egui` match SolidCraft's.
+- [x] The window looks and works as before, compared with pictures. *The same clicks in the old and new program gave eight pictures, two of them in the dark theme. They are equal in every pixel, except for the turntable still connecting in the dark ones. A list and the dialog of U-15 were looked at in the new one, and a recording still plays at full speed.*
 
 ### J-03 ⬜ P1: A saved scan opens in SolidCraft
 As a user, I want to see how my scans look there before we build anything. *Tried by hand with copies. The button for it is M-07.*

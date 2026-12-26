@@ -53,7 +53,7 @@ Created 2026-12-21. Companion to [USER_STORIES.md](USER_STORIES.md). Each device
 | Need | Library | Version | Notes |
 |---|---|---|---|
 | Window and controls | `eframe` / `egui` | 0.38.1 | Simple and suited to live data. SolidCraft's changed copy in `vendor/`, with `winit` 0.30.13, because the kit needs it |
-| Ribbon, tree, cards, theme | SolidCraft's `ui-kit`, `theme` and `ui-text` | 0.70.0 | Copied to `vendor/`, see [its README](../vendor/README.md). MIT or Apache 2.0 |
+| Ribbon, tree, cards, theme | SolidCraft's `ui-kit`, `theme` and `ui-text` | 0.73.0 | Copied to `vendor/`, see [its README](../vendor/README.md). MIT or Apache 2.0 |
 | Typefaces | IBM Plex Sans and Mono | – | In `crates/app/fonts/`. SIL Open Font Licence |
 | 3D view | `wgpu` | **30.x** | Shares the GPU with processing |
 | Opening files | Our own project screen | – | Main way to open scans (U-06) |
