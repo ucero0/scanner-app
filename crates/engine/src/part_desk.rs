@@ -25,7 +25,7 @@ pub struct NewScan {
 enum Task {
     Add(NewScan),
     AddByPoints(NewScan, [Match; 3]),
-    Remove(String),
+    Remove { names: Vec<String>, and_merge: bool },
     Merge(Merge),
     DeleteMerge,
     AlignOrigin,
@@ -125,7 +125,7 @@ impl Desk {
             | PartCommand::Close
             | PartCommand::AddScan(_)
             | PartCommand::ReadToClick(_)
-            | PartCommand::RemoveScan(_) => None,
+            | PartCommand::RemoveScans { .. } => None,
         };
         is_missing.map_or(Ok(()), Err)
     }
@@ -138,7 +138,9 @@ impl Desk {
             PartCommand::ReadToClick(scan) => self.read_to_click(scan),
             PartCommand::AddScan(scan) => self.start(Task::Add(scan)),
             PartCommand::AddByPoints(scan, matches) => self.start(Task::AddByPoints(scan, matches)),
-            PartCommand::RemoveScan(name) => self.start(Task::Remove(name)),
+            PartCommand::RemoveScans { names, and_merge } => {
+                self.start(Task::Remove { names, and_merge });
+            }
             PartCommand::Merge(merge) => self.start(Task::Merge(merge)),
             PartCommand::DeleteMerge => self.start(Task::DeleteMerge),
             PartCommand::AlignOrigin => self.start(Task::AlignOrigin),
@@ -286,9 +288,9 @@ fn perform(part: &mut Part, task: Task, report: Report) -> Result<String> {
             report(News::Added(placed));
             text
         }
-        Task::Remove(name) => {
-            let kept = part.remove(&name)?;
-            format!("Removed {name}. Its file is kept: {}", kept.display())
+        Task::Remove { names, and_merge } => {
+            let kept = part.remove(&names, and_merge)?;
+            removed(&names, &kept, and_merge)
         }
         Task::AlignOrigin => {
             let found = part.align_axes()?;
@@ -323,6 +325,25 @@ fn perform(part: &mut Part, task: Task, report: Report) -> Result<String> {
             source: Box::new(error),
         })?;
     Ok(done)
+}
+
+fn removed(names: &[String], kept: &[PathBuf], and_merge: bool) -> String {
+    let scans = match (names, kept) {
+        ([name], [file]) => format!("Removed {name}. Its file is kept: {}", file.display()),
+        (_, files) => {
+            let folder = files.first().and_then(|file| file.parent());
+            let folder = folder.map(|f| f.display().to_string()).unwrap_or_default();
+            format!(
+                "Removed {} scans. Their files are kept: {folder}",
+                names.len()
+            )
+        }
+    };
+    if and_merge {
+        format!("{scans}\nThe merged body is deleted too.")
+    } else {
+        scans
+    }
 }
 
 fn describe_origin(found: &OwnAxes) -> String {
@@ -584,8 +605,28 @@ mod tests {
             finish(&mut desk, &mut notice)[..],
             [News::ToClick(..)]
         ));
-        desk.start(Task::Remove("a".to_owned()));
+        let remove = |names: &[&str]| Task::Remove {
+            names: names.iter().map(|&name| name.to_owned()).collect(),
+            and_merge: false,
+        };
+        desk.start(remove(&["a"]));
         assert_eq!(scan_names(&finish(&mut desk, &mut notice)), ["b"]);
+        for name in ["c", "d"] {
+            desk.start(Task::Add(NewScan {
+                name: name.to_owned(),
+                ..new("a")
+            }));
+            finish(&mut desk, &mut notice);
+        }
+        desk.start(remove(&["c", "d"]));
+        let news = finish(&mut desk, &mut notice);
+        assert_eq!(scan_names(&news), ["b"]);
+        let merged = news.iter().filter(|n| matches!(n, News::Merged(_)));
+        assert_eq!(merged.count(), 1, "calculated once for both");
+        let Some(Notice::Done(text)) = notice.take() else {
+            panic!("no text about it");
+        };
+        assert!(text.starts_with("Removed 2 scans. Their files are kept: "));
         desk.close();
         assert!(desk.folder().is_none());
         desk.open(file("part"));

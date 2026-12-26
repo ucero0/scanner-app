@@ -251,23 +251,38 @@ impl Part {
         Ok(place.how)
     }
 
-    /// The scan's file is moved to a folder of its own, not deleted. Returns
-    /// where it is now.
-    pub fn remove(&mut self, name: &str) -> Result<PathBuf, PartError> {
+    /// Takes out all these scans or none, and also undoes the merge if `and_merge`.
+    /// The files of the scans are moved to a folder of their own, not deleted.
+    /// Returns where they are now.
+    pub fn remove(&mut self, names: &[String], and_merge: bool) -> Result<Vec<PathBuf>, PartError> {
         let mut tree = self.tree.clone();
-        let scan = tree
-            .remove(name)
-            .ok_or_else(|| PartError::NoScan(name.into()))?;
+        let take = |name: &String| {
+            let scan = tree.remove(name);
+            scan.ok_or_else(|| PartError::NoScan(name.clone()))
+        };
+        let scans: Vec<Scan> = names.iter().map(take).collect::<Result<_, _>>()?;
+        if and_merge {
+            // The file first: while it is there, the part counts as merged.
+            self.forget_merged_body()?;
+            tree.merge = None;
+        }
         let folder = self.folder.join(REMOVED_FOLDER);
         make_folder(&folder)?;
         // The tree first: a file that nobody names does no harm, but a missing
         // one does.
         self.save(tree)?;
-        let to = folder.join(&scan.file);
-        match fs::rename(self.scan_path(&scan), &to) {
-            Ok(()) => Ok(to),
-            Err(source) => Err(PartError::File { path: to, source }),
-        }
+        // One that can't be moved doesn't keep the others back.
+        let moved: Vec<_> = scans
+            .iter()
+            .map(|scan| {
+                let to = folder.join(&scan.file);
+                match fs::rename(self.scan_path(scan), &to) {
+                    Ok(()) => Ok(to),
+                    Err(source) => Err(PartError::File { path: to, source }),
+                }
+            })
+            .collect();
+        moved.into_iter().collect()
     }
 
     /// Turns and moves the whole part so that it stands on zero along its own

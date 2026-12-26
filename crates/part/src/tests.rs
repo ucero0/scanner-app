@@ -320,8 +320,11 @@ fn removing_keeps_the_file_and_the_other_places() {
     part.add(&second, "second").unwrap();
     let place = part.tree.scans[1].to_part;
 
-    assert!(matches!(part.remove("other"), Err(PartError::NoScan(_))));
-    let removed = part.remove("first").unwrap();
+    assert!(matches!(
+        part.remove(&["other".to_owned()], false),
+        Err(PartError::NoScan(_))
+    ));
+    let removed = part.remove(&["first".to_owned()], false).unwrap().remove(0);
     assert_eq!(fs::read(removed).unwrap(), fs::read(&first).unwrap());
     let mut part = Part::open(&desk.part()).unwrap();
     assert_eq!(part.scans().len(), 1);
@@ -331,9 +334,36 @@ fn removing_keeps_the_file_and_the_other_places() {
     part.add(&first, "first").unwrap();
     let files: Vec<_> = part.scans().iter().map(|s| s.file.clone()).collect();
     assert_eq!(files, ["002.ply", "003.ply"]);
-    part.remove("first").unwrap();
-    part.remove("second").unwrap();
+    part.remove(&["first".to_owned()], false).unwrap();
+    part.remove(&["second".to_owned()], false).unwrap();
     assert!(part.rebuild().unwrap().is_none());
+}
+
+#[test]
+fn removes_several_scans_with_the_merge_or_none() {
+    let desk = Desk::new();
+    let rest = Isometry3::identity();
+    let mut part = Part::new(&desk.part());
+    for name in ["one", "two", "three"] {
+        let scan = desk.scan(name, rest, rest);
+        part.add(&scan, name).unwrap();
+    }
+    part.set_merge(Merge::default()).unwrap();
+    part.rebuild().unwrap();
+    let names = |names: [&str; 2]| names.map(str::to_owned);
+
+    let wrong = part.remove(&names(["one", "other"]), true);
+    assert!(matches!(wrong, Err(PartError::NoScan(name)) if name == "other"));
+    assert_eq!(part.scans().len(), 3, "all or none");
+    assert_eq!(part.merge(), Some(Merge::default()));
+
+    let removed = part.remove(&names(["one", "three"]), true).unwrap();
+    assert_eq!(removed.len(), 2);
+    assert!(removed.iter().all(|file| file.exists()));
+    let part = Part::open(&desk.part()).unwrap();
+    let left: Vec<_> = part.scans().iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(left, ["two"]);
+    assert_eq!(part.merge(), None);
 }
 
 #[test]
@@ -431,7 +461,7 @@ fn a_part_gets_its_own_axes_and_loses_them_again() {
     part.reset_axes().unwrap();
     assert_eq!(Part::open(&desk.part()).unwrap().own_axes(), None);
     part.align_axes().unwrap();
-    part.remove("scan").unwrap();
+    part.remove(&["scan".to_owned()], false).unwrap();
     assert_eq!(part.own_axes(), None, "another part could come next");
 }
 
@@ -490,9 +520,9 @@ fn nothing_is_merged_after_the_last_scan_is_gone() {
         part.add(&scan, name).unwrap();
     }
     part.set_merge(Merge::default()).unwrap();
-    part.remove("one").unwrap();
+    part.remove(&["one".to_owned()], false).unwrap();
     assert_eq!(part.merge(), Some(Merge::default()));
-    part.remove("two").unwrap();
+    part.remove(&["two".to_owned()], false).unwrap();
     assert_eq!(part.merge(), None);
 }
 

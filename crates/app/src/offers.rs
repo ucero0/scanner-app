@@ -31,8 +31,8 @@ pub struct Situation<'a> {
     pub scan: &'a ScanScene,
     pub preferences: &'a Preferences,
     pub card: Option<&'a Card>,
-    /// The body chosen in the Browser.
-    pub selected: Option<&'a BodyId>,
+    /// The bodies chosen in the Browser.
+    pub selected: Vec<BodyId>,
     /// The saved scan on screen.
     pub saved_scan: Option<&'a Path>,
     pub is_part_shown: bool,
@@ -119,19 +119,24 @@ impl Situation<'_> {
             },
             Tool::ShowOnly => {
                 self.check_part(PartCommand::Close)?;
-                match self.selected {
-                    Some(id) if self.part.bodies().contains(id) => Command::ShowOnly(id.clone()),
+                match &self.selected[..] {
+                    [id] if self.part.bodies().contains(id) => Command::ShowOnly(id.clone()),
                     _ => return Err("Choose a cloud of the part in the Browser first.".to_owned()),
                 }
             }
             Tool::TakeOut => {
                 self.check_part(PartCommand::Close)?;
-                match self.selected {
-                    Some(id @ BodyId::OfPart(name)) if self.part.bodies().contains(id) => {
-                        Command::TakeOut(name.clone())
-                    }
-                    _ => return Err("Choose a scan of the part in the Browser first.".to_owned()),
+                let bodies = self.part.bodies();
+                let chosen = self.selected.iter().filter(|id| bodies.contains(id));
+                let scans = chosen.filter_map(|id| match id {
+                    BodyId::OfPart(name) => Some(name.clone()),
+                    BodyId::Merged | BodyId::Scan => None,
+                });
+                let scans: Vec<_> = scans.collect();
+                if scans.is_empty() {
+                    return Err("Choose a scan of the part in the Browser first.".to_owned());
                 }
+                Command::TakeOut(scans)
             }
             Tool::AlignOrigin => {
                 self.check_part(PartCommand::AlignOrigin)?;
@@ -220,7 +225,10 @@ impl Situation<'_> {
     /// The one chosen in the Browser, or else the first one on screen.
     fn cloud_to_edit(&self) -> Option<BodyId> {
         let bodies = self.bodies();
-        let selected = self.selected.filter(|id| bodies.contains(id));
+        let selected = match &self.selected[..] {
+            [id] => Some(id).filter(|id| bodies.contains(id)),
+            _ => None,
+        };
         let is_merged_shown = self.part.is_merged_visible();
         let on_screen = bodies.iter().find(|id| match id {
             BodyId::Scan => !self.is_part_shown,
@@ -293,7 +301,7 @@ mod tests {
         scan: ScanScene,
         preferences: Preferences,
         card: Option<Card>,
-        selected: Option<BodyId>,
+        selected: Vec<BodyId>,
     }
 
     impl Window {
@@ -307,7 +315,7 @@ mod tests {
                 scan: ScanScene::new(egui::Context::default()),
                 preferences: Preferences::default(),
                 card: None,
-                selected: None,
+                selected: Vec::new(),
             }
         }
 
@@ -318,7 +326,7 @@ mod tests {
                 scan: &self.scan,
                 preferences: &self.preferences,
                 card: self.card.as_ref(),
-                selected: self.selected.as_ref(),
+                selected: self.selected.clone(),
                 saved_scan: None,
                 is_part_shown: self.session.part().folder().is_some(),
                 shows_cameras: true,
@@ -414,7 +422,7 @@ mod tests {
             "The scans of the part are not merged."
         );
         // It was taken out, but the Browser still remembers the click.
-        window.selected = Some(BodyId::OfPart("gone".to_owned()));
+        window.selected = vec![BodyId::OfPart("gone".to_owned())];
         for tool in [Tool::ShowOnly, Tool::TakeOut] {
             assert!(window.why_not(tool).starts_with("Choose a"), "{tool:?}");
         }

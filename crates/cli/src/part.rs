@@ -66,7 +66,13 @@ pub fn perform(front: &mut Front, action: PartAction) -> Result<()> {
             };
             (part, PartCommand::AddScan(NewScan { file: scan, name }))
         }
-        PartAction::Remove { part, name } => (part, PartCommand::RemoveScan(name)),
+        PartAction::Remove { part, name } => (
+            part,
+            PartCommand::RemoveScans {
+                names: vec![name],
+                and_merge: false,
+            },
+        ),
         PartAction::Merge {
             part, delete: true, ..
         } => (part, PartCommand::DeleteMerge),

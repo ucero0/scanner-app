@@ -13,6 +13,7 @@ mod cloud_card;
 mod cloud_look;
 mod cloud_view;
 mod commands;
+mod deleting;
 mod distance_gauge;
 mod forms;
 mod hd_panel;

@@ -22,8 +22,8 @@ pub enum Command {
     /// Joins the scans of the part, or opens the form when they are joined.
     MergeBodies,
     DeleteMerge,
-    /// Takes a scan out of the part, by name.
-    TakeOut(String),
+    /// Takes scans out of the part, by name.
+    TakeOut(Vec<String>),
     /// Hides the other clouds of the part.
     ShowOnly(BodyId),
     /// Puts the part on zero along its own axes, or back to those of its first scan.

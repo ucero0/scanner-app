@@ -6,7 +6,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use eframe::egui::{self, Id, Order, Rect, vec2};
 use solidcraft_theme::Tokens;
 use solidcraft_ui_kit::browser::{
-    Browser, BrowserState, Event, FoldMemory, Header, Node, NodeId, NodeMenu, Selectable, Style,
+    Browser, BrowserState, Event, FoldMemory, Header, How, Node, NodeId, NodeMenu, Selectable,
+    Style,
 };
 use solidcraft_ui_kit::frame::Side;
 use solidcraft_ui_kit::menu::Item as MenuItem;
@@ -124,6 +125,8 @@ pub enum Choice {
     Open(Item),
     Eye(Item, bool),
     Menu(Item, Action),
+    /// The selected clouds of the part.
+    Delete(Vec<BodyId>),
     /// The marker of the timeline goes behind so many steps.
     RollTo(usize),
 }
@@ -132,20 +135,25 @@ pub enum Choice {
 pub struct BrowserPanel {
     state: BrowserState,
     folds: FoldMemory,
-    selected: Option<Item>,
+    selected: Vec<Item>,
 }
 
 impl BrowserPanel {
-    /// The point cloud that was clicked last. It can be gone by now.
-    pub fn selected_body(&self) -> Option<&BodyId> {
-        match self.selected.as_ref()? {
-            Item::Body(id) => Some(id),
-            _ => None,
-        }
+    pub fn selected_bodies(&self) -> Vec<BodyId> {
+        bodies(&self.selected).cloned().collect()
+    }
+
+    /// The selected clouds that can be deleted.
+    pub fn deletable(&self) -> Vec<BodyId> {
+        let can_go = |id: &&BodyId| cloud_menu(id).contains(&Action::Delete);
+        bodies(&self.selected).filter(can_go).cloned().collect()
     }
 
     /// Draws the card in the top left corner of the view.
     pub fn show(&mut self, context: &egui::Context, view: Rect, lines: &[Line]) -> Vec<Choice> {
+        // A new cloud with the name of a deleted one must not be selected.
+        self.selected
+            .retain(|item| lines.iter().any(|line| line.item == *item));
         let tokens = Tokens::get();
         let frame =
             Container::new(context, Surface::Panel).frame(context, tokens.panel, Side::Left);
@@ -161,12 +169,13 @@ impl BrowserPanel {
             })
         });
         let events = events.inner.inner;
-        let choices = events.into_iter().filter_map(|e| self.react(e, lines));
+        let choices = events.into_iter().flat_map(|e| self.react(e, lines));
         choices.collect()
     }
 
     fn tree(&mut self, ui: &mut egui::Ui, lines: &[Line]) -> Vec<Event> {
-        let (folds, selected) = (&self.folds, self.selected.as_ref());
+        let (folds, selected) = (&self.folds, &self.selected);
+        let mut right_clicked = None;
         let header = Header {
             title: "Browser",
             count: "",
@@ -183,7 +192,7 @@ impl BrowserPanel {
                 let key = line.key();
                 let id = line.id();
                 let menu = || menu_items(&line.menu);
-                rows.row(Node {
+                let row = rows.row(Node {
                     id,
                     key: &key,
                     row: Row {
@@ -193,13 +202,14 @@ impl BrowserPanel {
                         icon: line.icon,
                         label: &line.label,
                         name: true,
-                        selected: selected == Some(&line.item),
+                        selected: selected.contains(&line.item),
                         dim: line.is_dimmed || line.eye == Some(false),
                         // There is only one, so it is always the active one.
                         radio: (line.item == Item::Root).then_some(true),
                         ..Default::default()
                     },
-                    select: Selectable::Yes(0),
+                    // Shift only takes lines of one kind.
+                    select: Selectable::Yes(u32::from(matches!(line.item, Item::Body(_)))),
                     menu: if line.menu.is_empty() {
                         NodeMenu::None
                     } else {
@@ -207,46 +217,111 @@ impl BrowserPanel {
                     },
                     ..Default::default()
                 });
+                if row.secondary.is_some() {
+                    right_clicked = Some(&line.item);
+                }
             }
         });
+        if let Some(item) = right_clicked {
+            self.select_for_menu(item);
+        }
         output.events
     }
 
-    fn react(&mut self, event: Event, lines: &[Line]) -> Option<Choice> {
-        let find = |id: NodeId| lines.iter().find(|line| line.id() == id);
-        let item = |id: NodeId| find(id).map(|line| line.item.clone());
-        match event {
-            Event::Select { id, .. } => {
-                self.selected = item(id);
-                None
-            }
-            Event::Fold { id, open } => {
-                let line = find(id)?;
-                self.folds.set_open(&line.key(), line.folds?, open);
-                None
-            }
-            Event::Open(id) => {
-                let line = find(id)?;
-                if let Some(is_open) = line.folds {
-                    self.folds.toggle(&line.key(), is_open);
-                    return None;
-                }
-                Some(Choice::Open(line.item.clone()))
-            }
-            Event::Eye { id, visible } => Some(Choice::Eye(item(id)?, visible)),
-            Event::Action { id, action, .. } => {
-                let line = find(id)?;
-                let action = line.menu.iter().find(|a| a.name() == action)?;
-                Some(match (action, line.eye) {
-                    (Action::ShowHide, Some(is_visible)) => {
-                        Choice::Eye(line.item.clone(), !is_visible)
-                    }
-                    _ => Choice::Menu(line.item.clone(), *action),
-                })
-            }
-            _ => None,
+    /// A menu is about the whole selection if it belongs to one of the selected lines.
+    fn select_for_menu(&mut self, item: &Item) {
+        if !self.selected.contains(item) {
+            self.selected = vec![item.clone()];
         }
     }
+
+    /// Changes the selection as in SolidCraft. The kit has read Shift and Ctrl.
+    fn select(&mut self, clicked: Item, how: How, lines: &[Line]) {
+        let range = |ids: Vec<NodeId>| {
+            let lines = lines.iter().filter(move |line| ids.contains(&line.id()));
+            lines.map(|line| line.item.clone())
+        };
+        match how {
+            How::Only => self.selected = vec![clicked],
+            How::Toggle if self.selected.contains(&clicked) => {
+                self.selected.retain(|item| *item != clicked);
+            }
+            How::Toggle => self.selected.push(clicked),
+            How::Range(ids) => self.selected = range(ids).collect(),
+            How::RangeAdd(ids) => {
+                let new = range(ids).filter(|item| !self.selected.contains(item));
+                let new: Vec<_> = new.collect();
+                self.selected.extend(new);
+            }
+        }
+    }
+
+    fn react(&mut self, event: Event, lines: &[Line]) -> Vec<Choice> {
+        let find = |id: NodeId| lines.iter().find(|line| line.id() == id);
+        match event {
+            Event::Select { id, how } => {
+                if let Some(line) = find(id) {
+                    self.select(line.item.clone(), how, lines);
+                }
+            }
+            Event::Fold { id, open } => {
+                if let Some((line, is_open)) = find(id).and_then(|l| Some((l, l.folds?))) {
+                    self.folds.set_open(&line.key(), is_open, open);
+                }
+            }
+            Event::Open(id) => {
+                let Some(line) = find(id) else {
+                    return Vec::new();
+                };
+                match line.folds {
+                    Some(is_open) => self.folds.toggle(&line.key(), is_open),
+                    None => return vec![Choice::Open(line.item.clone())],
+                };
+            }
+            Event::Eye { id, visible } => {
+                let line = find(id).into_iter();
+                return line.map(|l| Choice::Eye(l.item.clone(), visible)).collect();
+            }
+            Event::Action { id, action, .. } => {
+                let action = find(id).and_then(|line| {
+                    let action = line.menu.iter().find(|a| a.name() == action)?;
+                    Some((line, *action))
+                });
+                if let Some((line, action)) = action {
+                    self.select_for_menu(&line.item);
+                    return self.act(line, action, lines);
+                }
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// Does what the menu of a selected line says.
+    fn act(&self, line: &Line, action: Action, lines: &[Line]) -> Vec<Choice> {
+        match action {
+            Action::Delete => vec![Choice::Delete(self.deletable())],
+            Action::ShowHide => {
+                let is_several = self.selected.len() > 1;
+                let eyes = lines.iter().filter(|l| self.selected.contains(&l.item));
+                // The scan can't be seen together with the part.
+                let eyes = eyes.filter(|l| !is_several || l.item != Item::Body(BodyId::Scan));
+                let eyes: Vec<_> = eyes.filter(|l| l.menu.contains(&action)).collect();
+                // As in SolidCraft, mixed ones are all hidden first.
+                let is_visible = eyes.iter().all(|line| line.eye == Some(false));
+                let choices = eyes.iter().map(|l| Choice::Eye(l.item.clone(), is_visible));
+                choices.collect()
+            }
+            _ => vec![Choice::Menu(line.item.clone(), action)],
+        }
+    }
+}
+
+fn bodies(items: &[Item]) -> impl Iterator<Item = &BodyId> {
+    items.iter().filter_map(|item| match item {
+        Item::Body(id) => Some(id),
+        _ => None,
+    })
 }
 
 /// A point cloud in the tree.
@@ -360,6 +435,10 @@ fn lines_in_view<'a>(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
+    use egui::{Event as Input, Modifiers, PointerButton, Pos2, RawInput};
+
     use super::*;
 
     fn cloud(id: BodyId, name: &str) -> CloudEntry {
@@ -442,7 +521,7 @@ mod tests {
             id: find(&lines, "Point Clouds").id(),
             open: false,
         };
-        assert_eq!(panel.react(close, &lines), None);
+        assert_eq!(panel.react(close, &lines), []);
         assert_eq!(labels(&panel, false).len(), lines.len() - clouds.len());
     }
 
@@ -474,24 +553,231 @@ mod tests {
         let (id, item) = (line.id(), line.item.clone());
         assert_eq!(
             panel.react(Event::Open(id), &lines),
-            Some(Choice::Open(item.clone()))
+            [Choice::Open(item.clone())]
         );
         let action = |id, name: &str| Event::Action {
             id,
             action: name.to_owned(),
             params: None,
         };
-        let expected = Choice::Menu(item.clone(), Action::Delete);
-        assert_eq!(panel.react(action(id, "Delete"), &lines), Some(expected));
+        let expected = Choice::Delete(vec![BodyId::OfPart("one".to_owned())]);
+        assert_eq!(panel.react(action(id, "Delete"), &lines), [expected]);
+        let edit = Choice::Menu(item.clone(), Action::EditCloud);
+        assert_eq!(panel.react(action(id, "Edit Point Cloud"), &lines), [edit]);
         let hide = Choice::Eye(item, false);
-        assert_eq!(panel.react(action(id, "Show/Hide"), &lines), Some(hide));
-        assert_eq!(panel.react(action(id, "Close Part"), &lines), None);
+        assert_eq!(panel.react(action(id, "Show/Hide"), &lines), [hide]);
+        assert_eq!(panel.react(action(id, "Close Part"), &lines), []);
         let new_scan = find(&lines, "New Scan").id();
         assert_eq!(
             panel.react(action(new_scan, "Delete"), &lines),
-            None,
+            [],
             "it is not in the part yet"
         );
-        assert_eq!(panel.react(Event::Open(7), &lines), None, "gone meanwhile");
+        assert_eq!(panel.react(Event::Open(7), &lines), [], "gone meanwhile");
+    }
+
+    fn scans(names: &[&str]) -> Vec<Line> {
+        let scans = names.iter().map(|&name| BodyId::OfPart(name.to_owned()));
+        let scans = scans.zip(names).map(|(id, name)| cloud(id, name));
+        let others = [cloud(BodyId::Merged, "Merged"), cloud(BodyId::Scan, "New")];
+        let contents = Contents {
+            name: "bust".to_owned(),
+            is_part: true,
+            clouds: scans.chain(others).collect(),
+            is_folder_visible: true,
+        };
+        contents.lines(&Preferences::default())
+    }
+
+    fn selected(panel: &BrowserPanel, lines: &[Line]) -> Vec<String> {
+        let lines = lines.iter().filter(|l| panel.selected.contains(&l.item));
+        lines.map(|line| line.label.clone()).collect()
+    }
+
+    #[test]
+    fn clicks_select_as_in_solidcraft() {
+        let lines = scans(&["a", "b", "c"]);
+        let id = |label: &str| find(&lines, label).id();
+        let mut panel = BrowserPanel::default();
+        let mut click = |label: &str, how: How| {
+            let id = id(label);
+            assert_eq!(panel.react(Event::Select { id, how }, &lines), []);
+            selected(&panel, &lines)
+        };
+        assert_eq!(click("a", How::Only), ["a"]);
+        assert_eq!(click("c", How::Toggle), ["a", "c"]);
+        assert_eq!(click("a", How::Toggle), ["c"]);
+        let range = vec![id("a"), id("b")];
+        assert_eq!(click("b", How::RangeAdd(range.clone())), ["a", "b", "c"]);
+        assert_eq!(click("b", How::Range(range)), ["a", "b"]);
+        assert_eq!(click("Merged", How::Only), ["Merged"]);
+    }
+
+    #[test]
+    fn a_menu_is_about_the_whole_selection_only_on_a_selected_line() {
+        let mut lines = scans(&["a", "b", "c"]);
+        let mut panel = BrowserPanel::default();
+        let all = ["a", "b", "Merged", "New"].map(|label| find(&lines, label).item.clone());
+        panel.selected = all.to_vec();
+        let action = |line: &Line, action: Action| Event::Action {
+            id: line.id(),
+            action: action.name().to_owned(),
+            params: None,
+        };
+        let scan = |name: &str| BodyId::OfPart(name.to_owned());
+
+        let delete = action(find(&lines, "b"), Action::Delete);
+        let expected = Choice::Delete(vec![scan("a"), scan("b"), BodyId::Merged]);
+        assert_eq!(panel.react(delete, &lines), [expected], "not the new scan");
+
+        // One is hidden already, so the others follow. Then all come back.
+        let clouds = [scan("a"), scan("b"), BodyId::Merged].map(Item::Body);
+        for (hidden, is_visible) in [(&clouds[..1], false), (&clouds[..], true)] {
+            for line in &mut lines {
+                line.eye = line.eye.map(|_| !hidden.contains(&line.item));
+            }
+            let toggle = action(find(&lines, "a"), Action::ShowHide);
+            let eyes = clouds.clone().map(|item| Choice::Eye(item, is_visible));
+            assert_eq!(panel.react(toggle, &lines), eyes);
+        }
+
+        let delete = action(find(&lines, "c"), Action::Delete);
+        let expected = Choice::Delete(vec![scan("c")]);
+        assert_eq!(panel.react(delete, &lines), [expected]);
+        assert_eq!(selected(&panel, &lines), ["c"]);
+    }
+
+    /// The panel in a window of its own, for real clicks and keys.
+    struct Window {
+        context: egui::Context,
+        panel: BrowserPanel,
+        time: f64,
+    }
+
+    impl Window {
+        fn new(lines: &[Line]) -> Self {
+            let context = egui::Context::default();
+            crate::look::install(&context, true);
+            let mut window = Self {
+                context,
+                panel: BrowserPanel::default(),
+                time: 0.0,
+            };
+            for _ in 0..3 {
+                window.frame(lines, Modifiers::NONE, Vec::new());
+            }
+            window
+        }
+
+        fn frame(
+            &mut self,
+            lines: &[Line],
+            modifiers: Modifiers,
+            events: Vec<Input>,
+        ) -> Vec<Choice> {
+            // Short enough for a click, too long for a double click.
+            self.time += 0.5;
+            let view = Rect::from_min_size(Pos2::ZERO, vec2(900.0, 700.0));
+            let modifiers = Input::ModifiersChanged(modifiers);
+            let input = RawInput {
+                screen_rect: Some(view),
+                time: Some(self.time),
+                events: std::iter::once(modifiers).chain(events).collect(),
+                ..RawInput::default()
+            };
+            let mut choices = Vec::new();
+            let panel = &mut self.panel;
+            let mut output = self.context.run_ui(input, |ui| {
+                choices.extend(panel.show(ui.ctx(), view, lines));
+            });
+            output.textures_delta.clear();
+            choices
+        }
+
+        fn click(
+            &mut self,
+            lines: &[Line],
+            pos: Pos2,
+            button: PointerButton,
+            modifiers: Modifiers,
+        ) -> Vec<Choice> {
+            let press = |pressed| Input::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers,
+            };
+            let mut choices = Vec::new();
+            for event in [Input::PointerMoved(pos), press(true), press(false)] {
+                choices.extend(self.frame(lines, modifiers, vec![event]));
+            }
+            choices
+        }
+
+        /// Where the clouds are, found by clicking up the card, not as far as its title.
+        fn places(&mut self, lines: &[Line], top: &str) -> HashMap<String, Pos2> {
+            let mut places = HashMap::new();
+            for y in (0..500).rev().step_by(8) {
+                let at = Pos2::new(130.0, y as f32);
+                self.panel.selected.clear();
+                self.click(lines, at, PointerButton::Primary, Modifiers::NONE);
+                for label in selected(&self.panel, lines) {
+                    places.insert(label, at);
+                }
+                if places.contains_key(top) {
+                    break;
+                }
+            }
+            places
+        }
+    }
+
+    #[test]
+    fn shift_and_ctrl_reach_the_selection_and_deleted_clouds_leave_it() {
+        let lines = scans(&["a", "b", "c", "d"]);
+        let mut window = Window::new(&lines);
+        let places = window.places(&lines, "a");
+        let mut click = |label: &str, modifiers| {
+            window.click(&lines, places[label], PointerButton::Primary, modifiers);
+            selected(&window.panel, &lines)
+        };
+        assert_eq!(click("a", Modifiers::NONE), ["a"]);
+        assert_eq!(click("c", Modifiers::SHIFT), ["a", "b", "c"]);
+        assert_eq!(click("b", Modifiers::CTRL), ["a", "c"]);
+        assert_eq!(click("d", Modifiers::CTRL), ["a", "c", "d"]);
+        window.frame(&scans(&["a", "b"]), Modifiers::NONE, Vec::new());
+        let left = window.panel.selected_bodies();
+        assert_eq!(left, [BodyId::OfPart("a".to_owned())]);
+    }
+
+    #[test]
+    fn the_menu_of_a_selected_line_is_about_all_of_them() {
+        let lines = scans(&["a", "b", "c"]);
+        let scan = |name: &str| BodyId::OfPart(name.to_owned());
+        let chosen = [scan("a"), scan("c")];
+        let hide = chosen
+            .clone()
+            .map(|id| Choice::Eye(Item::Body(id), false))
+            .to_vec();
+        let mut found = Vec::new();
+        // Each time the menu is opened on "a" and clicked a bit further down.
+        for down in (10..150).step_by(10) {
+            let mut window = Window::new(&lines);
+            let place = window.places(&lines, "a")["a"];
+            window.panel.selected = chosen.clone().map(Item::Body).to_vec();
+            window.click(&lines, place, PointerButton::Secondary, Modifiers::NONE);
+            assert_eq!(window.panel.selected.len(), 2, "the click keeps them");
+            window.frame(&lines, Modifiers::NONE, Vec::new());
+            let entry = place + vec2(40.0, down as f32);
+            let choices = window.click(&lines, entry, PointerButton::Primary, Modifiers::NONE);
+            if !choices.is_empty() && !found.contains(&choices) {
+                found.push(choices);
+            }
+        }
+        assert!(
+            found.contains(&vec![Choice::Delete(chosen.to_vec())]),
+            "{found:?}"
+        );
+        assert!(found.contains(&hide), "{found:?}");
     }
 }

@@ -171,7 +171,11 @@ pub enum PartCommand {
     /// Reads a scan to click on. The part stays as it is.
     ReadToClick(NewScan),
     AddByPoints(NewScan, [Match; 3]),
-    RemoveScan(String),
+    /// Takes out all these scans or none, and undoes the merge too if `and_merge`.
+    RemoveScans {
+        names: Vec<String>,
+        and_merge: bool,
+    },
     /// Joins all scans into one body, or changes how.
     Merge(Merge),
     DeleteMerge,
@@ -259,7 +263,7 @@ impl Command {
                 PartCommand::AddScan(_) => "part.add_scan",
                 PartCommand::ReadToClick(_) => "part.read_to_click",
                 PartCommand::AddByPoints(..) => "part.add_by_points",
-                PartCommand::RemoveScan(_) => "part.remove_scan",
+                PartCommand::RemoveScans { .. } => "part.remove_scan",
                 PartCommand::Merge(_) => "part.merge",
                 PartCommand::DeleteMerge => "part.delete_merge",
                 PartCommand::AlignOrigin => "part.align_origin",

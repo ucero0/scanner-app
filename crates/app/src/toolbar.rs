@@ -314,7 +314,7 @@ impl Tool {
                 "part.remove_scan",
                 "Take Out of the Part",
                 "take_out",
-                "Takes the scan chosen in the Browser out of the part.",
+                "Takes the scans chosen in the Browser out of the part. Shift and Ctrl choose several.",
             ),
             Self::AlignOrigin => (
                 "part.align_origin",

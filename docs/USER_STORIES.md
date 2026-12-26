@@ -25,7 +25,7 @@ Created 2026-12-21. The app talks **directly to the scanner over USB**, without 
 | [6. Single-line 3D](#epic-6-single-line-3d) | L-01 to L-06 | L-01 to L-04 done; L-05, L-06 in progress |
 | [7. Cross and parallel lines](#epic-7-cross-and-parallel-lines) | X-01 to X-04 | X-01, X-04 done; X-02, X-03 in progress |
 | [8. Markers, tracking and turntable](#epic-8-markers-tracking-and-turntable) | T-01 to T-10 | T-01 done; T-02 to T-05, T-07, T-10 in progress |
-| [9. App interface](#epic-9-app-interface) | U-01 to U-15 | U-09 to U-11 done, U-01 to U-06 and U-12 to U-15 in progress |
+| [9. App interface](#epic-9-app-interface) | U-01 to U-16 | U-09 to U-11 and U-16 done, U-01 to U-06 and U-12 to U-15 in progress |
 | [10. Fusion and mesh](#epic-10-fusion-and-mesh) | M-01 to M-07 | M-01, M-02 in progress |
 | [11. Full-field HD and colour](#epic-11-full-field-hd-and-colour) | H-01 to H-04 | H-01 to H-03 in progress, H-04 ⬜ |
 | [12. Release](#epic-12-release) | Q-01 to Q-05 | Q-01, Q-04, Q-05 in progress |
@@ -580,6 +580,15 @@ As a user, I want a small window that asks me to save or not when I close the ap
 - [x] Don't Save closes the window without saving. *Tried after that turn: no scan was saved, and its pictures stayed in the recordings folder (2026-12-26).*
 - [ ] Save is tried during a turn in HD.
 - [ ] The other questions about an unsaved scan, such as at New Scan, use the dialog too. They still are a text, and doing the same again discards the scan.
+
+### U-16 ✅ P2: Several point clouds at once
+As a user, I want to select several point clouds with Shift and Ctrl and delete them together, as with the bodies in SolidCraft. *Asked for by the user on 2026-12-26. SolidCraft's own point clouds can't be selected in its tree; its bodies can.*
+- [x] In the Browser, a click selects one line, Ctrl adds it or takes it out, Shift takes all from the last clicked one, and both together add those. *The kit in `vendor/` reads the keys, as in SolidCraft. Shift only takes point clouds.*
+- [x] Del and Backspace delete the selected clouds, but not while a field has the keyboard.
+- [x] A right click on a selected line keeps the selection, and Delete and Show/Hide are about all of it. On another line it selects that one first. "Take Out of the Part" on the toolbar takes all selected scans too.
+- [x] Two or more are deleted after a question, because there is no undo. One is deleted at once, as before. The files of the scans are kept.
+- [x] It is one step: all are deleted or none, and the merged body is calculated again only once. If it is selected too, it goes with them.
+- [x] It is tried in the real window with a copy of a part with five scans (2026-12-26): the clicks with Shift and Ctrl, right click, Del, Escape and Enter. *With simulated input. The entries of the menu don't react to that, so a test clicks them inside the interface instead.*
 
 ## Epic 10: Fusion and mesh
 

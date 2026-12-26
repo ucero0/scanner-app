@@ -30,6 +30,7 @@ use crate::camera_panel::CameraPanel;
 use crate::closing::{Closing, Question};
 use crate::cloud_view::Uploader;
 use crate::commands::{BodyId, Card, Command, Placing};
+use crate::deleting::{self, Answer, Deletion};
 use crate::hd_panel::HdPanel;
 use crate::last_scan::{self, LastScan};
 use crate::mouse::{Motion, Mouse, Preset};
@@ -72,6 +73,8 @@ pub struct Viewer {
     /// again says yes.
     asks_to_discard: bool,
     closing: Closing,
+    /// Several clouds, while the user is asked about them.
+    deleting: Option<Deletion>,
     /// The finished or opened scan, on its way to the graphics card.
     preparing: Preparing<Arc<Cloud>, (Drawing, Vec<Point3<f32>>)>,
     turntable: TurntablePanel,
@@ -128,6 +131,7 @@ impl Viewer {
             notice: None,
             asks_to_discard: false,
             closing: Closing::No,
+            deleting: None,
             preparing: Preparing::new(context.egui_ctx.clone(), |cloud| {
                 (Drawing::new(&cloud, 0.0), cloud.markers.clone())
             }),
@@ -474,6 +478,8 @@ impl Viewer {
             self.send(ScanCommand::Pause);
         }
         self.closing = Closing::Asking(question);
+        // Only one question at a time.
+        self.deleting = None;
         false
     }
 
@@ -605,7 +611,7 @@ impl Viewer {
         while let Some(event) = self.session.next_event() {
             match event {
                 // Play must not light the laser behind the dialog.
-                Event::Pressed(_) if self.closing.is_open() => {}
+                Event::Pressed(_) if self.is_asking() => {}
                 Event::Pressed(button) => self.react_to(button),
                 Event::Warning(problem) => self.warn(problem),
                 Event::Growing(update) => {
@@ -703,10 +709,10 @@ impl Viewer {
                 let is_open = self.card == Some(Card::Merge);
                 self.card = (is_new || !is_open).then_some(Card::Merge);
             }
-            Command::DeleteMerge => self.delete_merge(),
-            Command::TakeOut(name) => {
-                self.shows_part = true;
-                self.change_part(PartCommand::RemoveScan(name));
+            Command::DeleteMerge => self.delete_clouds(&[BodyId::Merged]),
+            Command::TakeOut(names) => {
+                let scans: Vec<_> = names.into_iter().map(BodyId::OfPart).collect();
+                self.delete_clouds(&scans);
             }
             Command::ShowOnly(id) => {
                 self.shows_part = true;
@@ -785,11 +791,44 @@ impl Viewer {
         }
     }
 
-    fn delete_merge(&mut self) {
+    /// Asks first if there are several.
+    fn delete_clouds(&mut self, clouds: &[BodyId]) {
+        let is_free = self.part.is_free(self.session.part());
+        match Deletion::of(clouds).filter(|_| is_free) {
+            Some(deletion) if deletion.needs_question() => self.deleting = Some(deletion),
+            Some(deletion) => self.delete(deletion),
+            None => {}
+        }
+    }
+
+    fn delete(&mut self, deletion: Deletion) {
         self.shows_part = true;
-        self.change_part(PartCommand::DeleteMerge);
-        if self.card == Some(Card::Merge) {
+        if deletion.includes_merge() && self.card == Some(Card::Merge) {
             self.card = None;
+        }
+        self.change_part(deletion.command());
+    }
+
+    /// Whether a dialog waits for an answer. Its keys must not do anything else.
+    fn is_asking(&self) -> bool {
+        self.closing.is_open() || self.deleting.is_some()
+    }
+
+    fn follow_deleting(&mut self, context: &egui::Context) {
+        let Some(deletion) = &self.deleting else {
+            return;
+        };
+        let answer = deletion.show(context);
+        // A scan may still be on its way into the part.
+        let is_free = self.part.is_free(self.session.part());
+        match answer {
+            Answer::Delete if is_free => {
+                if let Some(deletion) = self.deleting.take() {
+                    self.delete(deletion);
+                }
+            }
+            Answer::Keep => self.deleting = None,
+            Answer::Delete | Answer::None => {}
         }
     }
 
@@ -808,7 +847,7 @@ impl Viewer {
             scan: &self.scan,
             preferences: &self.preferences,
             card: self.card.as_ref(),
-            selected: self.browser.selected_body(),
+            selected: self.browser.selected_bodies(),
             saved_scan: self.path.as_deref(),
             is_part_shown: self.is_part_shown(),
             shows_cameras: self.shows_cameras,
@@ -895,15 +934,13 @@ impl Viewer {
                 self.shows_part = true;
                 self.part.set_visible(&item, is_visible);
             }
+            Choice::Delete(clouds) => self.delete_clouds(&clouds),
             Choice::RollTo(count) => self.part.roll_to(self.session.part(), count),
             Choice::Menu(item, action) => match (action, item) {
                 (Action::EditCloud | Action::EditFeature, item) => self.open_item(item),
-                (Action::Delete, Item::Body(BodyId::OfPart(name))) => {
-                    self.shows_part = true;
-                    self.change_part(PartCommand::RemoveScan(name));
-                }
-                (Action::Delete, Item::Body(BodyId::Merged) | Item::Feature(Feature::Merge)) => {
-                    self.delete_merge();
+                (Action::Delete, Item::Body(id)) => self.delete_clouds(&[id]),
+                (Action::Delete, Item::Feature(Feature::Merge)) => {
+                    self.delete_clouds(&[BodyId::Merged]);
                 }
                 (Action::Delete, Item::Feature(Feature::AlignOrigin)) => {
                     self.shows_part = true;
@@ -1367,8 +1404,11 @@ impl eframe::App for Viewer {
                 self.react_to_browser(choice);
             }
             // Its keys would answer too.
-            if !self.closing.is_open() {
+            if !self.is_asking() {
                 self.show_card(&context, area);
+                if deleting::is_key_pressed(&context) {
+                    self.delete_clouds(&self.browser.deletable());
+                }
             }
         }
         commands.extend(self.strip().show(&context, area));
@@ -1376,6 +1416,7 @@ impl eframe::App for Viewer {
             self.run(command, &context);
         }
         self.follow_closing(&context, is_added);
+        self.follow_deleting(&context);
         self.keep_last_scan(&context);
         window_chrome::resize_zones(ui);
     }
